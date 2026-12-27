@@ -449,9 +449,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     f.gap(14.0);
 }
 
-/// The game that matters most: how it stands, or when it starts.
+/// The game whose turn it is: how it stands, or when it starts.
 fn sports(f: &mut Flow, st: &State) {
-    use smooth_core::sports::Phase;
     let c = f.c;
     let Some(g) = super::sports::main(st) else {
         f.icon(g::STAR, 14.0, c.dim);
@@ -459,6 +458,21 @@ fn sports(f: &mut Flow, st: &State) {
         f.text(tr("Sports"), 12.5, 400, c.dim);
         return;
     };
+    // As wide as the widest of them, so that the bar does not move with every turn.
+    let wide = |g| {
+        let mut f = Flow { ui: None, sh: f.sh, c, x: 0.0, h: f.h };
+        match_up(&mut f, st, g);
+        f.x
+    };
+    let widest = super::sports::turns(st).into_iter().map(wide).fold(0.0, f32::max);
+    let side = (widest - wide(g)).max(0.0) / 2.0;
+    f.gap(side);
+    match_up(f, st, g);
+    f.gap(side);
+}
+fn match_up(f: &mut Flow, st: &State, g: &smooth_core::sports::Game) {
+    use smooth_core::sports::Phase;
+    let c = f.c;
     let [a, b] = g.sides();
     let live = g.phase == Phase::Live;
     if live {
@@ -481,11 +495,6 @@ fn sports(f: &mut Flow, st: &State) {
     } else {
         let w = f.sh.measure(&state, 12.5, 400, None).0.ceil() + 1.0;
         f.add(w.min(110.0), |ui, r| ui.text(&state, r, 12.5, 400, c.dim));
-    }
-    let more = smooth_core::sports::others_live(st.sports.as_deref().unwrap_or_default(), &st.cfg.sports.teams);
-    if live && more > 0 {
-        f.gap(7.0);
-        f.text(&format!("+{more}"), 12.5, 600, c.accent);
     }
 }
 

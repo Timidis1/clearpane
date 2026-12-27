@@ -147,6 +147,8 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        // Every game is a page of its own, so that they fade into each other.
+        What::Island(I::Sports) => (sports::main(st).map_or(String::new(), |g| format!("{} {}", g.league, g.id)), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),

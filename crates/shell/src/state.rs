@@ -433,6 +433,8 @@ pub struct State {
     pub towns: Vec<Town>,
     /// Games of the teams somebody follows, once they are known.
     pub sports: Option<Vec<Game>>,
+    /// The game whose turn it is on the bar, by league and number.
+    pub sports_turn: Option<(String, String)>,
     /// The teams a search has found.
     pub teams: Vec<Team>,
     pub events: Vec<Event>,
@@ -528,6 +530,7 @@ impl State {
             weather: None,
             towns: vec![],
             sports: None,
+            sports_turn: None,
             teams: vec![],
             events: vec![],
             own: vec![],

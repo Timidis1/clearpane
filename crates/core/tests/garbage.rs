@@ -74,7 +74,7 @@ fn network_answers() {
 fn scores() {
     let seen = |g: Vec<sports::Game>| {
         let mine: Vec<_> = g.iter().map(|g| g.home.team.clone()).collect();
-        let _ = (sports::main(&g, &mine, 1_798_000_000), sports::all(&g, &mine, 1_798_000_000), sports::pause(&g, 1_798_000_000));
+        let _ = (sports::turns(&g, &mine, 1_798_000_000), sports::all(&g, &mine, 1_798_000_000), sports::pause(&g, 1_798_000_000));
     };
     feed(
         &[

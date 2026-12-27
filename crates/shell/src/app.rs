@@ -74,6 +74,8 @@ pub enum Tick {
     Github,
     /// Seasons and scores, for as long as somebody can see them.
     Sports,
+    /// The next game has its turn on the bar.
+    Turn,
     Limits,
     Agents,
     /// Is there a new version?
@@ -125,6 +127,8 @@ impl Default for Sports {
         Sports { whole: Instant::now(), next: None, asked: false, failed: 0 }
     }
 }
+/// How long a game stays on the bar if others wait for their turn, in milliseconds.
+const TURN: u64 = 8000;
 /// How long the seasons are good for.
 const SEASON: Duration = Duration::from_secs(6 * 3600);
 
@@ -559,6 +563,14 @@ impl App {
         } else {
             self.cancel(Tick::Sports);
         }
+        // Nobody looks at the bar while the panel lists all of them.
+        if bar && widget != Some(Island::Sports) && crate::views::sports::wanted(&self.st) && crate::views::sports::turns(&self.st).len() > 1 {
+            if !self.waiting(Tick::Turn) {
+                self.after(Tick::Turn, TURN);
+            }
+        } else {
+            self.cancel(Tick::Turn);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -751,6 +763,12 @@ impl App {
                     jobs::scores(&self.link, on);
                 }
             }
+            // It waits while somebody points at it.
+            Tick::Turn if !matches!(self.hover, Some((_, Slot::Bar(Island::Sports), _))) => {
+                self.st.sports_turn = crate::views::sports::after(&self.st);
+                self.dirty |= topic::SPORTS;
+            }
+            Tick::Turn => {}
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
