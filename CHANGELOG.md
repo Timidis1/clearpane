@@ -5,6 +5,13 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
+## Unreleased
+
+### New
+
+- Keep the apps, or the pill, in the middle of the screen, with the other islands on both sides: *Settings → Bar → In the middle of the screen*.
+- The pill can be dragged along the bar like the other islands.
+
 ## 0.1.0
 
 ### New

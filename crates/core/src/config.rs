@@ -17,6 +17,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// What stands in the middle of the screen: the row as a whole, or one island with the others on both sides of it.
+    Middle { Row, Apps, Pill }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -57,6 +61,16 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+impl Middle {
+    pub fn island(self) -> Option<Island> {
+        match self {
+            Middle::Row => None,
+            Middle::Apps => Some(Island::Apps),
+            Middle::Pill => Some(Island::Pill),
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -197,6 +211,7 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    pub middle: Middle,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -361,6 +376,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            middle: Middle::Row,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -518,6 +534,8 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert_eq!(c.bar.middle, Middle::Row);
+        c.bar.middle = Middle::Apps;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

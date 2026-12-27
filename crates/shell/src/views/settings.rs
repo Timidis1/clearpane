@@ -308,6 +308,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
+            l.pick(tr("In the middle of the screen"), "", picks!(cfg.bar.middle, bar.middle; tr("Whole bar") => Middle::Row, tr("Apps") => Middle::Apps, tr("Pill") => Middle::Pill));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
