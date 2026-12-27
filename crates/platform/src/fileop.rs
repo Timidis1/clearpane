@@ -44,6 +44,10 @@ fn path(i: Ref<IShellItem>) -> Option<String> {
     unsafe { i.as_ref()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take) }
 }
 
+fn full(path: &str) -> Option<String> {
+    unsafe { item(path).ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take) }
+}
+
 type Made = Rc<RefCell<Vec<(String, String)>>>;
 #[implement(IFileOperationProgressSink)]
 struct Sink(Made);
@@ -131,6 +135,8 @@ pub fn carry_out(job: &Job, owner: isize) -> Done {
         Job::Back(v) => v.clone(),
         _ => vec![],
     };
+    // The way Windows will speak of them: it writes out short names such as `PROGRA~1`. Asked before they are gone.
+    let known: Vec<String> = goes.iter().map(|g| full(&g.0).unwrap_or_else(|| g.0.clone())).collect();
     let mixed = goes.iter().filter(|(_, to)| std::path::Path::new(to).exists()).map(|g| g.1.clone()).collect();
     let r = match job {
         Job::Restore(v) => in_bin(v, s!("undelete"), owner),
@@ -142,7 +148,7 @@ pub fn carry_out(job: &Job, owner: isize) -> Done {
     let mut made = made.take();
     if !goes.is_empty() {
         // It also tells about everything inside of folders.
-        made.retain(|m| goes.iter().any(|g| files::same(&g.0, &m.0)));
+        made.retain(|m| known.iter().any(|k| files::same(k, &m.0)));
     }
     Done { made, mixed, error }
 }
@@ -336,7 +342,24 @@ mod tests {
         let d = std::env::temp_dir().join(format!("clearpane-{name}-{}", std::process::id()));
         std::fs::create_dir_all(d.join("to")).unwrap();
         std::fs::write(d.join("a.txt"), "a").unwrap();
-        d
+        // The folder for such files may itself be given with short names.
+        let long = std::fs::canonicalize(&d).unwrap().to_string_lossy().into_owned();
+        long.strip_prefix(r"\\?\").map_or(d, PathBuf::from)
+    }
+    #[test]
+    fn short_names_are_understood() {
+        let d = setup("short");
+        let from = std::env::var("ProgramFiles").unwrap();
+        let mut b = [0u16; 512];
+        let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(&HSTRING::from(from), Some(&mut b)) } as usize;
+        // Where a drive has none it is the same path, and that has to work as well.
+        let short = String::from_utf16_lossy(&b[..n]);
+        alone(move || {
+            let r = carry_out(&Job::Copy(vec![format!("{short}\\desktop.ini")], d.join("to").to_string_lossy().into_owned()), 0);
+            assert_eq!((r.error, r.made.len()), (None, 1), "{short}");
+            assert!(d.join("to/desktop.ini").exists());
+            let _ = std::fs::remove_dir_all(&d);
+        });
     }
     fn alone<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
         std::thread::spawn(move || {
