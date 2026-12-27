@@ -6,9 +6,10 @@
 //!
 //! The `@add_` lines are what somebody writes in that language when they add an appointment or a timer: words or phrases with
 //! commas between them. They are understood next to the English ones.
-use std::collections::HashMap;
+use crate::{APP, ORIGIN};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// What the user's setting says to follow the system.
 pub const AUTO: &str = "auto";
@@ -292,7 +293,16 @@ pub fn decimal_comma() -> bool {
 }
 
 pub fn tr(en: &'static str) -> &'static str {
-    current().texts().one.get(en).copied().unwrap_or(en)
+    named(current().texts().one.get(en).copied().unwrap_or(en))
+}
+/// The same text with our name in place of Smooth. The few that have it are kept, so each is made only once.
+fn named(text: &'static str) -> &'static str {
+    static NAMED: Mutex<BTreeMap<&str, &str>> = Mutex::new(BTreeMap::new());
+    if !text.contains(ORIGIN) {
+        return text;
+    }
+    let mut kept = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+    kept.entry(text).or_insert_with(|| text.replace(ORIGIN, APP).leak())
 }
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
@@ -412,6 +422,17 @@ mod tests {
 
         set_language("klingon");
         assert_eq!(language_code(), "en");
+    }
+    #[test]
+    fn our_name_in_every_language() {
+        let _alone = alone();
+        for l in locales() {
+            set_language(l.code);
+            assert_eq!(tr("Update Smooth").matches(ORIGIN).count(), 1, "{}", l.code);
+            assert!(tr("Update Smooth").contains(APP), "{}", l.code);
+        }
+        set_language("en");
+        assert_eq!(tr("Update Smooth"), "Update Smooth Clearpane");
     }
     #[test]
     fn the_system_language_and_the_choice() {

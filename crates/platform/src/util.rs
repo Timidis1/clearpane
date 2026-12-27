@@ -40,8 +40,14 @@ pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    local(smooth_core::ID)
+}
+/// The same of Smooth, which may be here too. A folder chosen by the variable has nothing to do with it.
+pub fn origin_dir() -> Option<PathBuf> {
+    std::env::var_os("SMOOTH_HOME").is_none().then(|| local(smooth_core::ORIGIN))
+}
+fn local(name: &str) -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(name)
 }
 
 pub fn now() -> i64 {

@@ -25,4 +25,9 @@ pub mod usage;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "Smooth Clearpane";
+/// What files, folders and registry keys are called, and what `--version` answers. An update is only taken if the new program gives
+/// the same answer, so this has to stay as it is, whatever happens to the name above.
+pub const ID: &str = "Clearpane";
+/// The project this one is built on. The texts in `lang` speak of it, so that they can still be taken from there.
+pub const ORIGIN: &str = "Smooth";

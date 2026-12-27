@@ -1,7 +1,9 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
+use crate::win;
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 use windows::core::HSTRING;
@@ -72,23 +74,33 @@ pub fn watch(pid: u32) {
 }
 
 /// Each data folder has its own instance.
-fn name() -> HSTRING {
-    let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+fn name(dir: &Path) -> HSTRING {
+    let id = dir.to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}"))
 }
 fn running() -> bool {
-    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name(&util::data_dir())).map(|m| CloseHandle(m)).is_ok() }
 }
 /// `true` when this is the only instance using this data folder.
 pub fn alone() -> bool {
     unsafe {
-        let Ok(m) = CreateMutexW(None, false, &name()) else { return false };
+        let Ok(m) = CreateMutexW(None, false, &name(&util::data_dir())) else { return false };
         // Kept open until the process ends, but not if it belongs to somebody else: it would outlive them.
         let ours = GetLastError() != ERROR_ALREADY_EXISTS;
         if !ours {
             let _ = CloseHandle(m);
         }
         ours
+    }
+}
+/// Smooth has the same job, and two of them would fight over the taskbar. So it is asked to end, and its mark is kept for as long as
+/// this program runs: its guard then leaves the taskbar alone, and it does not start again in the meantime.
+pub fn relieve() {
+    let Some(dir) = util::origin_dir() else { return };
+    // Before it ends, because its guard looks for the mark at that very moment.
+    let _ = unsafe { CreateMutexW(None, false, &name(&dir)) };
+    if let Some(pid) = win::call_at(&dir, win::Call::Quit) {
+        ended(pid, Duration::from_secs(10));
     }
 }
 /// Wait for a process to end, but not for longer than that.

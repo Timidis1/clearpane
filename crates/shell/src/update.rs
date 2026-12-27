@@ -108,7 +108,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     };
     // A folder that belongs to administrators, for example.
     write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::ID, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
@@ -163,7 +163,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
         smooth_platform::wins::end(pid);
     }
     let me = exe();
-    // smooth.old.exe → smooth.exe
+    // clearpane.old.exe → clearpane.exe
     let exe = me.with_extension("").with_extension("exe");
     if exe == me {
         return;

@@ -488,8 +488,12 @@ pub fn there() -> bool {
 }
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
+    call_at(&smooth_platform::util::data_dir(), c)
+}
+/// The same to the one that uses this data folder. Smooth understands it too, as long as the names of the window and the message stay.
+pub fn call_at(dir: &std::path::Path, c: Call) -> Option<u32> {
     unsafe {
-        let h = FindWindowW(HOST, &home()).ok()?;
+        let h = FindWindowW(HOST, &HSTRING::from(dir.as_os_str())).ok()?;
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));

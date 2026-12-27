@@ -2,15 +2,16 @@
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
+use smooth_core::release::FILE;
 use smooth_core::store::write_atomic;
-use smooth_core::APP;
+use smooth_core::{APP, ID};
 use smooth_platform::{apps, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
-use windows::core::{w, Error, HSTRING};
+use std::time::{Duration, Instant};
+use windows::core::{Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
@@ -22,7 +23,7 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Clearpane";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -32,15 +33,15 @@ fn wrong(m: impl std::fmt::Display) -> Error {
 }
 
 pub fn autostart() -> bool {
-    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, ID).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
+    !off && util::reg_text(HKEY_CURRENT_USER, RUN, ID).is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, ID);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, ID, &format!("\"{}\"", exe().display()))
     } else {
-        util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+        util::reg_delete(HKEY_CURRENT_USER, RUN, ID);
         Ok(())
     }
 }
@@ -49,10 +50,10 @@ fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\Smooth")
+    folder("LOCALAPPDATA", r"Programs\Clearpane")
 }
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")
+    folder("APPDATA", &format!(r"Microsoft\Windows\Start Menu\Programs\{APP}.lnk"))
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -67,15 +68,26 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Smooth is still running")))
 }
 
+/// Windows, or whoever looks for viruses, may hold on to a program for a moment after it has ended.
+fn put(from: &Path, to: &Path) -> Done {
+    let since = Instant::now();
+    loop {
+        match std::fs::copy(from, to) {
+            Err(_) if since.elapsed() < Duration::from_secs(10) => std::thread::sleep(Duration::from_millis(100)),
+            r => return r.map(drop).map_err(wrong),
+        }
+    }
+}
+
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth.exe"));
+    let (from, to) = (exe(), home().join(FILE));
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
-        std::fs::copy(&from, &to).map_err(wrong)?;
+        put(&from, &to)?;
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
@@ -95,8 +107,8 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+        if util::reg_text(HKEY_CURRENT_USER, RUN, ID).is_some() {
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, ID, &format!("\"{path}\""))?;
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }
@@ -105,7 +117,7 @@ pub fn install() -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("smooth.exe");
+    let to = home().join(FILE);
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -120,7 +132,7 @@ pub fn uninstall() -> Done {
     if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth.exe");
+    let to = home().join(FILE);
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
@@ -159,7 +171,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), &HSTRING::from(APP), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -173,7 +185,7 @@ fn claude_settings() -> PathBuf {
 }
 /// How the settings of Claude Code were before Smooth first changed them.
 fn before_us(settings: &Path) -> PathBuf {
-    settings.with_extension("json.before-smooth")
+    settings.with_extension("json.before-clearpane")
 }
 /// The status line the user had before, which keeps working.
 fn earlier_line() -> PathBuf {
@@ -297,9 +309,29 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
-    use std::path::Path;
+    use super::*;
 
+    #[test]
+    fn waits_until_windows_lets_go_of_the_old_program() {
+        use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+        use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_AS_IMAGE_RESOURCE};
+        let to = std::env::temp_dir().join(format!("clearpane-put-{}.exe", std::process::id()));
+        let from = to.with_extension("txt");
+        std::fs::copy(exe(), &to).unwrap();
+        std::fs::write(&from, "new").unwrap();
+        let held = unsafe { LoadLibraryExW(&HSTRING::from(to.as_os_str()), None, LOAD_LIBRARY_AS_IMAGE_RESOURCE).unwrap() }.0 as isize;
+        assert!(std::fs::copy(&from, &to).is_err(), "it has to be in use for this to say anything");
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            unsafe { FreeLibrary(HMODULE(held as _)).unwrap() };
+        });
+        put(&from, &to).unwrap();
+        t.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        for f in [from, to] {
+            std::fs::remove_file(f).unwrap();
+        }
+    }
     #[test]
     fn knows_which_copy_a_status_line_runs() {
         assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));

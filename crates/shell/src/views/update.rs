@@ -39,6 +39,26 @@ fn trouble(st: &State, sh: &Shared) -> f32 {
     }
 }
 
+/// How far it is while it is coming, and what to call that.
+pub fn progress(s: &Stage) -> Option<(f32, &'static str)> {
+    match s {
+        Stage::Fetching(v) => Some((*v, tr("Fetching the new version"))),
+        Stage::Ready => Some((1.0, tr("Starting it"))),
+        _ => None,
+    }
+}
+/// A button that fills up.
+pub fn fill_up(ui: &mut Ui, r: Rect, (v, label): (f32, &str)) {
+    let (c, done) = (ui.c, r.w * v);
+    for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0, done, c.accent, c.on_accent)] {
+        ui.p.clip(rect(r.x + x, r.y, w, r.h));
+        ui.p.fill(r, 14.0, back);
+        ui.center(label, r, 13.0, 600, ink);
+        ui.p.unclip();
+    }
+    ui.spot(r, label, 14.0, Act::None).glow = None;
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let notes = st.update.release.as_ref().map_or(0.0, |r| places(sh, r, W - 2.0 * PAD).1);
     let notes = if notes > 0.0 { notes.min(NOTES) + 16.0 } else { 0.0 };
@@ -87,22 +107,9 @@ pub fn draw(ui: &mut Ui) {
             ui.button(foot.cut_left(w), None, label, Kind::Quiet, Act::Url(r.page.clone()));
         }
     }
-    let part = match u.stage {
-        Stage::Fetching(v) => Some((v, tr("Fetching the new version"))),
-        Stage::Ready => Some((1.0, tr("Starting it"))),
-        _ => None,
-    };
-    if let Some((v, label)) = part {
-        // The button has become as wide as the work is long, and fills up.
-        let r = foot;
-        let done = r.w * v;
-        for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0, done, c.accent, c.on_accent)] {
-            ui.p.clip(rect(r.x + x, r.y, w, r.h));
-            ui.p.fill(r, 14.0, back);
-            ui.center(label, r, 13.0, 600, ink);
-            ui.p.unclip();
-        }
-        ui.spot(r, label, 14.0, Act::None).glow = None;
+    if let Some(part) = progress(&u.stage) {
+        // The button has become as wide as the work is long.
+        fill_up(ui, foot, part);
         return;
     }
     let mut last = |label: &str, kind, act| {

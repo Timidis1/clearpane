@@ -138,9 +138,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
-        "about" => {
+        "about" | "general-new" | "general-updating" | "general-stuck" => {
             st.update = new_version(true);
-            What::Settings(Page::About)
+            match name {
+                "general-updating" => st.update.stage = Stage::Fetching(0.46),
+                "general-stuck" => st.update.stage = Stage::Failed(tr("What arrived is not what was published").into()),
+                _ => {}
+            }
+            What::Settings(if name == "about" { Page::About } else { Page::General })
         }
         "newer" => {
             st.update = new_version(true);
@@ -379,7 +384,7 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        item("It updates itself: the pill tells when there is a new version, one click brings it."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),

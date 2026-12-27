@@ -123,6 +123,37 @@ pub fn forget(dir: &Path) {
     let _ = std::fs::remove_dir(dir);
 }
 
+/// Settings, lists and copies of somebody who used Smooth before. Only at the very first start, when there is nothing here yet, and
+/// Smooth keeps its own. What it noted about the taskbar and its updates would be wrong here.
+pub fn carry_over(from: &Path, to: &Path) -> std::io::Result<bool> {
+    if to.exists() || !from.is_dir() {
+        return Ok(false);
+    }
+    // Under another name until all of it is there, so that half a copy is never taken for a whole one.
+    let part = to.with_extension("part");
+    let _ = std::fs::remove_dir_all(&part);
+    copy_dir(from, &part, &["taskbar.txt", "update.json", "crash.txt"])?;
+    // Pictures that were copied are files in there, and the list says where. It is JSON, which writes a backslash as two.
+    let (list, inside) = (part.join("stash.json"), |p: &Path| p.join("").to_string_lossy().replace('\\', r"\\"));
+    if let Ok(t) = std::fs::read_to_string(&list) {
+        std::fs::write(&list, t.replace(&inside(from), &inside(to)))?;
+    }
+    std::fs::rename(&part, to).map(|_| true)
+}
+fn copy_dir(from: &Path, to: &Path, without: &[&str]) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let at = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &at, &[])?;
+        } else if !without.iter().any(|w| e.file_name() == *w) {
+            std::fs::copy(e.path(), at)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +178,26 @@ mod tests {
         left.iter().for_each(|f| std::fs::remove_file(dir.join(f)).unwrap());
         forget(&dir);
         assert!(!dir.exists(), "an empty folder is of no use to anyone");
+    }
+    #[test]
+    fn carries_over_once_and_leaves_the_old_ones() {
+        let base = std::env::temp_dir().join(format!("clearpane-carry-{}", std::process::id()));
+        let (from, to) = (base.join("Smooth"), base.join("Clearpane"));
+        assert!(!carry_over(&from, &to).unwrap() && !to.exists(), "nothing to take");
+        std::fs::create_dir_all(from.join("stash")).unwrap();
+        for f in ["config.toml", "taskbar.txt", "update.json", "stash/a"] {
+            std::fs::write(from.join(f), "old").unwrap();
+        }
+        let list = |dir: &Path| serde_json::to_string(&[dir.join("stash").join("a"), Path::new(r"C:\Smooth\b").into()]).unwrap();
+        std::fs::write(from.join("stash.json"), list(&from)).unwrap();
+        assert!(carry_over(&from, &to).unwrap());
+        assert_eq!(std::fs::read_to_string(to.join("stash.json")).unwrap(), list(&to));
+        assert!(to.join("config.toml").exists() && to.join("stash/a").exists() && from.join("config.toml").exists());
+        assert!(!to.join("taskbar.txt").exists() && !to.join("update.json").exists());
+        std::fs::write(to.join("config.toml"), "new").unwrap();
+        assert!(!carry_over(&from, &to).unwrap());
+        assert_eq!(std::fs::read_to_string(to.join("config.toml")).unwrap(), "new");
+        std::fs::remove_dir_all(base).unwrap();
     }
     #[test]
     fn broken_file_is_kept() {

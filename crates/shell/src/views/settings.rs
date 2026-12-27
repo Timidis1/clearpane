@@ -152,6 +152,31 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    /// A newer version, and the button that brings it with one click. `false` when there is none.
+    fn newer(&mut self) -> bool {
+        let st = self.ui.st;
+        let Some(r) = st.update.newer() else { return false };
+        let failed = if let Stage::Failed(e) = &st.update.stage { Some(e) } else { None };
+        let (go, notes) = (if failed.is_some() { tr("Try again") } else { tr("Update now") }, tr("See what is new"));
+        let part = super::update::progress(&st.update.stage);
+        let [w, wide, long] = [go, notes, part.map_or("", |p| p.1)].map(|t| self.ui.p.measure(t, 13.0, 600) + 32.0);
+        let all = (w + 6.0 + wide).max(long);
+        let title = tr("Smooth {} is here").replace("{}", &r.version.to_string());
+        if let Some(q) = self.row(&title, &tr("You have {}").replace("{}", &Version::own().to_string()), all) {
+            let mut q = rect(q.right() - all, q.cy() - 16.0, all, 32.0);
+            if let Some(part) = part {
+                super::update::fill_up(self.ui, q, part);
+            } else {
+                self.ui.button(q.cut_right(w), None, go, Kind::Primary, Act::Update).detail = title;
+                q.cut_right(6.0);
+                self.ui.button(q.cut_right(wide), None, notes, Kind::Quiet, Act::Open(What::Update));
+            }
+        }
+        if let Some(e) = failed {
+            self.note(e);
+        }
+        true
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -200,6 +225,8 @@ fn rows(l: &mut List, p: Page) {
     let cfg = &st.cfg;
     match p {
         Page::General => {
+            // The page that opens first, so nobody has to go looking for it.
+            l.newer();
             l.section(tr("Basics"));
             let all = smooth_core::i18n::locales();
             let label = smooth_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
@@ -471,16 +498,17 @@ fn rows(l: &mut List, p: Page) {
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
-            match (&u.stage, u.newer()) {
-                (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-                (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-                (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+            if !l.newer() {
+                match &u.stage {
+                    Stage::Looking => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
+                    Stage::Failed(e) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
+                    _ if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
+                    _ => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+                }
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
+            l.button(smooth_core::ORIGIN, "github.com/fursonek/smooth", tr("Open"), Act::Url("https://github.com/fursonek/smooth".into()));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
