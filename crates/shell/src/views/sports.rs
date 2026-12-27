@@ -241,8 +241,24 @@ fn game(ui: &mut Ui, r: Rect, g: &Game, w: f32, slot: f32) {
 pub fn detail(st: &State) -> String {
     main(st).map_or(String::new(), |g| describe(st, g))
 }
+/// The games that take turns on the bar.
+pub fn turns(st: &State) -> Vec<&Game> {
+    sports::turns(st.sports.as_deref().unwrap_or_default(), &st.cfg.sports.teams, st.now)
+}
+fn place(st: &State, list: &[&Game]) -> usize {
+    // By name and not by number: others may come and go meanwhile.
+    st.sports_turn.as_ref().and_then(|t| list.iter().position(|g| g.league == t.0 && g.id == t.1)).unwrap_or(0)
+}
+/// The one whose turn it is.
 pub fn main(st: &State) -> Option<&Game> {
-    sports::main(st.sports.as_deref()?, &st.cfg.sports.teams, st.now)
+    let list = turns(st);
+    list.get(place(st, &list)).copied()
+}
+/// The one that comes after it.
+pub fn after(st: &State) -> Option<(String, String)> {
+    let list = turns(st);
+    let g = list.get((place(st, &list) + 1) % list.len().max(1))?;
+    Some((g.league.clone(), g.id.clone()))
 }
 /// Somebody wants to see scores: the island is there and has something to ask for.
 pub fn wanted(st: &State) -> bool {
