@@ -13,7 +13,7 @@ use smooth_compose::{Bitmap, Gfx, GlassStyle, Shape};
 use smooth_core::color::Color;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::store;
-use smooth_platform::{audio, clipboard, net, power, screens, taskbar, util, wallpaper};
+use smooth_platform::{audio, clipboard, net, power, screens, taskbar, themes, util, wallpaper};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -36,6 +36,10 @@ enum Tick {
     /// Look again for networks and devices.
     Rescan,
     Stats,
+    /// See what became of a change, once Windows is done telling everybody.
+    Look,
+    /// The mixed colour, once nobody moves it any more.
+    Mix,
     /// A second less for what is being tried.
     Trial,
     /// Something of the look is different; the transition may need another turn.
@@ -95,6 +99,8 @@ struct App {
     focus_name: String,
     grab: Grab,
     timers: Vec<(Tick, Instant)>,
+    /// How often colours were changed from here.
+    changes: u32,
     /// Show the chosen row when it has been painted.
     see: bool,
     dirty: bool,
@@ -304,6 +310,7 @@ impl App {
             focus_name: String::new(),
             grab: Grab::None,
             timers: vec![],
+            changes: 0,
             see: false,
             dirty: true,
             quit: false,
@@ -623,6 +630,9 @@ impl App {
                     st.desk.screens = all;
                 }
             }
+            // Asked before the last change, it would only bring back what was.
+            News::Colours(n, c) if n == self.changes => st.desk.colours = *c,
+            News::Colours(..) => {}
             News::Trying => {
                 st.desk.trial = Some(TRIAL);
                 self.after(Tick::Trial, 1000);
@@ -645,6 +655,37 @@ impl App {
         if let Some(to) = &self.to {
             let _ = to.light.send(power::Cmd::Refresh);
         }
+    }
+    fn look_at_colours(&self) {
+        let link = self.link.clone();
+        let n = self.changes;
+        let _ = self.work.send(Box::new(move || link.send(Msg::Desk(News::Colours(n, Box::new(themes::colours()))))));
+    }
+    /// Our own things have the accent of Windows from now on, or that of the wallpaper.
+    fn follow(&mut self, windows: bool) {
+        if Part::Accent.is(&self.st.cfg) != windows || !windows && !self.st.cfg.look.accent.is_empty() {
+            self.part(Part::Accent, windows as u8);
+            self.restyle();
+        }
+    }
+    /// Whoever chooses light or dark does not want it to change with the sun, and wants to see it here, too.
+    fn stop_the_sun(&mut self) {
+        let l = &self.st.cfg.look;
+        if l.sun || l.theme != smooth_core::config::Theme::Auto {
+            self.part(Part::Theme, self.st.desk.facts.dark as u8);
+        }
+    }
+    fn recolour(&mut self, f: impl FnOnce() -> bool + Send + 'static) {
+        self.changes += 1;
+        self.change(f);
+        self.after(Tick::Look, 700);
+    }
+    fn paint_with(&mut self, c: u32) {
+        (self.st.desk.colours.accent, self.st.desk.colours.auto) = (c, false);
+        self.st.look.accent = Some(c);
+        self.follow(true);
+        self.restyle();
+        self.recolour(move || themes::set_accent(c));
     }
     /// Change something about the screens, and see what came of it. What is only tried asks whether to stay.
     fn change_screens(&mut self, tried: bool, f: impl FnOnce() -> bool + Send + 'static) {
@@ -731,6 +772,19 @@ impl App {
                 }
                 _ => self.end_trial(false),
             },
+            Tick::Look => {
+                self.look_again();
+                if self.room == Room::Prefs(Topic::Themes) {
+                    self.look_at_colours();
+                }
+            }
+            Tick::Mix => {
+                if matches!(self.grab, Grab::Slide(..)) {
+                    self.after(Tick::Mix, 200);
+                } else if let Some(m) = self.st.desk.mix {
+                    self.paint_with(super::themes::mixed(m));
+                }
+            }
             Tick::Settle => {}
         }
     }
@@ -758,6 +812,7 @@ impl App {
                 self.after(Tick::Rescan, 10_000);
             }
             Topic::Display => self.look_at_screens(),
+            Topic::Themes => self.look_at_colours(),
             Topic::System => {
                 let _ = to.stats.send(jobs::StatsAsk { disks: true, disk_activity: false, top: None });
                 self.after(Tick::Stats, 3000);
@@ -859,7 +914,8 @@ impl App {
             }
             Ev::Settings(what) => {
                 if self.to.is_some() {
-                    self.look_again();
+                    // There are several of these for every change.
+                    self.after(Tick::Look, 400);
                 }
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
@@ -1066,6 +1122,16 @@ impl App {
                 self.change(move || win_prefs::set_mouse_speed(speed));
             }
             return;
+        }
+        if let Slide::Mix(n) = s {
+            let d = &mut self.st.desk;
+            let m = d.mix.get_or_insert(super::themes::start(d.colours.accent));
+            match n {
+                0 => m.0 = v * 360.0,
+                1 => m.1 = v,
+                _ => m.2 = v,
+            }
+            return self.after(Tick::Mix, 200);
         }
         let Some(to) = &self.to else { return };
         match s {
@@ -1462,6 +1528,37 @@ impl App {
             }
             Do::Keep => self.end_trial(true),
             Do::Undo => self.end_trial(false),
+
+            Do::Theme(i) => {
+                let Some(t) = self.st.desk.colours.themes.get(i).cloned() else { return };
+                self.stop_the_sun();
+                self.st.desk.mix = None;
+                for (n, t) in self.st.desk.colours.themes.iter_mut().enumerate() {
+                    t.on = n == i;
+                }
+                self.follow(t.looks.is_none_or(|l| l.colour.is_some()));
+                self.recolour(move || themes::choose(t.n, t.name));
+            }
+            Do::Accent(c) => {
+                self.st.desk.mix = None;
+                self.paint_with(c);
+            }
+            Do::AutoAccent => {
+                (self.st.desk.mix, self.st.desk.colours.auto) = (None, true);
+                self.follow(false);
+                self.recolour(themes::set_auto);
+            }
+            Do::ShowAccent(titles, on) => {
+                let c = &mut self.st.desk.colours;
+                *(if titles { &mut c.on_titles } else { &mut c.on_taskbar }) = on;
+                self.recolour(move || themes::show_accent(titles, on));
+            }
+            Do::Dark(apps, on) => {
+                self.stop_the_sun();
+                let c = &mut self.st.desk.colours;
+                *(if apps { &mut c.apps_dark } else { &mut c.windows_dark }) = on;
+                self.recolour(move || win_prefs::set_dark_for(apps, on));
+            }
 
             Do::Sort(by) => {
                 self.st.desk.by = by;

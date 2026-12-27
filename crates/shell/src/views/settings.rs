@@ -29,6 +29,7 @@ pub fn part_glyph(p: crate::desk::Part) -> char {
         TitleBars => crate::desk::glyph::TITLE_BAR,
         Notifications => g::BELL,
         Theme => g::MOON,
+        Accent => g::BRUSH,
         Menu => crate::desk::glyph::POINTER,
     }
 }

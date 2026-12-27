@@ -30,6 +30,7 @@ pub mod sqlite;
 pub mod stats;
 pub mod taskbar;
 pub mod tasks;
+pub mod themes;
 pub mod tray;
 pub mod util;
 pub mod wallpaper;
