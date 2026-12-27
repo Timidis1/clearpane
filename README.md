@@ -37,4 +37,4 @@ Get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then run `c
 ## Licence
 
 GPL 3.0, like Smooth. Three of its crates (`motion`, `shapes` and `compose`) are also under MIT or Apache 2.0.
-Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0. Not connected with Microsoft.
+Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0. Scores from ESPN. Not connected with Microsoft or ESPN.

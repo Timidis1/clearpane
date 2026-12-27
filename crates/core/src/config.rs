@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::sports::Team;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -105,6 +106,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    Sports,
 }
 
 impl Island {
@@ -122,6 +124,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Sports,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -142,6 +145,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub sports: Sports,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -302,6 +306,15 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sports {
+    /// `#6` instead of `6` in front of a team.
+    pub rank_sign: bool,
+    /// The ones somebody follows, the most important first.
+    pub teams: Vec<Team>,
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -405,6 +418,17 @@ impl Ai {
     }
 }
 impl Config {
+    /// The first team brings its island along.
+    pub fn follow(&mut self, t: Team) {
+        if self.sports.teams.iter().any(|x| x.same(&t)) {
+            return;
+        }
+        self.sports.teams.push(t);
+        if !self.bar.order.contains(&Island::Sports) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.bar.order.insert(at, Island::Sports);
+        }
+    }
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
@@ -435,6 +459,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            sports: section(&t, "sports"),
         };
         c.repair();
         c
@@ -519,6 +544,18 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn a_team_is_followed_once_and_brings_its_island() {
+        let mut c = Config::default();
+        let t = Team { league: "hockey/nhl".into(), id: "10".into(), name: "Montreal Canadiens".into(), short: "MTL".into(), logo: String::new() };
+        assert!(!c.bar.order.contains(&Island::Sports));
+        c.follow(t.clone());
+        c.follow(t);
+        c.sports.rank_sign = true;
+        assert_eq!(c.sports.teams.len(), 1);
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Sports).count(), 1);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn languages_round_trip() {

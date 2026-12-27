@@ -12,6 +12,25 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Emblems of teams, by their address.
+pub const LOGO: &str = "logo:";
+const DARK: &str = "dark:";
+/// `dark`: the one made for a dark background, if there is one.
+pub fn logo_key(url: &str, dark: bool) -> String {
+    format!("{LOGO}{}{url}", if dark { DARK } else { "" })
+}
+/// They hardly ever change, so each is fetched once.
+fn logo(url: &str) -> Option<Pixels> {
+    let file = smooth_platform::util::data_dir().join("logos").join(format!("{:016x}.png", crate::jobs::hash(url)));
+    if let Ok(p) = image::load(&file.to_string_lossy(), 96) {
+        return Some(p);
+    }
+    let p = image::decode(&smooth_platform::web::fetch(url, 1 << 20, |_| {}).ok()?, 96).ok()?;
+    let _ = std::fs::create_dir_all(file.parent()?);
+    let _ = image::save_png(&file, &p);
+    Some(p)
+}
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
@@ -22,6 +41,12 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();
+    }
+    if let Some(u) = key.strip_prefix(LOGO) {
+        return match u.strip_prefix(DARK) {
+            Some(u) => logo(&u.replacen("/500/", "/500-dark/", 1)).or_else(|| logo(u)),
+            None => logo(u),
+        };
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();

@@ -71,6 +71,23 @@ fn network_answers() {
 }
 
 #[test]
+fn scores() {
+    let seen = |g: Vec<sports::Game>| {
+        let mine: Vec<_> = g.iter().map(|g| g.home.team.clone()).collect();
+        let _ = (sports::main(&g, &mine, 1_798_000_000), sports::all(&g, &mine, 1_798_000_000), sports::pause(&g, 1_798_000_000));
+    };
+    feed(
+        &[
+            r#"{"events":[{"id":"1","date":"2026-12-28T00:30Z","competitions":[{"competitors":[{"homeAway":"home","score":"3","team":{"id":"10","abbreviation":"MTL","displayName":"Montréal"}},{"homeAway":"away","score":{"displayValue":"2"},"team":{"id":"21","displayName":"Toronto"}}],"status":{"type":{"state":"in","shortDetail":"2nd"}}}]}]}"#,
+            r#"{"id":"1","date":"2026-12-28T00:30Z","league":{"slug":"eng.fa","name":"FA Cup"},"competitions":[{"competitors":[{"homeAway":"home","team":{"id":"1","displayName":"É"}},{"homeAway":"away","team":{"id":"2","displayName":"B"}}]}]}"#,
+        ],
+        |t| sports::games(t, "soccer/eng.1", &|x| x).into_iter().for_each(seen),
+    );
+    feed(&[r#"{"sports":[{"leagues":[{"teams":[{"team":{"id":"10","displayName":"Montréal","logos":[{"href":"https://x/y.png"}]}}]}]}]}"#], |t| drop(sports::teams(t, "hockey/nhl")));
+    feed(&[r#"{"children":[{"standings":{"entries":[{"team":{"id":"1"},"stats":[{"name":"gamesPlayed","value":3.0},{"name":"rank","value":2.0}]}]}}]}"#], |t| drop(sports::table(t)));
+}
+
+#[test]
 fn releases() {
     feed(
         &[

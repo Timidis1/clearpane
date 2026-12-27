@@ -14,6 +14,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
+use smooth_core::sports::{self, Game, Side, Team};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
@@ -193,6 +194,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "tray-quick" => What::Quick(Quick::Main),
                 _ => What::Quick(Quick::Tray),
             }
+        }
+        "bar-sports" | "bar-sports-next" => {
+            st.cfg.bar.order = vec![Island::Memory, Island::Sports, Island::Status, Island::Pill, Island::Apps];
+            if name.ends_with("next") {
+                st.sports.iter_mut().flatten().for_each(|g| g.phase = if g.phase == sports::Phase::Before { g.phase } else { sports::Phase::Cancelled });
+            }
+            return Some(vec![]);
+        }
+        "sports-none" => {
+            st.cfg.sports.teams.clear();
+            What::Widget(Island::Sports)
         }
         "wifi" | "wifi-refreshing" => {
             st.net.scanning = name == "wifi-refreshing";
@@ -680,5 +692,32 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
+    let team = |league: &str, short: &str, name: &str| Team { league: league.into(), id: short.into(), name: name.into(), short: short.into(), logo: String::new() };
+    let (owls, foxes, gulls) = (team("hockey/nhl", "OWL", "Harbour Owls"), team("soccer/eng.1", "FOX", "Northfield Foxes"), team("football/nfl", "GUL", "Bay Gulls"));
+    let game = |id: &str, home: &Team, away: &Team, d: i64, m: i64, phase, score: [&str; 2], note: &str| {
+        let side = |t: &Team, s: &str| Side { team: t.clone(), score: s.into(), rank: None, record: String::new() };
+        let start = day.add(d).at(m);
+        Game {
+            league: home.league.clone(),
+            contest: sports::league_name(&home.league).into(),
+            id: id.into(),
+            start,
+            open: false,
+            phase,
+            note: note.into(),
+            home: side(home, score[0]),
+            away: side(away, score[1]),
+            link: "https://www.espn.com/".into(),
+        }
+    };
+    use sports::Phase::*;
+    st.sports = Some(vec![
+        game("1", &team("soccer/eng.1", "LAK", "Lakeside"), &foxes, -1, 900, Over, ["2", "1"], "FT"),
+        game("2", &owls, &team("hockey/nhl", "BRS", "Mountain Bears"), 0, 900, Live, ["3", "2"], "2nd - 12:34"),
+        game("3", &foxes, &team("soccer/eng.1", "UTD", "Westbrook United"), 2, 1185, Before, ["", ""], ""),
+        game("4", &team("hockey/nhl", "WOL", "Winterport Wolves"), &owls, 12, 1140, Before, ["", ""], ""),
+    ]);
+    st.teams = vec![team("hockey/nhl", "HAR", "Harbour City Hawks"), team("soccer/usa.1", "HFC", "Harbour FC")];
+    st.cfg.sports.teams = vec![owls, foxes, gulls];
     st
 }
