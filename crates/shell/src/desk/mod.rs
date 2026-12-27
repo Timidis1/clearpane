@@ -226,7 +226,7 @@ pub fn radius(st: &State) -> f32 {
         CORNER
     }
 }
-fn system32(file: &str) -> String {
+pub fn system32(file: &str) -> String {
     format!(r"{}\System32\{file}", std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into()))
 }
 fn picture(r: Room) -> IconRef {

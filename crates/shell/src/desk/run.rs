@@ -242,7 +242,7 @@ impl App {
         let pump = || {
             pump();
         };
-        frame::register(frame::Who { class: class(room), least, pump }, icon)?;
+        frame::register(frame::Who { class: class(room), least, app: IDS[(room != Room::Tasks) as usize], pump }, icon)?;
         let (win, k) = frame::window(title(room), kept.0, kept.1, cfg.general.size.factor())?;
         let (link, rx) = Link::new(win);
         let screen = frame::client(win);
