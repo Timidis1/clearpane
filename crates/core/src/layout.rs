@@ -1,4 +1,4 @@
-//! Where the islands go: side by side, the whole row in the middle of the screen.
+//! Where the islands go: side by side, the whole row or one of them in the middle of the screen.
 
 use crate::{rect, Rect};
 
@@ -23,6 +23,20 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     for i in items {
         out.push(Placed { kind: i.kind, x, w: i.w });
         x += i.w + gap;
+    }
+    out
+}
+
+/// A row with `who` in the middle of the screen. If one side is too long for that, the row moves over
+/// just as far as it must. Without `who` it is centred as a whole.
+pub fn row_around<K: Copy + PartialEq>(items: &[Item<K>], who: Option<K>, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut out = row(items, width, gap);
+    let (Some(p), Some(first), Some(last)) = (out.iter().find(|p| Some(p.kind) == who), out.first(), out.last()) else { return out };
+    let (least, most) = (margin - first.x, width - margin - last.x - last.w);
+    // A row that fills the screen has nowhere to go.
+    if least < most {
+        let dx = ((width - p.w) / 2.0 - p.x).round().clamp(least, most);
+        out.iter_mut().for_each(|p| p.x += dx);
     }
     out
 }
@@ -136,6 +150,26 @@ mod tests {
             let last = p.last().unwrap();
             assert!(even(&p) && p.len() == items.len(), "{p:?}");
             assert!((p[0].x - (1920.0 - last.x - last.w)).abs() <= 1.0, "{p:?}");
+        }
+    }
+    #[test]
+    fn one_island_can_hold_the_middle() {
+        let place = |items: &[Item<char>], who, w| row_around(items, who, w, 8.0, 8.0);
+        let items = [it('s', 230.0), it('p', 160.0), it('a', 700.0), it('i', 100.0)];
+        let p = place(&items, Some('a'), 1920.0);
+        assert!(even(&p) && p[2].x + 350.0 == 960.0, "{p:?}");
+        // First or last in the order, it is still in the middle.
+        for items in [vec![it('a', 700.0), it('s', 230.0)], vec![it('s', 230.0), it('a', 700.0)]] {
+            assert!(place(&items, Some('a'), 1920.0).iter().any(|p| p.kind == 'a' && p.x == 610.0));
+        }
+        // Too much on one side: the row stops at the edge.
+        let p = place(&items, Some('a'), 1400.0);
+        assert!(even(&p) && p[0].x == 8.0, "{p:?}");
+        let turned: Vec<_> = items.iter().rev().copied().collect();
+        let p = place(&turned, Some('a'), 1400.0);
+        assert!(even(&p) && p[3].x + p[3].w == 1392.0, "{p:?}");
+        for (who, w) in [(None, 1920.0), (Some('x'), 1920.0), (Some('a'), 1000.0)] {
+            assert_eq!(place(&items, who, w), row(&items, w, 8.0));
         }
     }
     #[test]

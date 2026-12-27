@@ -9,6 +9,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 ### New
 
+- Keep the apps, or the pill, in the middle of the screen, with the other islands on both sides: *Settings → Bar → In the middle of the screen*.
+- The pill can be dragged along the bar like the other islands.
 - Follow your teams: *Settings → Sports* finds them by name, in the NFL, NBA, NHL, MLB, college sports and the big soccer leagues. An island on
   the bar shows the live score, or when the next game is, and a click lists all of your teams' games,
   with their records, college rankings and places in the soccer tables.
