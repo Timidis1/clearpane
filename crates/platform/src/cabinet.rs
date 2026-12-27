@@ -3,6 +3,7 @@
 use crate::desktop::windows_of_explorer;
 use crate::fileop::alone;
 use crate::util::{foreground, hwnd, id, take};
+use smooth_core::files;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -28,14 +29,13 @@ pub struct Seen {
 }
 /// What our file manager is to open instead; `None` for what it cannot show.
 pub fn ours(s: &Seen) -> Option<String> {
-    // Home, This PC and Quick access: the place where ours begins.
-    const START: [&str; 3] = ["::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "::{679F85CB-0220-4080-B29B-5540CC05AAB6}"];
     let at = s.at.to_uppercase();
-    if START.contains(&at.as_str()) {
-        return Some(String::new());
+    // Home and Quick access are one page in ours.
+    if crate::places::QUICK.strip_prefix("shell:") == Some(&at) {
+        return Some(files::HOME.into());
     }
-    if at == crate::folder::BIN {
-        return Some(crate::folder::BIN.into());
+    if [files::HOME, files::PC, files::NET, files::BIN].contains(&at.as_str()) {
+        return Some(at);
     }
     let dir = std::path::Path::new(&s.at);
     let real = !at.starts_with("::") && dir.is_dir();
@@ -127,8 +127,9 @@ mod tests {
     fn only_what_can_be_shown_is_taken() {
         let win = std::env::var("SystemRoot").unwrap();
         let of = |at: &str, selected: Option<&str>| ours(&Seen { at: at.into(), selected: selected.map(Into::into) });
-        assert_eq!(of("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", None).as_deref(), Some(""));
-        assert_eq!(of("::{645ff040-5081-101b-9f08-00aa002f954e}", None).as_deref(), Some(crate::folder::BIN));
+        assert_eq!(of("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", None).as_deref(), Some(files::PC));
+        assert_eq!(of("::{679f85cb-0220-4080-b29b-5540cc05aab6}", None).as_deref(), Some(files::HOME));
+        assert_eq!(of("::{645ff040-5081-101b-9f08-00aa002f954e}", None).as_deref(), Some(files::BIN));
         assert_eq!(of(&win, None), Some(win.clone()));
         let file = format!(r"{win}\explorer.exe");
         assert_eq!(of(&win, Some(&file)), Some(file));

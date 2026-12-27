@@ -16,7 +16,9 @@ use windows::Win32::System::Com::{CoCreateInstance, IBindCtx, IPersistFile, CLSC
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
+use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
 const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 /// What File Explorer is set to: whether hidden files are shown, and the endings of names.
@@ -38,10 +40,29 @@ fn known(ext: &str) -> bool {
         })
     })
 }
+/// What Windows calls files with an ending, such as `Text Document`. The file itself is not touched.
+pub fn kind(ext: &str, folder: bool) -> String {
+    thread_local!(static KINDS: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default());
+    let key = if folder { "\\" } else { ext };
+    KINDS.with_borrow_mut(|k| {
+        k.entry(key.into())
+            .or_insert_with(|| {
+                let mut i = SHFILEINFOW::default();
+                let what = if folder { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
+                let name = if folder { "x".into() } else { format!("x.{ext}") };
+                unsafe { SHGetFileInfoW(&HSTRING::from(name), what, Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES) };
+                crate::util::text(&i.szTypeName)
+            })
+            .clone()
+    })
+}
 /// Give everything the name it has on screen. `endings`: files keep the end of their names.
 pub fn dress(v: &mut [Entry], endings: bool) {
     for e in v {
         let ext = e.ext();
+        if e.kind.is_empty() {
+            e.kind = kind(&ext, e.folder);
+        }
         if e.folder {
             // Its own folders have names in the language of Windows.
             if e.special {
@@ -56,7 +77,12 @@ pub fn dress(v: &mut [Entry], endings: bool) {
 /// Everything in a folder, in no order.
 pub fn list(dir: &str) -> std::io::Result<Vec<Entry>> {
     let mut v = vec![];
-    for e in std::fs::read_dir(dir)?.flatten() {
+    let all = match std::fs::read_dir(dir) {
+        // A computer with shares, or the inside of an archive.
+        Err(e) => return if crate::places::by_shell(dir) { crate::places::inside(dir).map_err(|e| std::io::Error::other(e.message())) } else { Err(e) },
+        Ok(all) => all,
+    };
+    for e in all.flatten() {
         if let Some(e) = entry(&e) {
             v.push(e);
         }
@@ -65,11 +91,18 @@ pub fn list(dir: &str) -> std::io::Result<Vec<Entry>> {
 }
 fn entry(e: &std::fs::DirEntry) -> Option<Entry> {
     // This comes with the list; nothing is opened for it.
-    let m = e.metadata().ok()?;
+    made_of(&e.path(), &e.metadata().ok()?)
+}
+/// One file, by its path.
+pub fn one(path: &str) -> Option<Entry> {
+    let p = std::path::Path::new(path);
+    made_of(p, &std::fs::metadata(p).ok()?)
+}
+fn made_of(path: &std::path::Path, m: &std::fs::Metadata) -> Option<Entry> {
     let a = m.file_attributes();
     let is = |f: FILE_FLAGS_AND_ATTRIBUTES| a & f.0 != 0;
     let folder = is(FILE_ATTRIBUTE_DIRECTORY);
-    let name = e.file_name().to_string_lossy().into_owned();
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
     Some(Entry {
         special: if folder { is(FILE_ATTRIBUTE_READONLY) || is(FILE_ATTRIBUTE_SYSTEM) } else { false },
         // What is both hidden and part of the system is nobody's business.
@@ -77,14 +110,14 @@ fn entry(e: &std::fs::DirEntry) -> Option<Entry> {
         folder,
         size: if folder { 0 } else { m.file_size() },
         modified: m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| to_local(d.as_secs() as i64)),
-        path: e.path().to_string_lossy().into_owned(),
+        path: path.to_string_lossy().into_owned(),
         name,
         ..Default::default()
     })
     .filter(|e| !(e.hidden && is(FILE_ATTRIBUTE_SYSTEM)))
 }
 
-fn item(path: &str) -> Result<IShellItem> {
+pub(crate) fn item(path: &str) -> Result<IShellItem> {
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(path.replace('/', "\\")), None::<&IBindCtx>) }
 }
 /// What Windows calls a folder in the language of its user.
@@ -92,26 +125,34 @@ pub fn title(path: &str) -> String {
     unsafe { item(path).and_then(|i| i.GetDisplayName(SIGDN_NORMALDISPLAY)) }.map(take).unwrap_or_else(|_| files::last(path).into())
 }
 
-/// The places everybody has: path and name.
+/// The places at the side: path and name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Places {
+    /// What is pinned, in the order it has in Windows.
     pub home: Vec<(String, String)>,
+    /// Folders with names of their own, pinned or not.
+    pub known: Vec<(String, String)>,
     pub disks: Vec<(String, String)>,
     pub bin: String,
+    pub home_name: String,
+    pub pc: String,
+    pub net: String,
 }
-pub const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+pub use files::BIN;
 
 pub fn places() -> Places {
-    let known = |id: &GUID| unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok().map(take).filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir());
+    let folder = |id: &GUID| unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok().map(take).filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir());
     let named = |p: String| (p.clone(), title(&p));
     let ids = [FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Documents, FOLDERID_Pictures, FOLDERID_Music, FOLDERID_Videos];
-    let mut home: Vec<(String, String)> = ids.iter().filter_map(known).map(named).collect();
+    let mut known: Vec<(String, String)> = ids.iter().filter_map(folder).map(named).collect();
     let cloud = std::env::var("OneDrive").ok().filter(|p| std::path::Path::new(p).is_dir());
-    home.extend(cloud.map(named));
-    Places { home, disks: disks().into_iter().map(named).collect(), bin: title(BIN) }
+    known.extend(cloud.map(named));
+    let pins: Vec<_> = crate::places::pins().into_iter().map(named).collect();
+    let home = if pins.is_empty() { known.clone() } else { pins };
+    Places { home, known, disks: disks().into_iter().map(named).collect(), bin: title(BIN), home_name: title(files::HOME), pc: title(files::PC), net: title(files::NET) }
 }
 /// Disks with something in them. A drive that is empty or out of reach is left out.
-fn disks() -> Vec<String> {
+pub(crate) fn disks() -> Vec<String> {
     let bits = unsafe { GetLogicalDrives() };
     let all = (0..26u8).filter(|n| bits >> n & 1 == 1).map(|n| format!("{}:\\", (b'A' + n) as char));
     all.filter(|d| {
@@ -120,6 +161,10 @@ fn disks() -> Vec<String> {
         kind == 4 || kind > 1 && unsafe { GetVolumeInformationW(&HSTRING::from(d.as_str()), None, None, None, None, None) }.is_ok()
     })
     .collect()
+}
+/// Can it be taken out? A stick, a card, a disc.
+pub fn removable(path: &str) -> bool {
+    path.len() <= 3 && matches!(unsafe { GetDriveTypeW(&HSTRING::from(path)) }, 2 | 5)
 }
 /// A day as the region writes it, such as `12/24/2026`.
 pub fn short_date(d: smooth_core::date::Date) -> String {
@@ -187,7 +232,24 @@ pub fn thumbnail(path: &str, px: i32) -> Option<Pixels> {
     Some(p)
 }
 pub fn icon(path: &str, px: i32) -> Option<Pixels> {
+    if files::parent(path).is_some_and(|p| crate::places::archive(&p)) {
+        return by_kind(path).map(image::trim);
+    }
     picture(path, px, SIIGBF_ICONONLY).map(image::trim)
+}
+/// The icon of its kind. What is in an archive has no other.
+fn by_kind(path: &str) -> Option<Pixels> {
+    unsafe {
+        let folder = item(path).and_then(|i| i.GetAttributes(SFGAO_FOLDER)).is_ok_and(|a| a.contains(SFGAO_FOLDER)) && !files::packed(&path.rsplit('.').next().unwrap_or("").to_lowercase());
+        let what = if folder { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
+        let mut i = SHFILEINFOW::default();
+        SHGetFileInfoW(&HSTRING::from(files::last(path)), what, Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES);
+        let all: IImageList = SHGetImageList(SHIL_JUMBO as i32).ok()?;
+        let h = all.GetIcon(i.iIcon, ILD_TRANSPARENT.0).ok()?;
+        let p = image::from_hicon(h);
+        let _ = DestroyIcon(h);
+        p
+    }
 }
 fn picture(path: &str, px: i32, how: SIIGBF) -> Option<Pixels> {
     unsafe {
@@ -212,10 +274,10 @@ pub fn shortcut_folder(path: &str) -> Option<String> {
 
 /// Look for names in a folder and everything below it, the nearest first. Reports a few at a time; ends as soon as `turn` is no
 /// longer the number it was started with.
-pub fn search(dir: &str, query: &str, hidden: bool, turn: &Arc<AtomicU64>, mut found: impl FnMut(Vec<Entry>, bool)) {
+pub fn search(dirs: &[String], query: &str, hidden: bool, turn: &Arc<AtomicU64>, mut found: impl FnMut(Vec<Entry>, bool)) {
     const MOST: usize = 2000;
     let mine = turn.load(SeqCst);
-    let mut left = std::collections::VecDeque::from([dir.to_string()]);
+    let mut left = std::collections::VecDeque::from(dirs.to_vec());
     let (mut some, mut n, mut last) = (vec![], 0, Instant::now());
     while let Some(d) = left.pop_front() {
         let Ok(all) = std::fs::read_dir(&d) else { continue };
@@ -293,7 +355,7 @@ mod tests {
         assert_eq!(v.iter().map(|e| (e.name.as_str(), e.folder, e.size)).collect::<Vec<_>>(), [("Holiday", true, 0), ("other.txt", false, 5), ("Photo 1.txt", false, 5)]);
         assert!((v[1].modified - crate::util::local_now()).abs() < 60);
         let (mut got, turn) = (vec![], Arc::new(AtomicU64::new(1)));
-        search(&d, "PHOTO", false, &turn, |v, _| got.extend(v.into_iter().map(|e| e.name)));
+        search(std::slice::from_ref(&d), "PHOTO", false, &turn, |v, _| got.extend(v.into_iter().map(|e| e.name)));
         got.sort();
         assert_eq!(got, ["Photo 1.txt", "Photos", "photo 2.txt"]);
         let _ = std::fs::remove_dir_all(&dir);

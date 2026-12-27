@@ -1,5 +1,5 @@
 //! What the file manager looks like: where everything is, and how it is drawn.
-use super::frame::{self, MAP, TOP};
+use super::frame::{self, MAP};
 use super::work::Want;
 use super::{Act, App, Hover, What};
 use crate::ui::{self, g, Role, Ui};
@@ -8,8 +8,8 @@ use smooth_compose::glass::fade;
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame};
 use smooth_compose::{Align, Bitmap, Gfx, Glass, Layer, Painter, Shape};
 use smooth_core::color::Palette;
-use smooth_core::files::{self, Entry, Place, Sheet};
-use smooth_core::i18n::tr;
+use smooth_core::files::{self, By, Entry, Place, Sheet, View};
+use smooth_core::i18n::{plural, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::folder;
 use std::borrow::Cow;
@@ -30,8 +30,13 @@ const AIR: f32 = 8.0;
 const SOFT: f32 = 14.0;
 const NAME: f32 = 13.0;
 const LINE: f32 = 18.0;
-const DATE: f32 = 158.0;
-const BYTES: f32 = 78.0;
+/// The row of tabs with the way below it, the row of buttons, the line at the bottom, a heading in the list.
+pub const HEAD: f32 = 86.0;
+const BAR: f32 = 42.0;
+const FOOT: f32 = 30.0;
+const TITLE: f32 = 38.0;
+/// What is known about the chosen thing, at the right.
+const PANE: f32 = 282.0;
 
 pub mod glyph {
     pub const FORWARD: char = '\u{E72A}';
@@ -53,6 +58,14 @@ pub mod glyph {
     pub const MAXIMIZE: char = '\u{E922}';
     pub const SMALLER: char = '\u{E923}';
     pub const CLOSE: char = '\u{E8BB}';
+    pub const REDO: char = '\u{E7A6}';
+    pub const GROUP: char = '\u{F168}';
+    pub const PANE: char = '\u{E90D}';
+    pub const ZIP: char = '\u{F012}';
+    pub const EJECT: char = '\u{F847}';
+    pub const SELECT: char = '\u{E8B3}';
+    pub const TILES: char = '\u{F0E2}';
+    pub const NEW: char = '\u{E710}';
 }
 
 /// Something to press outside of the list.
@@ -64,6 +77,18 @@ pub struct Spot {
     pub radius: f32,
     pub on: bool,
     pub alive: bool,
+    /// Drawn in it, with the label beside it, and a small arrow for a menu.
+    pub glyph: Option<char>,
+    pub text: bool,
+    pub arrow: bool,
+    /// How far a folder in the tree is moved in.
+    pub dent: f32,
+}
+impl Spot {
+    /// Says its name when the pointer rests on it, because it does not show it.
+    pub fn quiet(&self) -> bool {
+        !self.text && (self.glyph.is_some() && !matches!(self.act, Act::Minimize | Act::Maximize | Act::Close | Act::Unfold(_)) || matches!(self.act, Act::Tab(_)) && self.r.w < 50.0)
+    }
 }
 
 struct Row {
@@ -91,6 +116,9 @@ pub struct Scene {
     bar: Frame,
     empty: Layer,
     toast: Layer,
+    foot: Layer,
+    pane: Layer,
+    tip: Layer,
     pub field: ContainerVisual,
     field_layer: Layer,
     caret: Caret,
@@ -121,6 +149,9 @@ impl Scene {
             rows: HashMap::new(),
             empty: gfx.layer()?,
             toast: gfx.layer()?,
+            foot: gfx.layer()?,
+            pane: gfx.layer()?,
+            tip: gfx.layer()?,
             field_layer: gfx.layer()?,
             caret: Caret::new(gfx, pal.accent)?,
             view,
@@ -145,13 +176,17 @@ impl Scene {
             s.head.visual.cast()?,
             s.top.visual.cast()?,
             s.side.visual.cast()?,
+            s.foot.visual.cast()?,
+            s.pane.visual.cast()?,
             s.bar.visual.cast()?,
             s.focus.visual.cast()?,
             s.toast.visual.cast()?,
+            s.tip.visual.cast()?,
         ] {
             s.glass.content.Children()?.InsertAtTop(&v)?;
         }
         s.toast.visual.SetOpacity(0.0)?;
+        s.tip.visual.SetOpacity(0.0)?;
         Ok(s)
     }
     fn at(v: &impl Interface, x: f32, y: f32, k: f32) -> Result<()> {
@@ -194,6 +229,59 @@ fn breakable(s: &str) -> Cow<'_, str> {
     }
     Cow::Owned(out)
 }
+/// The arrow that opens a branch of the tree. It comes before the row it is in, because it is pressed instead.
+fn fold(v: &mut Vec<Spot>, row: Rect, path: &str, open: bool, name: &str) {
+    let r = rect(row.right() - 31.0, row.y + (row.h - 24.0) / 2.0, 24.0, 24.0);
+    v.push(Spot {
+        r,
+        act: Act::Unfold(path.into()),
+        label: name.into(),
+        radius: 7.0,
+        on: false,
+        alive: true,
+        glyph: Some(if open { g::DOWN } else { g::RIGHT }),
+        text: false,
+        arrow: false,
+        dent: 0.0,
+    });
+}
+/// Small ones are rounded up: only what is empty has nothing.
+fn size(n: u64) -> String {
+    ui::bytes(if n < 1_000_000 { n.div_ceil(1024) * 1024 } else { n })
+}
+pub fn column(by: By) -> &'static str {
+    match by {
+        By::Name => tr("Name"),
+        By::Date => tr("Date"),
+        By::Kind => tr("Type"),
+        By::Size => tr("Size"),
+    }
+}
+pub fn view_glyph(v: View) -> char {
+    match v {
+        View::Details | View::List => glyph::LIST,
+        View::Tiles => glyph::TILES,
+        _ => glyph::GRID,
+    }
+}
+/// The keys that do the same.
+fn key_of(a: &Act) -> &'static str {
+    match a {
+        Act::Back => "Alt+\u{2190}",
+        Act::Forward => "Alt+\u{2192}",
+        Act::Up => "Alt+\u{2191}",
+        Act::Refresh => "F5",
+        Act::NewTab => "Ctrl+T",
+        Act::CloseTab(_) => "Ctrl+W",
+        Act::Cut => "Ctrl+X",
+        Act::Copy => "Ctrl+C",
+        Act::Paste => "Ctrl+V",
+        Act::Rename => "F2",
+        Act::Delete => "Del",
+        Act::Pane => "Alt+P",
+        _ => "",
+    }
+}
 /// Something that is likely to have a picture in it.
 fn visual(e: &Entry) -> bool {
     !e.folder
@@ -232,13 +320,13 @@ fn visual(e: &Entry) -> bool {
         )
 }
 
-fn picture(p: &Painter, b: &Bitmap, a: Rect, inside: bool, shade: f32) {
+fn picture(p: &Painter, b: &Bitmap, a: Rect, inside: bool, shade: f32, air: f32) {
     if inside && b.w.min(b.h) >= 90 {
         p.image(b, a, 11.0, shade);
     } else {
         // Small ones are not blown up.
         let (w, h) = (b.w as f32 / p.scale, b.h as f32 / p.scale);
-        let r = a.inset(12.0, 12.0);
+        let r = a.inset(air, air);
         p.image_fit(b, if w < r.w && h < r.h { a.center(w, h) } else { r }, shade);
     }
 }
@@ -260,45 +348,84 @@ impl App {
         all.insert(key, h);
         h
     }
-    /// A list with dates and sizes, rather than pictures.
-    pub fn as_list(&self) -> bool {
-        self.manner.list || self.found.is_some()
+    /// The start page and the disks always look the same; what was found needs room for where it is.
+    pub fn view(&self) -> View {
+        match self.trail.here() {
+            _ if self.found.is_some() => View::Details,
+            Place::Home | Place::Pc | Place::Net => View::Tiles,
+            _ => self.manner.view(),
+        }
+    }
+    /// Can it be shown and sorted in other ways?
+    pub fn free(&self) -> bool {
+        self.found.is_none() && matches!(self.trail.here(), Place::Folder(_) | Place::Bin)
     }
     fn unit(&self) -> (f32, f32) {
         (self.size.0 as f32 / self.k, self.size.1 as f32 / self.k)
     }
     fn side_width(&self) -> f32 {
-        let all = self.places.home.iter().chain(&self.places.disks).map(|p| p.1.as_str()).chain([self.places.bin.as_str()]);
+        let p = &self.places;
+        let all = p.home.iter().chain(&p.disks).map(|p| p.1.as_str()).chain([p.bin.as_str(), p.pc.as_str(), p.home_name.as_str(), p.net.as_str()]);
         let w = all.map(|s| self.gfx.shared.measure(s, NAME, 600, None).0).fold(0.0, f32::max);
-        (w.ceil() + 44.0 + 14.0).clamp(153.0, 240.0)
+        (w.ceil() + 44.0 + 34.0).clamp(168.0, 250.0)
+    }
+    /// There is only room for it beside a list that is wide enough.
+    pub fn pane_width(&self) -> f32 {
+        if self.manner.pane && self.unit().0 - self.side_w - PANE > 330.0 {
+            PANE
+        } else {
+            0.0
+        }
     }
     /// Where the list is seen, in the window.
     pub fn area(&self) -> Rect {
         let (w, h) = self.unit();
         let x = MARGIN + self.side_w + 20.0 - AIR;
-        let y = TOP - 2.0 + if self.as_list() && !self.entries.is_empty() { 30.0 } else { 0.0 };
-        rect(x, y, (w - x).max(1.0), (h - y).max(1.0))
+        let table = self.view() == View::Details && !self.entries.is_empty();
+        let y = HEAD + BAR + if table { 28.0 } else { 0.0 };
+        rect(x, y, (w - x - self.pane_width()).max(1.0), (h - y - FOOT).max(1.0))
+    }
+    /// The least width of a cell, the space between two, and how high a picture is where nothing has more to show than an icon.
+    fn cells(&self) -> (f32, f32, f32) {
+        match self.view() {
+            View::Largest => (250.0, 16.0, 150.0),
+            View::Large => (148.0, 13.0, 92.0),
+            View::Medium => (104.0, 10.0, 62.0),
+            View::List => (210.0, 8.0, 0.0),
+            View::Tiles => (236.0, 10.0, 0.0),
+            View::Details => (0.0, 0.0, 0.0),
+        }
+    }
+    /// How big an icon is.
+    fn icon_size(&self) -> f32 {
+        match self.view() {
+            View::Largest => 118.0,
+            View::Large => 72.0,
+            View::Medium => 46.0,
+            View::Tiles => 40.0,
+            View::Details => 26.0,
+            View::List => 20.0,
+        }
     }
     /// The height of the picture in a cell.
-    fn thumb(cell: f32, tall: bool) -> f32 {
+    fn thumb(&self, cell: f32, tall: bool) -> f32 {
         if tall {
             (cell * 0.795).round()
         } else {
-            92.0
+            self.cells().2
         }
     }
     fn picture_height(&self, i: usize, cell: f32) -> f32 {
-        App::thumb(cell, self.tall.get(i / self.sheet.cols.max(1)).copied().unwrap_or(true))
+        self.thumb(cell, self.tall.get(i).copied().unwrap_or(true))
     }
-    /// Widths of name, date and size.
-    fn columns(w: f32) -> (f32, f32, f32) {
-        let date = if w > 470.0 { DATE } else { 0.0 };
-        (w - date - BYTES - 48.0 - 16.0, date, BYTES)
+    /// The width of the name in a table, and the columns beside it.
+    pub fn columns(&self, w: f32) -> (f32, Vec<(By, f32)>) {
+        self.manner.table(w - 48.0 - 8.0)
     }
     fn below(&self, e: &Entry) -> Option<String> {
         self.found.as_ref()?;
-        let Place::Folder(root) = self.trail.here() else { return None };
         let up = files::parent(&e.path)?;
+        let Place::Folder(root) = self.trail.here() else { return Some(up) };
         let rest = up.get(root.trim_end_matches('\\').len()..).unwrap_or("").trim_start_matches('\\');
         (!rest.is_empty()).then(|| rest.replace('\\', " \u{203A} "))
     }
@@ -324,24 +451,44 @@ impl App {
         let first = self.sheet.near(was, was).start;
         let top = (was > 0.0 && !self.sheet.rows.is_empty()).then(|| {
             let row = first.min(self.sheet.rows.len() - 1);
-            (row * self.sheet.cols, was - self.sheet.rows[row].0)
+            (self.sheet.items(row).start, was - self.sheet.rows[row].0)
         });
         let a = self.area();
         let w = a.w - 2.0 * AIR - 14.0;
         let n = self.entries.len();
-        self.sheet = if self.as_list() {
-            let name = App::columns(w).0;
-            Sheet::new(n, w, 0.0, 0.0, 2.0, |i, _| {
+        let view = self.view();
+        let heads = files::headings(&self.entries);
+        let (groups, title) = if heads.is_empty() { (vec![n], 0.0) } else { (heads.iter().map(|h| h.1).collect(), TITLE) };
+        self.heads = heads;
+        let (least, gap, _) = self.cells();
+        self.sheet = match view {
+            View::Details => {
+                let name = self.columns(w).0;
+                Sheet::under(&groups, title, w, 0.0, 0.0, 2.0, |i, _| {
+                    let e = &self.entries[i];
+                    let sub = self.below(e).map_or(0.0, |s| self.name_height(&s, name));
+                    (self.label_height(i, name) + sub + 16.0).max(36.0)
+                })
+            }
+            View::List => Sheet::under(&groups, title, w, least, gap, 2.0, |i, cell| (self.label_height(i, cell - 48.0) + 14.0).max(32.0)),
+            View::Tiles => Sheet::under(&groups, title, w, least, gap, 8.0, |i, cell| {
                 let e = &self.entries[i];
-                let sub = self.below(e).map_or(0.0, |s| self.name_height(&s, name));
-                (self.label_height(i, name) + sub + 18.0).max(38.0)
-            })
-        } else {
-            let (least, gap) = (148.0, 13.0);
-            let cols = (((w + gap) / (least + gap)) as usize).max(1);
-            // A row of folders does without the room for pictures.
-            self.tall = self.entries.chunks(cols).map(|r| r.iter().any(visual)).collect();
-            Sheet::new(n, w, least, gap, 14.0, |i, cell| App::thumb(cell, self.tall[i / cols]) + 10.0 + self.label_height(i, cell))
+                let more = if e.space.is_some() { 26.0 } else { self.line_below(e).map_or(0.0, |s| self.name_height(&s, cell - 74.0)) };
+                (self.label_height(i, cell - 74.0) + more + 20.0).max(62.0)
+            }),
+            _ => {
+                // A row of folders does without the room for pictures.
+                let cols = Sheet::fits(w, least, gap);
+                let mut from = 0;
+                self.tall = vec![];
+                for many in &groups {
+                    for row in self.entries[from..from + many].chunks(cols) {
+                        self.tall.extend(vec![row.iter().any(visual); row.len()]);
+                    }
+                    from += many;
+                }
+                Sheet::under(&groups, title, w, least, gap, 14.0, |i, cell| self.thumb(cell, self.tall[i]) + 10.0 + self.label_height(i, cell))
+            }
         };
         let to = top.map_or(0.0, |(i, by)| self.sheet.rect(i.min(n.saturating_sub(1))).y + by).clamp(0.0, self.most());
         if to != was {
@@ -365,126 +512,215 @@ impl App {
     }
 
     /// Everything around the list.
-    fn spots(&mut self) {
+    pub fn spots(&mut self) {
         let (w, h) = self.unit();
         let mut v: Vec<Spot> = vec![];
-        let spot = |r, act, label: &str, alive| Spot { r, act, label: label.into(), radius: 9.0, on: false, alive };
+        let spot = |r, act, label: &str, alive| Spot { r, act, label: label.into(), radius: 9.0, on: false, alive, glyph: None, text: false, arrow: false, dent: 0.0 };
+        let icon = |r, act, glyph, label: &str, alive| Spot { glyph: Some(glyph), ..spot(r, act, label, alive) };
         let here = self.trail.here().clone();
-        let up = matches!(&here, Place::Folder(p) if files::parent(p).is_some());
-        for (n, (act, label, alive)) in [(Act::Back, tr("Back"), self.trail.can(false)), (Act::Forward, tr("Forward"), self.trail.can(true)), (Act::Up, tr("Up"), up)].into_iter().enumerate() {
-            v.push(spot(rect(12.0 + n as f32 * 31.0, 10.0, 32.0, 32.0), act, label, alive));
-        }
+        // The window.
         let mut x = w - 12.0 - 32.0;
-        for (act, label) in [(Act::Close, tr("Close")), (Act::Maximize, if self.zoomed { tr("Restore") } else { tr("Maximize") }), (Act::Minimize, tr("Minimize"))] {
-            v.push(spot(rect(x, 10.0, 32.0, 32.0), act, label, true));
+        let size = if self.zoomed { (glyph::SMALLER, tr("Restore")) } else { (glyph::MAXIMIZE, tr("Maximize")) };
+        for (act, g, label) in [(Act::Close, glyph::CLOSE, tr("Close")), (Act::Maximize, size.0, size.1), (Act::Minimize, glyph::MINIMIZE, tr("Minimize"))] {
+            v.push(icon(rect(x, 8.0, 32.0, 32.0), act, g, label, true));
             x -= 32.0;
         }
-        x -= 12.0;
-        let bin = here == Place::Bin;
-        let mut more = vec![(Act::ViewMenu, tr("View"))];
-        if bin {
-            more.push((Act::EmptyBin, tr("Empty Recycle Bin")))
-        } else {
-            more.push((Act::Search, tr("Search")))
+        // The tabs. With too many, only the one in front keeps its name.
+        let room = x - 12.0 - 40.0;
+        let names: Vec<String> = (0..self.tabs.len()).map(|n| self.tab_title(n)).collect();
+        let wide = |s: &str, close: bool| (self.gfx.shared.measure(s, NAME, 600, None).0.ceil() + 38.0 + if close { 30.0 } else { 14.0 }).clamp(96.0, 236.0);
+        let named: Vec<f32> = names.iter().map(|s| wide(s, true) + 4.0).collect();
+        let all = named.iter().sum::<f32>() <= room;
+        let mut x = 12.0;
+        for (n, name) in names.iter().enumerate() {
+            let on = n == self.tab;
+            let tw = if all || on { named[n] - 4.0 } else { 34.0 };
+            if x + tw > 12.0 + room + 1.0 && !on {
+                continue;
+            }
+            let a = rect(x, 8.0, tw, 32.0);
+            if all || on {
+                v.push(icon(rect(a.right() - 27.0, 13.0, 22.0, 22.0), Act::CloseTab(n), g::CLOSE, tr("Close tab"), true));
+            }
+            v.push(Spot { on, radius: 10.0, ..spot(a, Act::Tab(n), name, true) });
+            x += tw + 4.0;
         }
-        for (act, label) in more {
-            v.push(spot(rect(x, 10.0, 32.0, 32.0), act, label, true));
-            x -= 32.0;
+        v.push(icon(rect(x, 8.0, 32.0, 32.0), Act::NewTab, glyph::NEW, tr("New tab"), true));
+        // The way.
+        let steps = [
+            (Act::Back, g::BACK, tr("Back"), self.trail.can(false) || self.found.is_some()),
+            (Act::Forward, glyph::FORWARD, tr("Forward"), self.trail.can(true)),
+            (Act::Up, glyph::UP, tr("Up"), here.up().is_some()),
+            (Act::Refresh, g::REFRESH, tr("Refresh"), true),
+        ];
+        for (n, (act, g, label, alive)) in steps.into_iter().enumerate() {
+            v.push(icon(rect(12.0 + n as f32 * 34.0, 47.0, 32.0, 32.0), act, g, label, alive));
         }
-        // The way here stands in the middle, or as near to it as there is room.
-        let (left, right) = (118.0, x + 24.0);
-        self.lane = rect(left, 9.0, (right - left).max(40.0), 34.0);
+        let seek = if here == Place::Bin { 0.0 } else { (w * 0.24).clamp(150.0, 260.0) };
+        self.seek = rect(w - 14.0 - seek, 47.0, seek, 32.0);
+        let left = 12.0 + 4.0 * 34.0 + 8.0;
+        let right = if seek > 0.0 { self.seek.x - 8.0 } else { w - 14.0 };
+        self.lane = rect(left, 47.0, (right - left).max(40.0), 32.0);
         let names: Vec<(String, String)> = match &here {
-            Place::Bin => vec![(self.places.bin.clone(), String::new())],
             Place::Folder(p) => {
-                let known: Vec<_> = self.places.home.iter().chain(&self.places.disks).cloned().collect();
+                let known: Vec<_> = self.places.known.iter().chain(&self.places.disks).cloned().collect();
                 let mut c = files::crumbs(p, &known);
                 if let (Some(l), Some(t)) = (c.last_mut(), &self.title) {
                     l.0 = t.clone();
                 }
                 c
             }
+            _ => vec![(self.title.clone().unwrap_or_default(), String::new())],
         };
-        let wide = |s: &str| self.gfx.shared.measure(s, NAME + 0.5, 600, None).0.ceil();
+        let wide = |s: &str| self.gfx.shared.measure(s, NAME, 600, None).0.ceil();
         let sum = |c: &[(String, String)]| c.iter().map(|c| wide(&c.0) + 22.0).sum::<f32>() - 22.0;
         let mut from = 0;
-        let icon = 30.0;
-        while from + 1 < names.len() && sum(&names[from..]) + icon + if from > 0 { 34.0 } else { 0.0 } > self.lane.w - 16.0 {
+        while from + 1 < names.len() && sum(&names[from..]) + 30.0 + if from > 0 { 44.0 } else { 0.0 } > self.lane.w - 26.0 {
             from += 1;
         }
-        let dropped = if from > 0 { 34.0 } else { 0.0 };
-        let all = sum(&names[from..]) + icon + dropped;
-        let mut x = ((w - all) / 2.0).clamp(left + 8.0, (right - all - 8.0).max(left + 8.0));
-        self.crumb_icon = rect(x, 16.0, 20.0, 20.0);
-        x += icon;
+        self.crumb_icon = rect(left + 11.0, 54.0, 18.0, 18.0);
+        let mut x = left + 38.0;
         self.crumbs = vec![];
         if from > 0 {
-            v.push(spot(rect(x - 4.0, 13.0, 26.0, 26.0), Act::CrumbMenu(names[..from].to_vec()), tr("Up"), true));
-            self.crumbs.push((String::new(), rect(x - 4.0, 13.0, 26.0, 26.0)));
-            x += dropped;
+            let r = rect(x - 4.0, 50.0, 26.0, 26.0);
+            v.push(spot(r, Act::CrumbMenu(names[..from].to_vec()), tr("Up"), true));
+            self.crumbs.push((String::new(), r));
+            x += 44.0;
         }
         let last = names.len() - 1;
+        let edge = self.lane.right() - 10.0;
         for (n, (name, path)) in names.into_iter().enumerate().skip(from) {
-            let r = rect(x, 9.0, wide(&name).min(right - x), 34.0);
-            let act = match (n == last, bin) {
-                (true, false) => Act::Path,
-                (true, true) => Act::None,
-                _ => Act::Go(Place::Folder(path)),
-            };
-            if act != Act::None {
-                v.push(Spot { r: r.inset(-7.0, 4.0), ..spot(r, act, &name, true) });
-            }
+            let r = rect(x, 46.0, wide(&name).min(edge - x), 34.0);
+            let act = if n == last { Act::Path } else { Act::Go(Place::Folder(path)) };
+            v.push(Spot { r: r.inset(-7.0, 4.0), radius: 8.0, ..spot(r, act, &name, true) });
             x += r.w + 22.0;
             self.crumbs.push((name, r));
         }
-        // The places, and the disks at the bottom if everything fits.
-        let height = |s: &str| self.name_height(s, self.side_w - 58.0) + SIDE_ROW - LINE;
-        let row = |y: f32, name: &str, to: Place| {
-            let on = match (&to, &here) {
-                (Place::Folder(a), Place::Folder(b)) => files::same(a, b),
-                (a, b) => a == b,
-            };
-            Spot { on, radius: 11.0, ..spot(rect(MARGIN, y, self.side_w, height(name)), Act::Go(to), name, true) }
-        };
-        let mut y = TOP + 4.0;
+        // The rest of the lane is for typing.
+        v.push(Spot { radius: 10.0, ..spot(self.lane, Act::Path, tr("Folder"), true) });
+        if seek > 0.0 {
+            v.push(Spot { radius: 10.0, ..spot(self.seek, Act::Search, tr("Search"), true) });
+        }
+        self.buttons(&mut v);
+        // The line at the bottom.
+        let y = h - FOOT + 1.0;
+        if self.packing.is_some() {
+            let x = MARGIN + self.side_w + 20.0 + self.foot_text().1 + 4.0;
+            v.push(icon(rect(x, y, 26.0, 26.0), Act::Stop, g::CLOSE, tr("Stop"), true));
+        } else if self.free() {
+            let on = self.view();
+            for (n, (view, g, label)) in [(View::Large, glyph::GRID, tr("Large icons")), (View::Details, glyph::LIST, tr("Details"))].into_iter().enumerate() {
+                v.push(Spot { on: on == view, radius: 7.0, ..icon(rect(w - 42.0 - n as f32 * 30.0, y, 26.0, 26.0), Act::View(view), g, label, true) });
+            }
+        }
+        // The places.
+        let mut y = HEAD + 4.0;
         let mut side = vec![];
-        for (p, name) in &self.places.home {
-            side.push(row(y, name, Place::Folder(p.clone())));
-            y += height(name) + 3.0;
+        for place in self.side() {
+            let Some((to, name, deep, folds)) = place else {
+                y += 12.0;
+                continue;
+            };
+            let dent = (deep as f32 * 14.0).min(70.0);
+            let high = self.name_height(&name, self.side_w - 44.0 - 34.0 - dent) + SIDE_ROW - LINE;
+            let a = rect(MARGIN, y, self.side_w, high);
+            if let (true, Place::Folder(p)) = (folds, &to) {
+                let open = self.tree.contains_key(&p.to_lowercase());
+                fold(&mut side, a, p, open, &name);
+            }
+            side.push(Spot { on: to.is(&here), radius: 11.0, dent, ..spot(a, Act::Go(to), &name, true) });
+            y += high + 2.0;
         }
-        let low: Vec<(&str, Place)> =
-            self.places.disks.iter().map(|(p, n)| (n.as_str(), Place::Folder(p.clone()))).chain([(self.places.bin.as_str(), Place::Bin)]).filter(|l| !l.0.is_empty()).collect();
-        let need: f32 = low.iter().map(|l| height(l.0) + 3.0).sum::<f32>() + MARGIN - 3.0;
-        y = (y + 14.0).max(h - need);
-        for (name, to) in low {
-            side.push(row(y, name, to));
-            y += height(name) + 3.0;
-        }
-        self.side_total = (y + MARGIN - 3.0 - TOP).max(h - TOP);
-        self.side_scroll = self.side_scroll.clamp(0.0, self.side_total - (h - TOP));
+        self.side_total = (y + MARGIN - HEAD).max(h - HEAD);
+        self.side_scroll = self.side_scroll.clamp(0.0, self.side_total - (h - HEAD));
         for s in &mut side {
             s.r.y -= self.side_scroll;
         }
-        self.side_from = v.len();
-        v.extend(side);
-        if self.as_list() && !self.entries.is_empty() {
+        // The columns.
+        if self.view() == View::Details && !self.entries.is_empty() {
             let a = self.area();
             let w = a.w - 2.0 * AIR - 14.0;
-            let (name, date, size) = App::columns(w);
-            let x = a.x + AIR;
-            let y = a.y - 28.0;
-            for (r, by, label) in [
-                (rect(x + 40.0, y, name, 24.0), files::By::Name, tr("Name")),
-                (rect(x + 48.0 + name, y, date, 24.0), files::By::Date, tr("Date")),
-                (rect(x + 48.0 + name + date, y, size + 8.0, 24.0), files::By::Size, tr("Size")),
-            ] {
-                if r.w > 0.0 {
-                    v.push(Spot { radius: 7.0, ..spot(r, Act::Sort(by), label, self.found.is_none()) });
-                }
+            let (name, all) = self.columns(w);
+            let x = a.x + AIR + 48.0;
+            let y = a.y - 27.0;
+            let sorts = self.found.is_none();
+            let mut to = x + name;
+            for (by, w) in &all {
+                v.push(Spot { radius: 3.0, ..spot(rect(to - 4.0, y + 3.0, 7.0, 18.0), Act::Edge(*by), "", true) });
+                to += w;
+            }
+            v.push(Spot { radius: 7.0, ..spot(rect(x - 8.0, y, name, 24.0), Act::Sort(By::Name), tr("Name"), sorts) });
+            let mut to = x + name;
+            for (by, w) in all {
+                v.push(Spot { radius: 7.0, ..spot(rect(to, y, w - 2.0, 24.0), Act::Sort(by), column(by), sorts) });
+                to += w;
             }
         }
+        self.side_from = v.len();
+        v.extend(side);
         self.spots = v;
         self.tell_window();
+    }
+    /// The row of buttons above the list. They lose their names before they run out of room.
+    fn buttons(&self, v: &mut Vec<Spot>) {
+        let left = MARGIN + self.side_w + 20.0 - 6.0;
+        let right = self.unit().0 - 14.0;
+        let y = HEAD + 3.0;
+        let c = self.can();
+        // What it does, whether it is named, whether a menu opens, and whether something can come of it now. Nothing: a space.
+        type Button = Option<(Act, char, &'static str, bool, bool, bool)>;
+        let mut all: Vec<Button> = vec![];
+        let bin = *self.trail.here() == Place::Bin;
+        if bin {
+            all.push(Some((Act::EmptyBin, g::DELETE, tr("Empty Recycle Bin"), true, false, !self.entries.is_empty())));
+            all.push(Some((Act::Restore, glyph::UNDO, tr("Restore"), true, false, c.some)));
+            all.push(Some((Act::Delete, g::DELETE, tr("Delete for good"), false, false, c.some)));
+        } else {
+            all.push(Some((Act::NewMenu, glyph::NEW, tr("New"), true, true, c.make)));
+            all.push(None);
+            all.extend([
+                Some((Act::Cut, glyph::CUT, tr("Cut"), false, false, c.change)),
+                Some((Act::Copy, g::COPY, tr("Copy"), false, false, c.copy)),
+                Some((Act::Paste, g::PASTE, tr("Paste"), false, false, c.make && c.clip)),
+                Some((Act::Rename, glyph::RENAME, tr("Rename"), false, false, c.change)),
+                Some((Act::Share, glyph::SHARE, tr("Share"), false, false, c.share)),
+                Some((Act::Delete, g::DELETE, tr("Delete"), false, false, c.change)),
+            ]);
+        }
+        all.push(None);
+        all.push(Some((Act::SortMenu, glyph::SORT, tr("Sort by"), true, true, self.free())));
+        all.push(Some((Act::ViewMenu, view_glyph(self.view()), tr("View"), true, true, true)));
+        if c.unpack {
+            all.push(Some((Act::Unpack, glyph::ZIP, tr("Extract"), true, false, true)));
+        }
+        all.push(Some((Act::RestMenu, g::MORE, tr("Menu"), false, false, true)));
+        let pane = (Act::Pane, glyph::PANE, tr("Details"), true, false, true);
+        let wide = |b: &Button, named: bool| match b {
+            None => 13.0,
+            Some((_, _, l, text, arrow, _)) if *text && named => 45.0 + self.gfx.shared.measure(l, NAME, 400, None).0.ceil() + if *arrow { 18.0 } else { 0.0 },
+            Some((.., arrow, _)) => 34.0 + if *arrow { 12.0 } else { 0.0 },
+        };
+        let end = (self.unit().0 - self.side_w - PANE > 330.0).then_some(pane);
+        // What is in the menu of a file as well goes first.
+        for spare in [Act::Share, Act::Rename] {
+            if all.iter().chain([&end]).map(|b| wide(b, false) + 1.0).sum::<f32>() + 8.0 > right - left {
+                all.retain(|b| b.as_ref().is_none_or(|b| b.0 != spare));
+            }
+        }
+        let named = all.iter().chain([&end]).map(|b| wide(b, true) + 1.0).sum::<f32>() + 16.0 <= right - left;
+        let mut put = |b: &Button, x: f32| {
+            let w = wide(b, named);
+            if let Some((act, g, label, text, arrow, alive)) = b {
+                let on = *act == Act::Pane && self.manner.pane;
+                v.push(Spot { r: rect(x, y, w, 32.0), act: act.clone(), label: label.to_string(), radius: 9.0, on, alive: *alive, glyph: Some(*g), text: *text && named, arrow: *arrow, dent: 0.0 });
+            }
+            w
+        };
+        let mut x = left;
+        for b in &all {
+            x += put(b, x) + 1.0;
+        }
+        put(&end, right - wide(&end, named));
     }
     /// Windows asks about these while we may be busy.
     fn tell_window(&self) {
@@ -493,13 +729,19 @@ impl App {
         let a = self.area();
         let mut drops: Vec<(Rect, String)> = vec![];
         for s in &self.spots {
-            if let Act::Go(Place::Folder(p)) = &s.act {
-                drops.push((s.r.scale(k), p.clone()));
+            match &s.act {
+                Act::Go(Place::Folder(p)) => drops.push((s.r.scale(k), p.clone())),
+                Act::Tab(n) => {
+                    if let Place::Folder(p) = self.tab_place(*n) {
+                        drops.push((s.r.scale(k), p.clone()));
+                    }
+                }
+                _ => {}
             }
         }
         let (_, top) = self.inside(a.x, a.y);
         for r in self.sheet.near(top, top + a.h) {
-            for i in r * self.sheet.cols..((r + 1) * self.sheet.cols).min(self.entries.len()) {
+            for i in self.sheet.items(r) {
                 let e = &self.entries[i];
                 let r = self.sheet.rect(i).offset(a.x + AIR, a.y - top);
                 if e.folder && r.bottom() > a.y && *self.trail.here() != Place::Bin {
@@ -508,20 +750,19 @@ impl App {
                 }
             }
         }
-        let solid =
-            self.spots.iter().filter(|s| s.act != Act::Maximize).map(|s| s.r.scale(k)).chain(self.edit.as_ref().filter(|e| !matches!(e.what, What::Rename(_))).map(|_| self.lane.scale(k))).collect();
+        let solid = self.spots.iter().filter(|s| s.act != Act::Maximize).map(|s| s.r.scale(k)).collect();
         let maximize = self.spots.iter().find(|s| s.act == Act::Maximize).map(|s| s.r.scale(k)).unwrap_or_default();
         let here = match self.trail.here() {
             Place::Folder(p) if self.found.is_none() => Some(p.clone()),
             _ => None,
         };
-        MAP.set(frame::Map { scale: k, main, solid, maximize, drops, here });
+        MAP.set(frame::Map { scale: k, main, top: HEAD, solid, maximize, drops, here });
     }
 
     fn icon_of(&self, path: &str, px: f32) -> Option<Rc<Bitmap>> {
         self.pics.get(&self.want_icon(path, px)).and_then(|p| p.0.clone())
     }
-    fn want_icon(&self, path: &str, px: f32) -> Want {
+    pub fn want_icon(&self, path: &str, px: f32) -> Want {
         Want { key: path.into(), from: path.into(), inside: false, px: (px * self.k).round() as i32 }
     }
     /// The picture of a thing: what is in it, or what stands for its kind.
@@ -532,7 +773,8 @@ impl App {
         if !own {
             icon.key = if e.folder { "*\\".into() } else { format!("*.{ext}") };
         }
-        let cell = (self.sheet.cell * self.k * 1.35).round().clamp(64.0, 512.0) as i32;
+        let cell = if self.view() == View::Tiles { 72.0 } else { self.sheet.cell * 1.35 };
+        let cell = (cell * self.k).round().clamp(64.0, 512.0) as i32;
         ((inside && !e.folder).then(|| Want { key: format!("{} {}", e.path, e.modified), from: e.path.clone(), inside: true, px: cell }), icon)
     }
 
@@ -551,97 +793,140 @@ impl App {
         s.glass.move_to(Shape { rect: rect(0.0, 0.0, px.0, px.1), radius: if self.zoomed { 0.0 } else { CORNER * k } }, None)?;
         let pal = self.pal;
         let mut asked: Vec<Want> = vec![];
-        // The row at the top.
+        let can = self.can();
+        if can != self.could {
+            self.could = can;
+            self.spots();
+            (self.stale.top, self.stale.foot, self.stale.pane) = (true, true, true);
+        }
+        let tabs: Vec<Want> = (0..self.tabs.len()).map(|n| self.want_icon(self.tab_place(n).path(), 18.0)).collect();
+        // The rows at the top.
         if std::mem::take(&mut self.stale.top) {
-            let bin = *self.trail.here() == Place::Bin;
-            let place = match self.trail.here() {
-                Place::Bin => folder::BIN.to_string(),
-                Place::Folder(p) => p.clone(),
-            };
-            asked.push(self.want_icon(&place, 20.0));
-            let icon = self.icon_of(&place, 20.0);
-            let edit = self.edit.as_ref().is_some_and(|e| !matches!(e.what, What::Rename(_)));
-            s.top.paint(w, TOP, k, |p| {
-                for x in &self.spots {
-                    let g = match x.act {
-                        Act::Back => g::BACK,
-                        Act::Forward => glyph::FORWARD,
-                        Act::Up => glyph::UP,
-                        Act::Search => g::SEARCH,
-                        Act::EmptyBin => g::DELETE,
-                        Act::ViewMenu if self.manner.list => glyph::LIST,
-                        Act::ViewMenu => glyph::GRID,
-                        Act::Minimize => glyph::MINIMIZE,
-                        Act::Maximize if self.zoomed => glyph::SMALLER,
-                        Act::Maximize => glyph::MAXIMIZE,
-                        Act::Close => glyph::CLOSE,
-                        _ => continue,
-                    };
-                    let window = matches!(x.act, Act::Minimize | Act::Maximize | Act::Close);
-                    p.icon(g, x.r, if window { 10.5 } else { 15.0 }, if x.alive { pal.text } else { pal.faint.alpha(pal.faint.a * 0.6) });
+            let icons: Vec<_> = tabs.iter().map(|w| self.pics.get(w).and_then(|p| p.0.clone())).collect();
+            let what = self.edit.as_ref().map(|e| e.what);
+            s.top.paint(w, HEAD + BAR, k, |p| {
+                let faint = pal.faint.alpha(pal.faint.a * 0.6);
+                // Where one can type.
+                p.fill(self.lane, 10.0, pal.raised.alpha(pal.raised.a * 0.55));
+                if self.seek.w > 0.0 {
+                    p.fill(self.seek, 10.0, pal.raised.alpha(pal.raised.a * 0.55));
+                    if what != Some(What::Search) {
+                        p.icon(g::SEARCH, rect(self.seek.x + 6.0, self.seek.y, 26.0, self.seek.h), 13.0, pal.dim);
+                        let (said, col) = match &self.found {
+                            Some(q) => (q.as_str(), pal.text),
+                            None => (tr("Search"), pal.dim),
+                        };
+                        let long = p.measure(said, NAME, 400) > self.seek.w - 44.0;
+                        p.text(said, rect(self.seek.x + 34.0, self.seek.y, self.seek.w - 42.0, self.seek.h), Ui::style(if long { 10.0 } else { NAME }, 400, col, Align::Left));
+                    }
                 }
-                if edit {
+                // The tab in front first: the button that closes it lies on it.
+                if let Some(x) = self.spots.iter().find(|x| x.on && matches!(x.act, Act::Tab(_))) {
+                    p.fill(x.r, x.radius, pal.raised);
+                }
+                for x in &self.spots[..self.side_from] {
+                    let col = if x.alive { pal.text } else { faint };
+                    if let Act::Tab(n) = x.act {
+                        let narrow = x.r.w < 50.0;
+                        if let Some(b) = icons.get(n).and_then(|b| b.as_ref()) {
+                            p.image_fit(b, if narrow { x.r.center(18.0, 18.0) } else { rect(x.r.x + 11.0, x.r.cy() - 9.0, 18.0, 18.0) }, 1.0);
+                        }
+                        if !narrow {
+                            let a = rect(x.r.x + 37.0, x.r.y, x.r.w - 37.0 - 28.0, x.r.h);
+                            let weight = if x.on { 600 } else { 400 };
+                            let col = if x.on { pal.text } else { pal.dim };
+                            if p.measure(&x.label, NAME, 600) > a.w {
+                                // One very long name: smaller, over two lines.
+                                let t = breakable(&x.label);
+                                let high = p.height(&t, 10.0, weight, a.w).min(a.h);
+                                p.text(&t, rect(a.x, a.cy() - high / 2.0, a.w, high + 1.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(10.0, weight, col, Align::Left) });
+                            } else {
+                                p.text(&x.label, rect(a.x, a.y, a.w + 2.0, a.h), Ui::style(NAME, weight, col, Align::Left));
+                            }
+                        }
+                        continue;
+                    }
+                    let Some(g) = x.glyph.filter(|_| x.r.y < HEAD + BAR) else { continue };
+                    if x.on {
+                        p.fill(x.r, x.radius, pal.raised);
+                    }
+                    let size = match x.act {
+                        Act::Minimize | Act::Maximize | Act::Close => 10.5,
+                        Act::CloseTab(_) => 9.5,
+                        _ => 15.0,
+                    };
+                    if x.text {
+                        p.icon(g, rect(x.r.x + 9.0, x.r.y, 20.0, x.r.h), size, col);
+                        p.text(&x.label, rect(x.r.x + 35.0, x.r.y, x.r.w - 36.0, x.r.h), Ui::style(NAME, 400, col, Align::Left));
+                    } else {
+                        p.icon(g, rect(x.r.x, x.r.y, x.r.w - if x.arrow { 12.0 } else { 0.0 }, x.r.h), size, col);
+                    }
+                    if x.arrow {
+                        p.icon(g::DOWN, rect(x.r.right() - 22.0, x.r.y + 1.0, 14.0, x.r.h), 8.0, if x.alive { pal.dim } else { faint });
+                    }
+                }
+                if what == Some(What::Path) {
                     return;
                 }
-                match &icon {
+                match icons.get(self.tab).and_then(|b| b.as_ref()) {
                     Some(b) => p.image_fit(b, self.crumb_icon, 1.0),
-                    None if bin => p.icon(g::DELETE, self.crumb_icon, 16.0, pal.text),
-                    None => {}
+                    None => p.icon(g::FOLDER, self.crumb_icon, 15.0, pal.dim),
                 }
                 let last = self.crumbs.len().saturating_sub(1);
                 for (n, (name, r)) in self.crumbs.iter().enumerate() {
                     if name.is_empty() {
                         p.icon(g::MORE, *r, 14.0, pal.dim);
-                    } else if self.gfx.shared.measure(name, NAME + 0.5, 600, None).0 > r.w + 1.0 {
-                        // One very long name: smaller, over two lines.
-                        p.text(name, rect(r.x, 8.0, r.w, 38.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(11.0, 600, pal.text, Align::Left) });
+                    } else if self.gfx.shared.measure(name, NAME, 600, None).0 > r.w + 1.0 {
+                        p.text(&breakable(name), rect(r.x, r.y, r.w, r.h), smooth_compose::TextStyle { wrap: true, ..Ui::style(10.0, 600, pal.text, Align::Left) });
                     } else {
-                        p.text(name, rect(r.x, r.y, r.w + 4.0, r.h), Ui::style(NAME + 0.5, 600, pal.text, Align::Left));
+                        p.text(name, rect(r.x, r.y, r.w + 4.0, r.h), Ui::style(NAME, if n == last { 600 } else { 400 }, pal.text, Align::Left));
                     }
                     if n < last {
                         p.icon(g::RIGHT, rect(r.right(), r.y, 22.0, r.h), 9.0, pal.dim);
                     }
                 }
             })?;
-        } else {
-            let place = match self.trail.here() {
-                Place::Bin => folder::BIN.to_string(),
-                Place::Folder(p) => p.clone(),
-            };
-            asked.push(self.want_icon(&place, 20.0));
         }
+        asked.extend(tabs);
         // The places.
-        let side: Vec<Spot> = self.spots[self.side_from..].iter().filter(|s| matches!(s.act, Act::Go(_))).cloned().collect();
+        let side: Vec<Spot> = self.spots[self.side_from..].to_vec();
         let icon = |x: &Spot| match &x.act {
-            Act::Go(Place::Folder(p)) => p.clone(),
-            _ => folder::BIN.to_string(),
+            Act::Go(p) => Some(p.path().to_string()),
+            _ => None,
         };
-        asked.extend(side.iter().map(|x| self.want_icon(&icon(x), 22.0)));
+        asked.extend(side.iter().filter(|x| x.r.bottom() > 0.0 && x.r.y < h).filter_map(icon).map(|x| self.want_icon(&x, 22.0)));
         if std::mem::take(&mut self.stale.side) {
-            Scene::at(&s.side.visual, 0.0, TOP, k)?;
-            s.side.paint(MARGIN + self.side_w, h - TOP, k, |p| {
+            Scene::at(&s.side.visual, 0.0, HEAD, k)?;
+            s.side.paint(MARGIN + self.side_w, h - HEAD, k, |p| {
                 for x in &side {
-                    let r = x.r.offset(0.0, -TOP);
-                    if let Some(b) = self.icon_of(&icon(x), 22.0) {
-                        p.image_fit(&b, rect(r.x + 11.0, r.cy() - 11.0, 22.0, 22.0), 1.0);
+                    let r = x.r.offset(0.0, -HEAD);
+                    let Some(path) = icon(x) else {
+                        p.icon(x.glyph.unwrap_or(g::RIGHT), r, 9.0, pal.dim);
+                        continue;
+                    };
+                    if let Some(b) = self.icon_of(&path, 22.0) {
+                        p.image_fit(&b, rect(r.x + 11.0 + x.dent, r.cy() - 11.0, 22.0, 22.0), 1.0);
                     }
                     p.text(
                         &breakable(&x.label),
-                        rect(r.x + 44.0, r.y + (SIDE_ROW - LINE) / 2.0, r.w - 56.0, r.h),
-                        smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 600, pal.text, Align::Left) },
+                        rect(r.x + 44.0 + x.dent, r.y + (SIDE_ROW - LINE) / 2.0, r.w - 44.0 - 32.0 - x.dent, r.h),
+                        smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, if x.dent > 0.0 { 400 } else { 600 }, pal.text, Align::Left) },
                     );
                 }
             })?;
-            match side.iter().find(|x| x.on) {
+            match side.iter().find(|x| x.on && x.r.bottom() > HEAD && x.r.y >= HEAD) {
                 Some(x) => s.here.go(x.r.scale(k), x.radius * k, self.motion.follow(), self.motion.content_in())?,
                 None => s.here.hide(self.motion.content_out())?,
             }
         }
+        self.paint_foot(s, w, h, k)?;
+        self.paint_pane(s, w, h, k, &mut asked)?;
+        self.paint_tip(s, w, k)?;
         self.paint_list(s, k, &mut asked)?;
         self.paint_field(s, k)?;
         // What the pointer is on.
         let spot = match self.hover {
-            Hover::Spot(n) => self.spots.get(n).filter(|x| x.alive && !x.on),
+            Hover::Spot(n) => self.spots.get(n).filter(|x| x.alive && !x.on && !(self.edit.is_some() && matches!(x.act, Act::Path | Act::Search))),
             _ => None,
         };
         match spot {
@@ -684,18 +969,19 @@ impl App {
         s.view.SetSize(Vector2 { X: vw, Y: vh })?;
         s.clip.SetRightInset(0.0)?;
         // The heading of the columns.
-        let listed = self.as_list();
+        let view = self.view();
+        let listed = view == View::Details;
         if std::mem::take(&mut self.stale.head) {
             let on = listed && !self.entries.is_empty();
             s.head.visual.SetIsVisible(on)?;
             if on {
-                Scene::at(&s.head.visual, a.x, a.y - 28.0, k)?;
+                Scene::at(&s.head.visual, a.x, a.y - 27.0, k)?;
                 s.head.paint(a.w, 26.0, k, |p| {
                     for x in &self.spots {
                         if let Act::Sort(by) = &x.act {
-                            let r = x.r.offset(-a.x, 28.0 - a.y);
+                            let r = x.r.offset(-a.x, 27.0 - a.y);
                             let on = self.found.is_none() && *by == self.manner.by;
-                            let right = *by == files::By::Size;
+                            let right = *by == By::Size;
                             let col = if on { pal.text } else { pal.dim };
                             let tw = p.measure(&x.label, 12.0, 400);
                             let at = if right { r.right() - 8.0 - tw } else { r.x + 8.0 };
@@ -720,7 +1006,6 @@ impl App {
             }
             keep
         });
-        let cols = self.sheet.cols;
         let seen = self.sheet.near(to - AIR, to + a.h);
         let edge = (vh, (self.total() * k).round());
         let renamed = match &self.edit {
@@ -734,13 +1019,17 @@ impl App {
         order.extend(near.clone().filter(|n| !seen.contains(n)));
         self.clock += 1;
         for n in order {
-            let items = n * cols..((n + 1) * cols).min(self.entries.len());
+            let items = self.sheet.items(n);
+            let title = self.sheet.heads.iter().find(|h| h.0 == n).and_then(|h| self.heads.get(h.1));
+            // The heading is painted with the row below it.
+            let lift = if title.is_some() { TITLE } else { 0.0 };
             let mut look = std::hash::DefaultHasher::new();
-            (self.paints, listed, self.tall.get(n).copied(), self.sheet.cell.to_bits(), self.sheet.rows[n].1.to_bits(), renamed.filter(|i| items.contains(i))).hash(&mut look);
+            (self.paints, view, title, self.tall.get(items.start).copied(), self.columns_look(), self.sheet.cell.to_bits(), self.sheet.rows[n].1.to_bits(), renamed.filter(|i| items.contains(i)))
+                .hash(&mut look);
             let mut pics = vec![];
             for i in items.clone() {
                 let e = &self.entries[i];
-                let (inside, icon) = self.wants(e, if listed { 26.0 } else { 72.0 }, !listed);
+                let (inside, icon) = self.wants(e, self.icon_size(), view.pictures() || view == View::Tiles);
                 let mut found: Option<(Rc<Bitmap>, bool)> = None;
                 for w in [inside, Some(icon)].into_iter().flatten() {
                     match self.pics.get_mut(&w) {
@@ -753,7 +1042,7 @@ impl App {
                         None => asked.push(w),
                     }
                 }
-                (&e.path, &e.shown, e.modified, e.size, self.chosen.has(i), self.cut.contains(&e.path), found.as_ref().map(|f| (Rc::as_ptr(&f.0) as usize, f.1))).hash(&mut look);
+                (&e.path, &e.shown, e.modified, e.size, e.space, &e.note, self.chosen.has(i), self.cut.contains(&e.path), found.as_ref().map(|f| (Rc::as_ptr(&f.0) as usize, f.1))).hash(&mut look);
                 pics.push(found);
             }
             let look = look.finish();
@@ -768,18 +1057,25 @@ impl App {
             if row.look != look || row.layer.stale() {
                 row.look = look;
                 let base = y;
-                row.layer.paint(a.w, rh + 2.0 * AIR, k, |p| {
+                row.layer.paint(a.w, lift + rh + 2.0 * AIR, k, |p| {
+                    if let Some((name, many)) = title {
+                        let y = if n == 0 { 4.0 } else { 9.0 };
+                        let tw = p.measure(name, NAME, 600);
+                        p.text(name, rect(AIR + 10.0, y, a.w - 40.0, 24.0), Ui::style(NAME, 600, pal.text, Align::Left));
+                        p.text(&many.to_string(), rect(AIR + 20.0 + tw, y, 60.0, 24.0), Ui::style(12.0, 400, pal.faint, Align::Left));
+                    }
                     for (i, pic) in items.clone().zip(&pics) {
-                        let r = self.sheet.rect(i).offset(AIR, AIR - base);
-                        if listed {
-                            self.draw_line(p, &pal, i, r, pic);
-                        } else {
-                            self.draw_cell(p, &pal, i, r, pic, renamed == Some(i));
+                        let r = self.sheet.rect(i).offset(AIR, AIR + lift - base);
+                        match view {
+                            View::Details => self.draw_line(p, &pal, i, r, pic),
+                            View::List => self.draw_name(p, &pal, i, r, pic),
+                            View::Tiles => self.draw_tile(p, &pal, i, r, pic),
+                            _ => self.draw_cell(p, &pal, i, r, pic, renamed == Some(i)),
                         }
                     }
                 })?;
             }
-            let at = (y * k).round();
+            let at = ((y - lift) * k).round();
             glide(&row.layer.visual, 0.0, at, None)?;
             if row.edge != edge || fresh {
                 row.edge = edge;
@@ -796,8 +1092,8 @@ impl App {
         match self.hover {
             Hover::Item(i) if i < self.entries.len() && !self.chosen.has(i) => {
                 let r = self.sheet.rect(i);
-                let r = if listed { r } else { r.inset(-6.0, -6.0) };
-                s.hover.go(r.offset(AIR, AIR).scale(k), if listed { 10.0 } else { 15.0 } * k, None, self.motion.content_in())?;
+                let r = if view.pictures() { r.inset(-6.0, -6.0) } else { r };
+                s.hover.go(r.offset(AIR, AIR).scale(k), if view.pictures() { 15.0 } else { 10.0 } * k, None, self.motion.content_in())?;
             }
             _ => s.hover.hide(self.motion.content_out())?,
         }
@@ -851,7 +1147,7 @@ impl App {
             p.fill(a, 11.0, pal.raised);
         }
         if let Some((b, inside)) = pic {
-            picture(p, b, a, *inside, shade);
+            picture(p, b, a, *inside, shade, if a.h < 70.0 { 8.0 } else { 12.0 });
         }
         if on {
             p.stroke(a.inset(-3.2, -3.2), 14.0, 2.4, pal.accent);
@@ -870,7 +1166,7 @@ impl App {
         if let Some((b, _)) = pic {
             p.image_fit(b, rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), shade);
         }
-        let (name, date, size) = App::columns(r.w);
+        let (name, all) = self.columns(r.w);
         let text = pal.text.alpha(pal.text.a * shade);
         let sub = self.below(e);
         let h = self.label_height(i, name);
@@ -880,11 +1176,89 @@ impl App {
         if let Some(s) = sub {
             p.text(&breakable(&s), rect(r.x + 48.0, y + h, name, low + 2.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME - 1.0, 400, pal.dim, Align::Left) });
         }
-        if date > 0.0 {
-            p.text(&self.when(e.modified), rect(r.x + 56.0 + name, r.y, date, r.h), Ui::style(12.5, 400, pal.dim, Align::Left));
+        let mut x = r.x + 48.0 + name;
+        for (by, w) in all {
+            let a = rect(x + 8.0, r.y, w - 16.0, r.h);
+            match by {
+                By::Date => self.narrow(p, &self.when(e.modified), a, pal, Align::Left),
+                By::Kind => self.narrow(p, &e.kind, a, pal, Align::Left),
+                By::Size if !e.folder => self.narrow(p, &size(e.size), a, pal, Align::Right),
+                _ => {}
+            }
+            x += w;
         }
-        if !e.folder {
-            p.text(&ui::bytes(e.size), rect(r.x + 48.0 + name + date, r.y, size, r.h), Ui::style(12.5, 400, pal.dim, Align::Right));
+    }
+    /// In a column that may be too narrow: over two lines, and smaller if it has to be.
+    fn narrow(&self, p: &Painter, s: &str, a: Rect, pal: &Palette, align: Align) {
+        if p.measure(s, 12.5, 400) <= a.w {
+            return p.text(s, a, Ui::style(12.5, 400, pal.dim, align));
+        }
+        let t = breakable(s);
+        let size = [11.0, 10.0, 9.0].into_iter().find(|z| p.height(&t, *z, 400, a.w) <= a.h).unwrap_or(8.0);
+        let high = p.height(&t, size, 400, a.w).min(a.h);
+        p.text(&t, rect(a.x, a.cy() - high / 2.0, a.w, high + 1.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(size, 400, pal.dim, align) });
+    }
+    fn columns_look(&self) -> [u32; 4] {
+        let c = self.manner.columns;
+        [c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), self.manner.without.len() as u32]
+    }
+    fn draw_name(&self, p: &Painter, pal: &Palette, i: usize, r: Rect, pic: &Option<(Rc<Bitmap>, bool)>) {
+        let e = &self.entries[i];
+        let shade = if self.cut.contains(&e.path) || e.hidden { 0.5 } else { 1.0 };
+        if self.chosen.has(i) {
+            p.fill(r, 10.0, pal.raised);
+        }
+        if let Some((b, _)) = pic {
+            p.image_fit(b, rect(r.x + 10.0, r.cy() - 10.0, 20.0, 20.0), shade);
+        }
+        let h = self.label_height(i, r.w - 48.0);
+        p.text(
+            &breakable(e.label()),
+            rect(r.x + 38.0, r.cy() - h / 2.0, r.w - 48.0, h + 2.0),
+            smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 400, pal.text.alpha(pal.text.a * shade), Align::Left) },
+        );
+    }
+    /// Said below the name in a tile.
+    fn line_below(&self, e: &Entry) -> Option<String> {
+        match e.space {
+            Some((free, all)) => Some(tr("{} free of {}").replacen("{}", &ui::bytes(free), 1).replacen("{}", &ui::bytes(all), 1)),
+            None if !e.note.is_empty() => Some(e.note.clone()),
+            None if e.kind.is_empty() => None,
+            None => Some(e.kind.clone()),
+        }
+    }
+    fn draw_tile(&self, p: &Painter, pal: &Palette, i: usize, r: Rect, pic: &Option<(Rc<Bitmap>, bool)>) {
+        let e = &self.entries[i];
+        let shade = if self.cut.contains(&e.path) || e.hidden { 0.5 } else { 1.0 };
+        p.fill(r, 12.0, if self.chosen.has(i) { pal.raised } else { pal.raised.alpha(pal.raised.a * 0.4) });
+        if self.chosen.has(i) {
+            p.stroke(r, 12.0, 1.6, pal.accent);
+        }
+        if let Some((b, inside)) = pic {
+            let a = rect(r.x + 11.0, r.cy() - 21.0, 42.0, 42.0);
+            if *inside {
+                p.image(b, a, 7.0, shade);
+            } else {
+                p.image_fit(b, a, shade);
+            }
+        }
+        let a = rect(r.x + 64.0, r.y, r.w - 74.0, r.h);
+        let h = self.label_height(i, a.w);
+        let below = self.line_below(e);
+        let more = if e.space.is_some() { 26.0 } else { below.as_ref().map_or(0.0, |s| self.name_height(s, a.w)) };
+        let y = r.cy() - (h + more) / 2.0;
+        let wrapped = |size, weight, col| smooth_compose::TextStyle { wrap: true, ..Ui::style(size, weight, col, Align::Left) };
+        p.text(&breakable(e.label()), rect(a.x, y, a.w, h + 2.0), wrapped(NAME, 600, pal.text.alpha(pal.text.a * shade)));
+        let Some(s) = below else { return };
+        match e.space {
+            Some((free, all)) => {
+                let used = 1.0 - (free as f64 / all as f64) as f32;
+                let bar = rect(a.x, y + h + 3.0, a.w, 5.0);
+                p.fill(bar, 2.5, pal.line);
+                p.fill(Rect { w: (bar.w * used).max(5.0), ..bar }, 2.5, if used > 0.9 { pal.warn } else { pal.accent });
+                p.text(&s, rect(a.x, y + h + 9.0, a.w + 8.0, 17.0), Ui::style(11.5, 400, pal.dim, Align::Left));
+            }
+            None => p.text(&breakable(&s), rect(a.x, y + h, a.w, more + 2.0), wrapped(12.0, 400, pal.dim)),
         }
     }
     fn when(&self, t: i64) -> String {
@@ -904,21 +1278,22 @@ impl App {
                 let a = self.area();
                 let r = self.sheet.rect(i).offset(AIR, AIR);
                 let most = a.w - 2.0 * AIR - 6.0;
-                if self.as_list() {
-                    let name = App::columns(r.w).0;
+                if !self.view().pictures() {
+                    let (x, name) = match self.view() {
+                        View::Details => (38.0, self.columns(r.w).0),
+                        View::List => (28.0, r.w - 40.0),
+                        _ => (54.0, r.w - 66.0),
+                    };
                     let w = need.max(name * 0.6).min(name + 8.0);
-                    rect(r.x + 38.0, r.cy() - 15.0, w, 30.0)
+                    rect(r.x + x, r.cy() - 15.0, w, 30.0)
                 } else {
                     let w = need.max(r.w).min(most);
                     let x = (r.cx() - w / 2.0).clamp(AIR - 4.0, (AIR + most - w).max(AIR - 4.0));
                     rect(x, r.y + self.picture_height(i, r.w) + 4.0, w, 30.0)
                 }
             }
-            _ => {
-                let w = need.max(300.0).min(self.lane.w - 12.0);
-                let x = ((self.unit().0 - w) / 2.0).clamp(self.lane.x + 6.0, (self.lane.right() - w - 6.0).max(self.lane.x + 6.0));
-                rect(x, 10.0, w, 32.0)
-            }
+            What::Search => self.seek,
+            What::Path => self.lane,
         }
     }
     fn paint_field(&mut self, s: &mut Scene, k: f32) -> Result<()> {
@@ -982,13 +1357,13 @@ impl App {
         let group = |id: usize, name: &str, r: Rect| uia::Node { id, name: name.into(), r: r.scale(k), ..Default::default() };
         let (w, h) = self.unit();
         let mut nodes = vec![group(1, tr("Folder"), rect(0.0, 0.0, w, h)), group(2, tr("Files"), self.area())];
-        for (n, s) in self.spots.iter().enumerate().filter(|s| s.1.alive) {
+        for (n, s) in self.spots.iter().enumerate().take(880).filter(|s| s.1.alive) {
             nodes.push(uia::Node { id: 10 + n, parent: 1, name: s.label.clone(), role: Some(if s.on { Role::Radio(true) } else { Role::Button }), r: s.r.scale(k), ..Default::default() });
         }
         let a = self.area();
         let to = self.scroll.target();
         for n in self.sheet.near(to - AIR, to + a.h) {
-            for i in n * self.sheet.cols..((n + 1) * self.sheet.cols).min(self.entries.len()) {
+            for i in self.sheet.items(n) {
                 let r = self.sheet.rect(i).offset(a.x + AIR, a.y + AIR - to);
                 nodes.push(uia::Node { id: 1000 + i, parent: 2, name: self.entries[i].label().into(), role: Some(Role::Radio(self.chosen.has(i))), r: r.scale(k), ..Default::default() });
             }
@@ -1041,5 +1416,171 @@ impl App {
         }
         self.tell_window();
         self.dirty = true;
+    }
+
+    // ---- Below and beside the list
+
+    /// What the line at the bottom says, and how wide that is.
+    fn foot_text(&self) -> (String, f32) {
+        let mut v = vec![];
+        if let Some((name, part)) = &self.packing {
+            v.push(format!("{name}  {}", smooth_core::i18n::percent((part * 100.0) as u32)));
+        } else if !self.busy && self.trouble.is_none() {
+            v.push(plural(self.entries.len() as u64, "item", "items"));
+            let chosen: Vec<&Entry> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).collect();
+            if !chosen.is_empty() {
+                v.push(tr("{} selected").replace("{}", &chosen.len().to_string()));
+                if chosen.iter().all(|e| !e.folder) {
+                    v.push(size(chosen.iter().map(|e| e.size).sum()));
+                }
+            }
+        }
+        let s = v.join("      ");
+        let w = self.gfx.shared.measure(&s, 12.0, 400, None).0.ceil();
+        (s, w)
+    }
+    fn paint_foot(&mut self, s: &mut Scene, w: f32, h: f32, k: f32) -> Result<()> {
+        if !std::mem::take(&mut self.stale.foot) {
+            return Ok(());
+        }
+        let pal = self.pal;
+        let x = MARGIN + self.side_w + 20.0;
+        Scene::at(&s.foot.visual, x, h - FOOT, k)?;
+        let (text, _) = self.foot_text();
+        s.foot.paint(w - x, FOOT, k, |p| {
+            p.text(&text, rect(2.0, 0.0, w - x - 90.0, FOOT - 2.0), Ui::style(12.0, 400, pal.dim, Align::Left));
+            for b in self.spots[..self.side_from].iter().filter(|s| s.r.y >= h - FOOT) {
+                let r = b.r.offset(-x, FOOT - h);
+                if b.on {
+                    p.fill(r, b.radius, pal.raised);
+                }
+                if let Some(g) = b.glyph {
+                    p.icon(g, r, if b.act == Act::Stop { 10.0 } else { 14.0 }, if b.on { pal.text } else { pal.dim });
+                }
+            }
+        })
+    }
+    /// A picture, the name, and everything Windows knows.
+    fn paint_pane(&mut self, s: &mut Scene, w: f32, h: f32, k: f32, asked: &mut Vec<Want>) -> Result<()> {
+        let wide = self.pane_width();
+        s.pane.visual.SetIsVisible(wide > 0.0)?;
+        if wide == 0.0 {
+            return Ok(());
+        }
+        let one = if self.chosen.on.len() == 1 { self.chosen.on.first().and_then(|i| self.entries.get(*i)).cloned() } else { None };
+        let place = self.trail.here().path().to_string();
+        let mut wants = vec![];
+        match &one {
+            Some(e) => {
+                if !e.folder {
+                    wants.push(Want { key: format!("{} {}", e.path, e.modified), from: e.path.clone(), inside: true, px: (wide * k * 1.2) as i32 });
+                }
+                wants.push(self.want_icon(&e.path, 96.0));
+            }
+            None => wants.push(self.want_icon(&place, 96.0)),
+        }
+        asked.extend(wants.clone());
+        if !std::mem::take(&mut self.stale.pane) {
+            return Ok(());
+        }
+        let pic = wants.iter().find_map(|w| self.pics.get(w).and_then(|p| p.0.clone()).map(|b| (b, w.inside)));
+        let about = one.as_ref().and_then(|e| self.about.as_ref().filter(|a| a.0 == e.path)).map(|a| &a.1);
+        let (name, kind) = match &one {
+            Some(e) => (e.label().to_string(), e.kind.clone()),
+            None if self.chosen.on.len() > 1 => (tr("{} selected").replace("{}", &self.chosen.on.len().to_string()), String::new()),
+            None => (self.tab_title(self.tab), plural(self.entries.len() as u64, "item", "items")),
+        };
+        let mut facts: Vec<(String, String)> = about.map_or(vec![], |a| a.facts.clone());
+        if self.chosen.on.len() > 1 {
+            let v: Vec<&Entry> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).collect();
+            if v.iter().all(|e| !e.folder) {
+                facts.push((tr("Size").into(), size(v.iter().map(|e| e.size).sum())));
+            }
+        }
+        let pal = self.pal;
+        let y = HEAD + BAR;
+        Scene::at(&s.pane.visual, w - wide, y, k)?;
+        let text = about.and_then(|a| a.text.clone()).filter(|_| pic.as_ref().is_none_or(|p| !p.1));
+        s.pane.paint(wide, h - y, k, |p| {
+            let (x, room) = (12.0, wide - 28.0);
+            let bottom = h - y - 14.0;
+            let wrapped = |size, weight, col, align| smooth_compose::TextStyle { wrap: true, ..Ui::style(size, weight, col, align) };
+            p.fill(rect(0.0, 2.0, 1.0, bottom - 4.0), 0.0, pal.line);
+            let mut at = 4.0;
+            let show = (bottom * 0.42).min(190.0);
+            if let Some(t) = &text {
+                let a = rect(x, at, room, show);
+                p.fill(a, 11.0, pal.raised.alpha(pal.raised.a * 0.6));
+                p.clip(a.inset(11.0, 9.0));
+                let mut y = a.y + 9.0;
+                for line in t.lines() {
+                    if y > a.bottom() {
+                        break;
+                    }
+                    let part: String = line.chars().take(400).collect();
+                    let high = p.height(&part, 10.5, 400, a.w - 22.0).max(14.0);
+                    p.text(&part, rect(a.x + 11.0, y, a.w - 22.0, high + 1.0), wrapped(10.5, 400, pal.dim, Align::Left));
+                    y += high;
+                }
+                p.unclip();
+                at += show + 14.0;
+            } else if let Some((b, inside)) = &pic {
+                let a = if *inside && b.w.min(b.h) >= 90 {
+                    let high = (room * b.h as f32 / b.w as f32).min(show);
+                    let a = rect(x, at, room, high).center((high * b.w as f32 / b.h as f32).min(room), high);
+                    p.image(b, a, 11.0, 1.0);
+                    rect(x, at, room, high)
+                } else {
+                    let a = rect(x, at + 10.0, room, 96.0);
+                    p.image_fit(b, a.center(96.0, 96.0), 1.0);
+                    Rect { h: 104.0, ..a }
+                };
+                at = a.bottom() + 14.0;
+            }
+            let t = breakable(&name);
+            let high = p.height(&t, 15.0, 600, room);
+            p.text(&t, rect(x, at, room, high + 1.0), wrapped(15.0, 600, pal.text, Align::Left));
+            at += high + 2.0;
+            if !kind.is_empty() {
+                let high = p.height(&kind, 12.5, 400, room);
+                p.text(&kind, rect(x, at, room, high + 1.0), wrapped(12.5, 400, pal.dim, Align::Left));
+                at += high;
+            }
+            at += 12.0;
+            let half = (room * 0.42).round();
+            for (name, value) in &facts {
+                let (l, v) = (breakable(name), breakable(value));
+                let high = p.height(&l, 12.0, 400, half - 8.0).max(p.height(&v, 12.0, 400, room - half));
+                // Only what is there as a whole.
+                if at + high > bottom {
+                    break;
+                }
+                p.text(&l, rect(x, at, half - 8.0, high + 1.0), wrapped(12.0, 400, pal.dim, Align::Left));
+                p.text(&v, rect(x + half, at, room - half, high + 1.0), wrapped(12.0, 400, pal.text, Align::Left));
+                at += high + 7.0;
+            }
+        })
+    }
+    /// The name of a button that shows only a picture.
+    fn paint_tip(&mut self, s: &mut Scene, w: f32, k: f32) -> Result<()> {
+        if !std::mem::take(&mut self.stale.tip) {
+            return Ok(());
+        }
+        let spot = self.tip.and_then(|n| self.spots.get(n)).filter(|x| x.quiet());
+        if let Some(x) = spot {
+            let pal = self.pal;
+            let key = key_of(&x.act);
+            let (tw, kw) = (self.gfx.shared.measure(&x.label, 12.0, 400, None).0.ceil(), self.gfx.shared.measure(key, 11.0, 400, None).0.ceil());
+            let bw = tw + 22.0 + if key.is_empty() { 0.0 } else { kw + 12.0 };
+            s.tip.paint(bw, 28.0, k, |p| {
+                p.fill(p.area(), 9.0, pal.solid);
+                p.stroke(p.area(), 9.0, 1.0, pal.line);
+                p.text(&x.label, rect(11.0, 0.0, tw + 3.0, 28.0), Ui::style(12.0, 400, pal.text, Align::Left));
+                p.text(key, rect(23.0 + tw, 0.0, kw + 3.0, 28.0), Ui::style(11.0, 400, pal.faint, Align::Left));
+            })?;
+            let y = if x.r.y > self.unit().1 - 60.0 { x.r.y - 32.0 } else { x.r.bottom() + 5.0 };
+            Scene::at(&s.tip.visual, (x.r.cx() - bw / 2.0).clamp(6.0, (w - bw - 6.0).max(6.0)), y, k)?;
+        }
+        fade(&s.tip.visual, None, spot.is_some() as u8 as f32, if spot.is_some() { self.motion.content_in() } else { Duration::from_millis(60) }, Duration::ZERO)
     }
 }
