@@ -17,6 +17,26 @@ target\fast\clearpane.exe --try                beside your taskbar, no keys take
 
 Please use `--try` while working. If you do hide the taskbar and something goes wrong, `clearpane --restore` brings it back.
 
+## Working side by side
+
+`main` is what everybody starts from. People only get a new version from a release, never from `main`.
+
+1. One branch for each feature, from a fresh `main`: `git switch main`, `git pull`, `git switch -c sports-pill`.
+2. Small steps, and `git pull origin main` into the branch every day or so. Then there is little to sort out at the end.
+3. A pull request into `main` when it works. The other one has a look, the tests are green, then it goes in and the branch goes away.
+
+A feature lives in files of its own. For something in the pill, such as scores of games:
+
+| What | Where |
+| --- | --- |
+| Reading the answer and deciding what to show, with tests | a new file in `crates/core/src` |
+| Asking the internet, on a thread | a new file in `crates/shell/src`, the way `jobs.rs` gets the weather |
+| Drawing it | a new file in `crates/shell/src/views` |
+| Saying that it exists | one line each in `Pill` and `pill()` in `state.rs`, in `pill()` and `whole()` (what a click does) in `views/bar.rs` |
+
+Everybody touches `app.rs`, `state.rs`, `acts.rs`, `config.rs`, `views/bar.rs`, `views/settings.rs` and the files in `lang`. Keep it to the few lines that
+connect a feature there, and do not move or tidy up anything else in them along the way. Say so before a bigger change to one of them.
+
 ## Before you send a change
 
 ```
