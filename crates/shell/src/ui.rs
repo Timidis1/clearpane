@@ -293,7 +293,18 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        let inner = r.inset(3.0, 3.0);
+        let mut cells = inner.columns(items.len(), 3.0);
+        // All as wide as each other, or, where one would be cut then, each as its words need.
+        let words: Vec<f32> = items.iter().map(|i| self.p.measure(&i.0, 12.5, 600).ceil() + 9.0).collect();
+        if cells.iter().zip(&words).any(|(c, w)| c.w < *w) {
+            let spare = (inner.w - 3.0 * (items.len() as f32 - 1.0) - words.iter().sum::<f32>()) / items.len() as f32;
+            let mut x = inner.x;
+            for (c, w) in cells.iter_mut().zip(&words) {
+                *c = rect(x, inner.y, (w + spare).max(1.0), inner.h);
+                x += c.w + 3.0;
+            }
+        }
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);

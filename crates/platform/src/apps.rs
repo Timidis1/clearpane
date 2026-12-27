@@ -449,11 +449,25 @@ fn link_target(lnk: &str) -> Option<String> {
 
 /// Put a shortcut to a program in a folder.
 pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
+    write(at, exe, args, about, None)
+}
+/// The same for a program that is several apps at once. `id` tells this one from the others, `icon` is a file and the
+/// place of the picture in it.
+pub fn write_app_link(at: &Path, exe: &str, args: &str, id: &str, icon: (&str, i32)) -> Result<()> {
+    write(at, exe, args, "", Some((id, icon)))
+}
+fn write(at: &Path, exe: &str, args: &str, about: &str, app: Option<(&str, (&str, i32))>) -> Result<()> {
     unsafe {
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         l.SetPath(&HSTRING::from(exe))?;
         l.SetArguments(&HSTRING::from(args))?;
         l.SetDescription(&HSTRING::from(about))?;
+        if let Some((id, (file, n))) = app {
+            l.SetIconLocation(&HSTRING::from(file), n)?;
+            let s: PropertiesSystem::IPropertyStore = l.cast()?;
+            s.SetValue(&PKEY_AppUserModel_ID, &StructuredStorage::PROPVARIANT::from(id))?;
+            s.Commit()?;
+        }
         l.cast::<IPersistFile>()?.Save(&HSTRING::from(at.as_os_str()), true)
     }
 }
@@ -620,5 +634,14 @@ mod tests {
         let _ = std::fs::remove_file(&at);
         assert_eq!(target.to_lowercase(), format!(r"{windows}\System32\cmd.exe").to_lowercase());
         assert_eq!(args, format!(r#"/k dir "{windows}\Fonts""#));
+    }
+    #[test]
+    fn a_shortcut_says_which_app_it_is() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let at = std::env::temp_dir().join(format!("smooth-app-{}.lnk", std::process::id()));
+        write_app_link(&at, r"C:\Windows\System32\cmd.exe", "--files", "Test.Files", (r"%SystemRoot%\System32\imageres.dll", -3)).unwrap();
+        let id = unsafe { SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(at.as_os_str()), None) }.map(|i| prop(&i, &PKEY_AppUserModel_ID));
+        let _ = std::fs::remove_file(&at);
+        assert_eq!(id.unwrap(), "Test.Files");
     }
 }

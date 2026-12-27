@@ -42,6 +42,8 @@ pub enum Tick {
     /// Something the pill shows has run out.
     Pill,
     Windows,
+    /// The menu with what other programs have added is closed.
+    Extras,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -90,6 +92,11 @@ struct TrayMenu {
     pid: u32,
     input: isize,
     focus: MenuFocus,
+}
+
+/// Whether the sun is down, where the weather is looked up.
+pub fn night(c: &Config) -> bool {
+    smooth_core::sun::dark(util::now(), util::local_now(), c.weather.town.as_ref().map(|t| (t.lat, t.lon)))
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -192,6 +199,11 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    /// Whoever knows what other programs have added to the menu that is open.
+    pub extras: Option<os::extras::Extras>,
+    marks: smooth_core::marks::Marks,
+    /// Somebody has asked for them already.
+    want_extras: bool,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -199,6 +211,8 @@ pub struct App {
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
     reached: Vec<isize>,
+    /// What the title bars of other programs were told last.
+    framed: Option<os::frames::Look>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
@@ -304,11 +318,15 @@ impl App {
             focus_name: String::new(),
             soft: false,
             before: 0,
+            extras: None,
+            marks: Default::default(),
+            want_extras: false,
             passing: None,
             active: false,
             tray_menu: None,
             covered: vec![],
             reached: vec![],
+            framed: None,
             revealed: None,
             game: false,
             visible: true,
@@ -550,6 +568,14 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                if self.st.cfg.look.sun && !self.run.trial && !self.run.hands_off {
+                    let dark = night(&self.st.cfg);
+                    if dark != os::prefs::dark() {
+                        util::thread("theme", move || {
+                            os::prefs::set_dark(dark);
+                        });
+                    }
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -605,6 +631,9 @@ impl App {
                     }
                 }
             }
+            // Nobody is choosing any more, so whoever waits for it can go.
+            Tick::Extras if !self.desktop_open() => self.extras = None,
+            Tick::Extras => {}
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
@@ -811,6 +840,11 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Part(n, v) => {
+                if let Some(p) = crate::desk::Part::ALL.get(n) {
+                    self.set(|c| p.apply(c, v));
+                }
+            }
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -987,7 +1021,11 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+                // By then Windows has put everything in order, the way it sees it.
+                self.after(Tick::Look, 150);
             }
+            // Ours is to be there as soon as the one of Windows would have been.
+            Msg::Windows(wins::Change::Banner) => self.to.notes(notify::Cmd::Look),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
@@ -1168,6 +1206,34 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::Desk(_) => {}
+            Msg::Desktop(os::desktop::Event::Asked(s)) => self.desktop_menu(s),
+            Msg::Desktop(os::desktop::Event::Kinds(v)) => st.kinds = v,
+            Msg::Extras(Some(mut v)) => {
+                let mut icons = st.icons.borrow_mut();
+                icons.retain(|k, _| !k.starts_with(crate::icons::EXTRA));
+                for (p, page) in v.iter_mut().enumerate() {
+                    for (n, row) in page.rows.iter_mut().enumerate() {
+                        if let Some((w, h, b)) = row.as_mut().and_then(|r| r.icon.as_mut()) {
+                            icons.insert(crate::icons::extra(p, n), Some(Bitmap::new(*w, *h, std::mem::take(b))));
+                        }
+                    }
+                }
+                drop(icons);
+                st.extras = v;
+                if std::mem::take(&mut self.want_extras) {
+                    self.more_page();
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Extras(None) => {
+                if std::mem::take(&mut self.want_extras) {
+                    self.close_menu();
+                    // Better the menu of Windows than none.
+                    os::desktop::act(os::desktop::Do::Windows, self.st.spot.at, |_| {});
+                }
+            }
+            Msg::Refused(e) => self.say(tr("That did not work"), &e),
         }
     }
 
@@ -1215,6 +1281,24 @@ impl App {
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
         self.dirty = topic::ALL;
+        self.frames();
+    }
+    /// The title bars and borders of other programs follow the glass.
+    fn frames(&mut self) {
+        if self.run.trial || self.run.hands_off {
+            return;
+        }
+        let c = &self.st.pal;
+        let on = |x: smooth_core::color::Color| {
+            let m = c.solid.mix(x.alpha(1.0), x.a);
+            [m.b, m.g, m.r].iter().fold(0, |n, v| n << 8 | (v.clamp(0.0, 1.0) * 255.0).round() as u32)
+        };
+        let glass = !self.solid() && !self.wallpaper_glass();
+        let now = self.st.cfg.general.title_bars.then(|| os::frames::Look { dark: c.dark, glass, bar: on(c.solid), text: on(c.text), dim: on(c.dim), border: on(c.rim) });
+        if self.framed != now {
+            self.framed = now;
+            util::thread("frames", move || os::frames::set(now));
+        }
     }
     pub fn wallpaper(&self) {
         let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
@@ -1291,6 +1375,7 @@ impl App {
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
+                os::desktop::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
             }
@@ -1320,7 +1405,24 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let files = !self.run.trial && g.replace_files;
+        keys::FILES.store(files, Relaxed);
+        if files && !self.run.hands_off {
+            os::cabinet::instead(crate::folders::open);
+        }
+        os::cabinet::ON.store(files && !self.run.hands_off, Relaxed);
+        keys::TASKS.store(on && g.replace_tasks, Relaxed);
+        keys::SETTINGS.store(on && g.replace_settings, Relaxed);
+        keys::CONTEXT.store(on && g.replace_menu, Relaxed);
+        // In a game nothing of ours is in the way of the mouse.
+        if on && g.replace_menu {
+            os::desktop::start(self.link.post(Msg::Desktop));
+            os::extras::ready();
+        } else {
+            os::desktop::stop();
+            os::extras::stop();
+        }
+        if win_only || alt_tab || files || on && (g.replace_tasks || g.replace_settings || g.replace_menu) || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1342,7 +1444,17 @@ impl App {
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
         }
+        if on && !self.run.hands_off {
+            if self.st.cfg.general.replace_files {
+                if let Err(e) = crate::folders::take() {
+                    self.say(tr("That did not work"), &e.message());
+                }
+            } else {
+                crate::folders::give_back();
+            }
+        }
         self.reserve();
+        self.frames();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
@@ -1444,6 +1556,27 @@ impl App {
         }
     }
 
+    /// The bar belongs above everything else, or the pointer cannot reach it at the edge.
+    fn surface(&mut self) {
+        if self.game {
+            return;
+        }
+        if !self.run.trial && !self.run.hands_off {
+            let desk = wins::desktop_in_front() || self.desktop_open();
+            // From the lowest up, so that they keep their order.
+            let all: Vec<_> = self.st.wins.iter().rev().map(|w| (w.hwnd, wins::on_top(w.hwnd))).collect();
+            for h in self.marks.look(Instant::now(), desk, &all) {
+                wins::ordinary(h);
+            }
+        }
+        for s in &self.screens {
+            // A tray app's own popup must be free to appear over Quick settings.
+            if win::buried(s.input) && !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                s.raise();
+            }
+        }
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
@@ -1498,6 +1631,8 @@ impl App {
             self.close(false);
         }
         self.aside();
+        self.surface();
+        self.banners();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -1790,7 +1925,55 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
+            if self.extras.is_some() {
+                self.later(Tick::Extras, 400);
+            }
         }
+    }
+    /// Every notification is shown once: by us where we can, or else by Windows.
+    fn banners(&self) {
+        let a = &self.st.cfg.alerts;
+        let ours = a.in_pill && !a.windows_too && !self.game && !self.st.notes_denied && self.to.notes.is_some();
+        os::banners::hide(ours && !self.run.trial && !self.run.hands_off);
+    }
+    fn desktop_open(&self) -> bool {
+        matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Desktop(_))))
+    }
+    /// From the first page of the menu to what other programs have added, once that is known.
+    pub fn more_page(&mut self) {
+        let Some(p) = self.shown.menu.as_mut().filter(|p| p.what == What::Menu(Menu::Desktop(Part::First))) else { return };
+        if self.st.extras.is_empty() {
+            // It stays as it is for the moment that takes.
+            self.want_extras = true;
+            return;
+        }
+        p.what = What::Menu(Menu::Desktop(Part::More(0)));
+        self.focus = None;
+        self.dirty |= topic::VIEW;
+    }
+    /// Ask for what other programs add to the menu of what was clicked.
+    fn ask_extras(&mut self) {
+        use os::extras::{ask, Of};
+        self.want_extras = false;
+        self.st.extras.clear();
+        let v: Vec<String> = self.st.spot.things.iter().map(|t| t.full.clone()).collect();
+        let of = if v.is_empty() { Of::Space(String::new()) } else { Of::Things(v) };
+        let link = self.link.clone();
+        self.extras = Some(ask(of, move |v| link.send(Msg::Extras(v))));
+    }
+    /// The right button on the desktop.
+    fn desktop_menu(&mut self, s: os::desktop::Spot) {
+        let mon = util::monitor_at(s.at.0, s.at.1);
+        let at = self.screen(mon).map(|o| o.desktop_point(s.at.0, s.at.1));
+        let Some((x, y)) = at.filter(|_| self.st.cfg.general.replace_menu) else {
+            // A screen without anything of ours.
+            return os::desktop::act(os::desktop::Do::Windows, s.at, |_| {});
+        };
+        self.close(false);
+        self.st.spot = s;
+        // Before anybody asks for it, so that it is there by then.
+        self.ask_extras();
+        self.open_menu(What::Menu(Menu::Desktop(Part::First)), mon, x, y);
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
@@ -1830,6 +2013,10 @@ impl App {
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
+                    if n.waits && !self.st.cfg.alerts.windows_too {
+                        os::banners::need();
+                        continue;
+                    }
                     self.toast(n);
                 }
             }
@@ -1870,7 +2057,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, waits: false };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -1956,7 +2143,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, waits: false });
                 }
             }
         }
@@ -2135,7 +2322,8 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            let ours = (g.replace_taskbar, g.replace_files, g.replace_tasks, g.replace_settings, g.replace_menu, g.title_bars);
+            (ours, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2216,12 +2404,19 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        os::desktop::stop();
         self.screen_time();
         self.save();
         audio::stop_listening();
         keys::stop();
         tray::stop();
         self.screens.clear();
+        if !self.run.trial && !self.run.hands_off {
+            os::banners::hide(false);
+            os::cabinet::ON.store(false, Relaxed);
+            crate::folders::give_back();
+            os::frames::set(None);
+        }
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
         }

@@ -62,6 +62,8 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
+    /// The window for the settings of Windows switches a part of the shell: which one, and to what.
+    Part(usize, u8),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
     Drop(isize, Vec<String>, Option<String>),
@@ -127,7 +129,8 @@ fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
 
-unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+/// Also does the usual things for the windows of the file manager.
+pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let me = id(h);
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
@@ -263,7 +266,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Ending);
                 return LRESULT(1);
             }
-            WM_ENDSESSION if w.0 != 0 => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION if w.0 != 0 => {
+                crate::folders::give_back();
+                smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2))
+            }
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
@@ -276,6 +282,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
+            _ if m == call && call != 0 && w.0 == PART => push(Ev::Part(l.0 as usize >> 8, l.0 as u8)),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
             _ => return DefWindowProcW(h, m, w, l),
         }
@@ -370,6 +377,24 @@ pub fn visible(h: isize, on: bool) {
 pub fn raise(h: isize) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+/// "Show desktop" and what follows can leave a window that stays on top below ordinary ones. It is still marked as on top,
+/// so only the order tells.
+pub fn buried(h: isize) -> bool {
+    unsafe {
+        let mut next = hwnd(h);
+        // Windows come and go meanwhile, so this must end by itself.
+        for _ in 0..2000 {
+            match GetWindow(next, GW_HWNDPREV) {
+                Ok(above) if !above.is_invalid() => next = above,
+                _ => return false,
+            }
+            if IsWindowVisible(next).as_bool() && GetWindowLongPtrW(next, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+                return true;
+            }
+        }
+        false
     }
 }
 pub fn destroy(h: isize) {
@@ -489,6 +514,15 @@ pub fn there() -> bool {
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
     call_at(&smooth_platform::util::data_dir(), c)
+}
+/// What `Call` leaves free.
+const PART: usize = 3;
+/// Whether there is a copy that heard it.
+pub fn part(n: usize, v: u8) -> bool {
+    unsafe {
+        FindWindowW(HOST, &HSTRING::from(smooth_platform::util::data_dir().as_os_str()))
+            .is_ok_and(|h| PostMessageW(Some(h), call_message(), WPARAM(PART), LPARAM((n << 8 | v as usize) as isize)).is_ok())
+    }
 }
 /// The same to the one that uses this data folder. Smooth understands it too, as long as the names of the window and the message stay.
 pub fn call_at(dir: &std::path::Path, c: Call) -> Option<u32> {

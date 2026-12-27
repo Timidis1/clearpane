@@ -47,7 +47,7 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
@@ -217,6 +217,20 @@ pub fn activate(h: isize) {
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.
     crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
+}
+
+/// Whether it stays above ordinary windows.
+pub fn on_top(h: isize) -> bool {
+    unsafe { GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+/// Make it an ordinary window again, above the others of its kind.
+pub fn ordinary(h: isize) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+pub fn desktop_in_front() -> bool {
+    matches!(class(hwnd(foreground())).as_str(), "Progman" | "WorkerW")
 }
 
 /// Let whoever wants to come to the front, as far as this is ours to give.
@@ -533,6 +547,8 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+    /// Windows is about to show a notification.
+    Banner,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
 }
@@ -555,6 +571,14 @@ pub fn watch(post: Post<Change>) {
         if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
             return;
         }
+        if matches!(ev, EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED | EVENT_SYSTEM_MINIMIZEEND) {
+            crate::frames::shown(h);
+        }
+        match ev {
+            EVENT_OBJECT_UNCLOAKED if class(h) == crate::banners::CLASS && crate::banners::shown(h) => tell(Change::Banner),
+            EVENT_OBJECT_CLOAKED => crate::banners::gone(h),
+            _ => {}
+        }
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
@@ -573,6 +597,12 @@ pub fn watch(post: Post<Change>) {
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                    "CabinetWClass" => return crate::cabinet::shown(h),
+                    // Windows shows it again before it says that there is news.
+                    crate::banners::CLASS => {
+                        crate::banners::shown(h);
+                        return;
+                    }
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,
                 }
@@ -587,6 +617,12 @@ pub fn watch(post: Post<Change>) {
             _ => Change::List,
         };
         tell(what);
+    }
+    /// Hears of our own windows too.
+    unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+        if !h.is_invalid() {
+            crate::frames::front(h);
+        }
     }
     fn tell(what: Change) {
         POST.with_borrow(|p| {
@@ -621,6 +657,7 @@ pub fn watch(post: Post<Change>) {
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT);
         follow(GetForegroundWindow());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {

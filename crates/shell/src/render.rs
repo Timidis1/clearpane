@@ -20,6 +20,7 @@ use smooth_core::tasks::Task;
 use smooth_core::usage::{Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
+use smooth_platform::desktop::{By, Spot, Thing};
 use smooth_platform::image::Pixels;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -88,6 +89,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        n if n.starts_with("desk-") => {
+            use crate::desk::{Room, Topic};
+            crate::desk::demo_tasks(st);
+            crate::desk::demo_prefs(st);
+            let n = &n[5..];
+            if n == "tasks" || n == "find" {
+                if n == "find" {
+                    st.desk.find = true;
+                    st.field = Some(Field::Desk);
+                    st.drafts.insert(Field::Desk, TextBox::new("e"));
+                }
+                What::Desk(Room::Tasks)
+            } else if n == "search" {
+                st.desk.find = true;
+                st.field = Some(Field::Desk);
+                st.drafts.insert(Field::Desk, TextBox::new("mo"));
+                What::Desk(Room::Prefs(Topic::Look))
+            } else {
+                What::Desk(Room::Prefs(Topic::from_word(n)?))
+            }
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -213,6 +235,26 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-desktop" | "menu-view" | "menu-sort" | "menu-new" | "menu-things" | "menu-more" => {
+            st.spot = Spot { size: 48, grid: true, shown: true, paste: true, by: Some(By::Name), ..Default::default() };
+            st.kinds = [(".txt", "Text Document"), (".rtf", "Rich Text Format"), (".zip", "Compressed (zipped) Folder")].map(|k| (k.0.to_string(), k.1.to_string())).to_vec();
+            if name == "menu-things" {
+                st.spot.things = vec![Thing { path: r"C:\Pictures\Blue bloom.png".into(), rename: true, delete: true, copy: true, ..Default::default() }];
+            }
+            if name == "menu-more" {
+                use smooth_core::extras::{Page, Row};
+                let row = |n: &str, page| Some(Row { name: n.into(), id: 1, page, ..Default::default() });
+                let rows = vec![row("7-Zip", Some(1)), row("Edit with Notepad++", None), row("Restore previous versions", None), None, row("Send to", Some(1)), row("Create shortcut", None)];
+                st.extras = vec![Page { rows, ..Default::default() }, Page { title: "7-Zip".into(), rows: vec![row("Extract Here", None)], ..Default::default() }];
+            }
+            What::Menu(Menu::Desktop(match name {
+                "menu-view" => Part::View,
+                "menu-sort" => Part::Sort,
+                "menu-new" => Part::New,
+                "menu-more" => Part::More(0),
+                _ => Part::First,
+            }))
+        }
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
@@ -635,6 +677,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         at: utc - ago,
         face: None,
         link: None,
+        waits: false,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

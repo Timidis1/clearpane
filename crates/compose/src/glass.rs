@@ -68,14 +68,47 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
             let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
             let (qx, qy) = (px - edge + corner, py - edge + corner);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+            let a = (shade(d, reach) * strength).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
     }
     out
+}
+
+/// The shadow of a window of glass, for another window just behind it. It is hollow: a live backdrop would show what lies under
+/// the glass. Comes with how far it reaches to each side.
+pub fn window_shadow(gfx: &Rc<Gfx>, scale: f32, corner: f32, strength: f32) -> Result<(CompositionNineGridBrush, f32)> {
+    let reach = (34.0 * scale).round();
+    let down = (reach * 0.18).round();
+    let side = reach + down;
+    let inset = side + corner.ceil() + down;
+    let n = inset as u32 * 2 + 2;
+    let half = n as f32 / 2.0;
+    let away = |x: f32, y: f32| {
+        let (qx, qy) = (x.abs() - half + side + corner, y.abs() - half + side + corner);
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner
+    };
+    let mut px = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let (x, y) = (x as f32 + 0.5 - half, y as f32 + 0.5 - half);
+            let hollow = (away(x, y) + 1.0).clamp(0.0, 1.0);
+            px.extend_from_slice(&[0, 0, 0, (shade(away(x, y - down), reach) * strength * hollow * 255.0).clamp(0.0, 255.0).round() as u8]);
+        }
+    }
+    let layer = gfx.layer()?;
+    layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+    layer.stretch()?;
+    let nine = gfx.compositor.CreateNineGridBrush()?;
+    nine.SetInsets(inset)?;
+    nine.SetIsCenterHollow(true)?;
+    nine.SetSource(layer.brush())?;
+    Ok((nine, side))
+}
+/// A wide soft fall-off plus a tight contact shadow, `d` pixels away from what casts it.
+fn shade(d: f32, reach: f32) -> f32 {
+    let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
+    soft + (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30
 }
 
 /// Where a piece of glass is, in physical pixels of its overlay. `ax`/`ay` say which point of it
@@ -260,6 +293,10 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    /// Without a shadow, for glass that fills its window.
+    pub fn bare(&self) -> Result<()> {
+        self.shadow.SetIsVisible(false)
+    }
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
