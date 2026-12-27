@@ -88,6 +88,25 @@ fn scores() {
 }
 
 #[test]
+fn voice() {
+    feed(
+        &[
+            r#"{"cmd":"DISPATCH","evt":"VOICE_CHANNEL_SELECT","data":{"channel_id":"5","guild_id":"7"}}"#,
+            r#"{"cmd":"GET_SELECTED_VOICE_CHANNEL","data":{"id":"5","guild_id":"7","name":"Żół","voice_states":[{"nick":"É","user":{"id":"2","username":"o","avatar":"a1"}}]}}"#,
+            r#"{"cmd":"DISPATCH","evt":"VOICE_STATE_CREATE","data":{"nick":"Mára","user":{"id":"3","username":"m","avatar":null}}}"#,
+            r#"{"cmd":"GET_GUILD","data":{"id":"7","name":"L","icon_url":"https://cdn.discordapp.com/icons/7/ab.png"}}"#,
+        ],
+        |t| {
+            let mut s = discord::Session::new("1".into());
+            for x in [r#"{"cmd":"DISPATCH","evt":"VOICE_CHANNEL_SELECT","data":{"channel_id":"5"}}"#, r#"{"cmd":"GET_SELECTED_VOICE_CHANNEL","data":{"id":"5","guild_id":"7"}}"#, t] {
+                s.hear(x);
+            }
+            let _ = (discord::ready(t), discord::answer(t, "AUTHORIZE"), discord::Keys::read(t, "1", i64::MAX));
+        },
+    );
+}
+
+#[test]
 fn releases() {
     feed(
         &[

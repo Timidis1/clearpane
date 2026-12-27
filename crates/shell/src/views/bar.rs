@@ -23,25 +23,25 @@ pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
-struct Flow<'u, 'a, 'p> {
-    ui: Option<&'u mut Ui<'a, 'p>>,
-    sh: &'u Shared,
-    c: Palette,
-    x: f32,
-    h: f32,
+pub struct Flow<'u, 'a, 'p> {
+    pub ui: Option<&'u mut Ui<'a, 'p>>,
+    pub sh: &'u Shared,
+    pub c: Palette,
+    pub x: f32,
+    pub h: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
-    fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+    pub fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
         let r = rect(self.x, 0.0, w, self.h);
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
         self.x += w;
     }
-    fn gap(&mut self, w: f32) {
+    pub fn gap(&mut self, w: f32) {
         self.x += w;
     }
-    fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
+    pub fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
@@ -49,7 +49,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
         self.add(w, |ui, r| ui.text(s, r, size, weight, col));
     }
-    fn icon(&mut self, glyph: char, size: f32, col: Color) {
+    pub fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
 }
@@ -140,6 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::Sports => w("Sports"),
+        Island::Discord => Some((format!("Discord: {}", super::discord::detail(st)), super::discord::open(st)?)),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -270,6 +271,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Discord => return super::discord::island(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

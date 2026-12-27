@@ -55,6 +55,8 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Sports(Scores),
+    /// From which conversation, and what is new.
+    Discord(u64, crate::discord::Said),
     /// What was searched for, and the teams that go by it.
     Teams(String, Vec<Team>),
     Events(Vec<Event>),
