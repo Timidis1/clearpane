@@ -156,6 +156,8 @@ pub struct Overlay {
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
+    /// Who has joined the voice channel, above its island. Clicks go through it.
+    bubble: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -224,6 +226,7 @@ impl Overlay {
             sheet: None,
             menu: None,
             tip: None,
+            bubble: None,
             cargo: None,
             target: None,
             leaving: vec![],
@@ -273,7 +276,7 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -418,7 +421,16 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        // Next to an open panel or a tip there is no room for it.
+        let joined = places.iter().find(|i| i.0 == Island::Discord && self.side.shows(i.0) && panel.is_none() && tip.is_none() && views::discord::bubble(st));
+        let joined = joined.map(|i| Panel { what: What::Joined, monitor: self.m.id, from: i.1 });
+        let slots = [
+            (&mut self.pop, floating(&panel, false), edge),
+            (&mut self.sheet, floating(&panel, true), (0.5, 0.5)),
+            (&mut self.menu, menu, (0.0, 0.0)),
+            (&mut self.tip, tip, edge),
+            (&mut self.bubble, joined, edge),
+        ];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -644,7 +656,7 @@ impl Overlay {
                 }
             }
         }
-        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten() {
+        for s in [&mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten() {
             s.swapped = false;
         }
         out
@@ -882,7 +894,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

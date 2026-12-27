@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod clips;
 mod desk;
+mod discord;
 mod drop;
 mod files;
 mod folders;

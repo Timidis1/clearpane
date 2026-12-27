@@ -17,6 +17,8 @@ pub fn extra(page: usize, n: usize) -> String {
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Pictures of people and their servers, by their address. They are not kept on the disk.
+pub const LINK: &str = "link:";
 /// Emblems of teams, by their address.
 pub const LOGO: &str = "logo:";
 const DARK: &str = "dark:";
@@ -52,6 +54,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
             Some(u) => logo(&u.replacen("/500/", "/500-dark/", 1)).or_else(|| logo(u)),
             None => logo(u),
         };
+    }
+    if let Some(u) = key.strip_prefix(LINK) {
+        return image::decode(&smooth_platform::web::fetch(u, 1 << 20, |_| {}).ok()?, 96).ok();
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
