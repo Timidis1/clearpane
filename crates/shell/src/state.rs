@@ -8,6 +8,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
+use smooth_core::sports::{Game, Team};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -99,11 +100,12 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    Sports,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Sports, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +124,8 @@ pub enum Field {
     Timer,
     WifiPassword,
     Town,
+    /// The search for a team.
+    Team,
     Github,
     Calendar,
     /// A file or address with limits.
@@ -242,6 +246,7 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    Follow(Team),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -426,6 +431,10 @@ pub struct State {
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
+    /// Games of the teams somebody follows, once they are known.
+    pub sports: Option<Vec<Game>>,
+    /// The teams a search has found.
+    pub teams: Vec<Team>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
@@ -518,6 +527,8 @@ impl State {
             tray: vec![],
             weather: None,
             towns: vec![],
+            sports: None,
+            teams: vec![],
             events: vec![],
             own: vec![],
             todos: vec![],

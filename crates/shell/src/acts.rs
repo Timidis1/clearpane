@@ -405,6 +405,12 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
+            Act::Follow(t) => {
+                self.st.drafts.insert(Field::Team, TextBox::default());
+                self.st.teams.clear();
+                self.set_field(None);
+                self.set(|c| c.follow(t));
+            }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -612,6 +618,14 @@ impl App {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| c.weather.town = Some(t));
+                }
+            }
+            Field::Team => {
+                if let Some(t) = self.st.teams.iter().find(|t| !self.st.cfg.sports.teams.iter().any(|x| x.same(t))).cloned() {
+                    clear(self);
+                    self.st.teams.clear();
+                    self.set_field(None);
+                    self.set(|c| c.follow(t));
                 }
             }
             Field::Calendar => {

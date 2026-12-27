@@ -20,6 +20,7 @@ pub mod release;
 pub mod removal;
 pub mod right;
 pub mod search;
+pub mod sports;
 pub mod stash;
 pub mod store;
 pub mod sun;

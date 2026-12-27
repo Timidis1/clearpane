@@ -6,6 +6,7 @@ use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
+use smooth_core::sports::{self, Game, Team};
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
@@ -53,6 +54,9 @@ pub enum Msg {
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
+    Sports(Scores),
+    /// What was searched for, and the teams that go by it.
+    Teams(String, Vec<Team>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
@@ -339,6 +343,97 @@ pub fn towns(link: &Link, name: &str) {
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
+/// What is new about the games of the teams somebody follows.
+pub struct Scores {
+    pub games: Vec<Game>,
+    /// The seasons were asked for, not only the scores of what is on.
+    pub whole: bool,
+    /// Something did not answer.
+    pub failed: bool,
+}
+static SEASONS: AtomicU64 = AtomicU64::new(0);
+/// The seasons of these teams, and how the games that are on stand.
+pub fn seasons(link: &Link, teams: Vec<Team>) {
+    let link = link.clone();
+    let turn = SEASONS.fetch_add(1, SeqCst) + 1;
+    thread("seasons", move || {
+        let mut s = scores_of(teams.iter().flat_map(|t| sports::season_urls(t).into_iter().map(|u| (t.league.clone(), u))).collect());
+        s.games.retain(|g| teams.iter().any(|t| t.plays(g)));
+        // A season knows that a game is on, but not always the score.
+        let now = scores_of(addresses(sports::live(&s.games, os::util::local_now())));
+        sports::merge(&mut s.games, now.games);
+        (s.whole, s.failed) = (true, s.failed || now.failed);
+        standings(&mut s, &teams);
+        // Other teams have been chosen in the meantime.
+        if SEASONS.load(SeqCst) == turn {
+            link.send(Msg::Sports(s));
+        }
+    });
+}
+/// Ranks and records, which the seasons do not have for the games to come.
+fn standings(s: &mut Scores, teams: &[Team]) {
+    let now = os::util::local_now();
+    let games = addresses(sports::lacking(&s.games, teams, now)).into_iter().map(|(league, url)| (league, url, false));
+    let asked: Vec<_> = games.chain(sports::tables(&s.games, teams, now).into_iter().map(|l| (l.clone(), sports::table_url(&l), true))).collect();
+    // A few at a time, so that the scores do not wait long for them.
+    for some in asked.chunks(6) {
+        let answers: Vec<_> = std::thread::scope(|t| {
+            let all: Vec<_> = some.iter().map(|a| t.spawn(|| os::web::get(&a.1))).collect();
+            all.into_iter().map(|a| a.join().ok()).collect()
+        });
+        for ((league, _, table), answer) in some.iter().zip(answers) {
+            match answer {
+                Some(Ok(t)) if *table => sports::seat(&mut s.games, league, &sports::table(&t)),
+                Some(Ok(t)) => sports::fill(&mut s.games, &sports::games(&t, league, &to_local).unwrap_or_default()),
+                // Friendly games and small cups have no table, whatever the answer says.
+                Some(Err(e)) => s.failed |= !os::web::missing(&e) && sports::LEAGUES.iter().any(|l| l.key == league),
+                None => {}
+            }
+        }
+    }
+}
+/// How some games stand, by league and number.
+pub fn scores(link: &Link, what: Vec<(String, String)>) {
+    let link = link.clone();
+    thread("scores", move || link.send(Msg::Sports(scores_of(addresses(what)))));
+}
+fn addresses(what: Vec<(String, String)>) -> Vec<(String, String)> {
+    what.into_iter().map(|(league, id)| (league.clone(), sports::game_url(&league, &id))).collect()
+}
+fn scores_of(urls: Vec<(String, String)>) -> Scores {
+    let mut s = Scores { games: vec![], whole: false, failed: false };
+    for (league, url) in urls {
+        match os::web::get(&url) {
+            Ok(t) => match sports::games(&t, &league, &to_local) {
+                Some(g) => sports::merge(&mut s.games, g),
+                None => s.failed = true,
+            },
+            // A team that has left the league has no season there, and asking again does not change that.
+            Err(e) => s.failed |= !os::web::missing(&e),
+        }
+    }
+    s
+}
+/// Teams by name. The lists of all leagues are fetched with the first search.
+pub fn teams(link: &Link, query: String) {
+    static KNOWN: Mutex<Vec<(&str, Vec<Team>)>> = Mutex::new(vec![]);
+    let link = link.clone();
+    thread("teams", move || {
+        // Whoever goes on typing meanwhile waits here for the same lists.
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let missing: Vec<_> = sports::LEAGUES.iter().filter(|l| !known.iter().any(|k| k.0 == l.key)).collect();
+        let new: Vec<_> = std::thread::scope(|s| {
+            let asked: Vec<_> = missing.iter().map(|l| s.spawn(|| (l.key, os::web::get(&sports::teams_url(l)).map(|t| sports::teams(&t, l.key)).unwrap_or_default()))).collect();
+            asked.into_iter().filter_map(|a| a.join().ok()).collect()
+        });
+        known.extend(new.into_iter().filter(|k| !k.1.is_empty()));
+        let all: Vec<Team> = known.iter().flat_map(|k| k.1.iter().cloned()).collect();
+        drop(known);
+        let mut found = sports::find(&all, &query);
+        found.truncate(20);
+        link.send(Msg::Teams(query, found));
+    });
+}
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
@@ -362,7 +457,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         link.send(Msg::Events(all));
     });
 }
-fn hash(s: &str) -> u64 {
+pub fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 pub fn github(link: &Link, user: &str) {

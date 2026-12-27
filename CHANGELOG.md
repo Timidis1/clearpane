@@ -5,6 +5,14 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
+## Unreleased
+
+### New
+
+- Follow your teams: *Settings → Sports* finds them by name, in the NFL, NBA, NHL, MLB, college sports and the big soccer leagues. An island on
+  the bar shows the live score, or when the next game is, and a click lists all of your teams' games,
+  with their records, college rankings and places in the soccer tables.
+
 ## 0.1.0
 
 ### New
