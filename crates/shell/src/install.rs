@@ -56,9 +56,31 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", &format!(r"Microsoft\Windows\Start Menu\Programs\{APP}.lnk"))
 }
 
+/// The programs beside the shell are apps of their own in Start.
+fn beside(name: &str) -> PathBuf {
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs").join(format!("Clearpane {name}.lnk"))
+}
+/// Name, option, id and icon of every program beside the shell.
+type Beside = (&'static str, &'static str, &'static str, (&'static str, i32));
+const BESIDE: [Beside; 3] = [
+    ("Files", "--files", crate::files::APP_ID, (r"%SystemRoot%\System32\imageres.dll", -3)),
+    ("Task Manager", "--tasks", crate::desk::IDS[0], (r"%SystemRoot%\System32\Taskmgr.exe", 0)),
+    ("Settings", "--settings", crate::desk::IDS[1], (r"%SystemRoot%\System32\shell32.dll", -16826)),
+];
+fn write_beside(path: &str, all: bool) -> Done {
+    for (name, option, id, icon) in BESIDE {
+        let at = beside(name);
+        if all || !at.exists() {
+            apps::write_app_link(&at, path, option, id, icon)?;
+        }
+    }
+    Ok(())
+}
+
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
     call(Call::Quit);
+    crate::files::close_all();
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
@@ -91,6 +113,7 @@ pub fn install() -> Done {
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    write_beside(&path, true)?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),
@@ -121,6 +144,8 @@ pub fn refresh() {
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
+    // For whoever comes from a version without them.
+    let _ = write_beside(&to.to_string_lossy(), false);
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
@@ -134,7 +159,10 @@ pub fn uninstall() -> Done {
     }
     let to = home().join(FILE);
     call(Call::Quit);
+    crate::files::close_all();
     std::thread::sleep(Duration::from_millis(1500));
+    crate::folders::give_back();
+    smooth_platform::frames::set(None);
     taskbar::restore();
     if claude_undo().is_ok() {
         // Both were only there to give the status line back.
@@ -144,6 +172,9 @@ pub fn uninstall() -> Done {
     }
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
+    for x in BESIDE {
+        let _ = std::fs::remove_file(beside(x.0));
+    }
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.

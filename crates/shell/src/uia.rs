@@ -34,26 +34,26 @@ pub enum Ask {
     Text(String),
 }
 
-#[derive(Clone)]
-struct Node {
-    id: usize,
+#[derive(Clone, Default)]
+pub struct Node {
+    pub id: usize,
     /// The group it is in; 0 for groups.
-    parent: usize,
-    name: String,
-    role: Option<Role>,
+    pub parent: usize,
+    pub name: String,
+    pub role: Option<Role>,
     /// In pixels of the window.
-    r: Rect,
-    value: f32,
-    text: Option<String>,
-    secret: bool,
-    hidden: bool,
+    pub r: Rect,
+    pub value: f32,
+    pub text: Option<String>,
+    pub secret: bool,
+    pub hidden: bool,
 }
 
 #[derive(Default)]
-struct Snap {
-    origin: (i32, i32),
-    nodes: Vec<Node>,
-    focus: usize,
+pub struct Snap {
+    pub origin: (i32, i32),
+    pub nodes: Vec<Node>,
+    pub focus: usize,
 }
 impl Snap {
     fn node(&self, id: usize) -> Option<&Node> {
@@ -99,6 +99,18 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     };
     let n = id & 0x3ffff;
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
+}
+
+/// What a window that is not part of the shell shows. Says so if the keyboard has moved.
+pub fn show(win: isize, s: Snap) {
+    let to = s.focus;
+    let was = SNAPS.with_borrow_mut(|all| all.insert(win, Rc::new(s))).map_or(0, |s| s.focus);
+    if to != 0 && to != was && listening() {
+        let it: IRawElementProviderSimple = Item { win, id: to }.into();
+        unsafe {
+            let _ = UiaRaiseAutomationEvent(&it, UIA_AutomationFocusChangedEventId);
+        }
+    }
 }
 
 /// Copy what is shown now.
@@ -168,7 +180,7 @@ pub fn announce(a: &App, text: &str) {
         }
     }
 }
-fn listening() -> bool {
+pub fn listening() -> bool {
     unsafe { UiaClientsAreListening().as_bool() }
 }
 /// The keyboard is somewhere else now.

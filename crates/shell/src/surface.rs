@@ -741,6 +741,10 @@ impl Page {
         }
     }
 
+    /// Bring a part of the scrolled part into view.
+    pub fn see(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
+        self.body.as_mut().map_or(Ok(()), |b| b.show(cx, w, r))
+    }
     /// Bring what is selected in the scrolled part into view.
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
         match self.body.as_mut().and_then(|b| Some((b.out.ring?.0, b))) {

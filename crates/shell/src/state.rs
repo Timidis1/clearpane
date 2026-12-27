@@ -45,6 +45,8 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// A window beside the shell.
+    Desk(crate::desk::Room),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,8 +71,21 @@ pub enum Menu {
     /// The languages to choose from.
     Language,
     Stash(u64),
+    /// The desktop, or what is selected on it.
+    Desktop(Part),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+}
+
+/// Of the menu of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    First,
+    View,
+    Sort,
+    New,
+    /// What other programs have added, by its page.
+    More(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +131,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in a window beside the shell.
+    Desk,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +143,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// How fast the pointer is.
+    Mouse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +251,13 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    /// Only in the windows beside the shell.
+    Desk(crate::desk::Do),
+    /// With the icons on the desktop.
+    Desktop(os::desktop::Do),
+    /// Look for what other programs have added to the menu, and choose from it.
+    Extras,
+    Extra(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -434,6 +460,13 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Only for the windows beside the shell.
+    pub desk: crate::desk::Desk,
+    /// What was clicked on the desktop, and what can be made there: endings and names.
+    pub spot: os::desktop::Spot,
+    pub kinds: Vec<(String, String)>,
+    /// Empty while they are being collected.
+    pub extras: Vec<smooth_core::extras::Page>,
 }
 
 impl State {
@@ -514,6 +547,10 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            desk: Default::default(),
+            spot: Default::default(),
+            kinds: vec![],
+            extras: vec![],
         }
     }
     pub fn today(&self) -> Date {

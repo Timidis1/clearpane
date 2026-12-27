@@ -17,6 +17,21 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
+/// For the switches of the parts, here and in the settings of Windows.
+pub fn part_glyph(p: crate::desk::Part) -> char {
+    use crate::desk::Part::*;
+    match p {
+        Taskbar => g::APPS,
+        Files => g::FOLDER,
+        Tasks => g::SPEED,
+        Prefs => g::SETTINGS,
+        TitleBars => crate::desk::glyph::TITLE_BAR,
+        Notifications => g::BELL,
+        Theme => g::MOON,
+        Menu => crate::desk::glyph::POINTER,
+    }
+}
+
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
@@ -239,6 +254,11 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open in Clearpane Files"), cfg.general.replace_files, |c| c.general.replace_files ^= true);
+            l.toggle(tr("Replace the Task Manager"), tr("Ctrl+Shift+Esc opens the one from Clearpane"), cfg.general.replace_tasks, |c| c.general.replace_tasks ^= true);
+            l.toggle(tr("Replace the Windows settings"), tr("Win+I opens the window from Clearpane"), cfg.general.replace_settings, |c| c.general.replace_settings ^= true);
+            l.toggle(tr("Match the right-click menu"), tr("On the desktop. Hold Shift for the one from Windows"), cfg.general.replace_menu, |c| c.general.replace_menu ^= true);
+            l.toggle(tr("Match title bars"), tr("Windows of other apps get glass title bars and borders"), cfg.general.title_bars, |c| c.general.title_bars ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
@@ -381,6 +401,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
+                ("Win + E", tr("Files")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),

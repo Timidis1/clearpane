@@ -52,6 +52,19 @@ const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
+/// The place next to `here` in a direction.
+pub fn nearest(all: impl IntoIterator<Item = (Place, Rect)>, here: Rect, dx: f32, dy: f32) -> Option<Place> {
+    all.into_iter()
+        .filter_map(|(p, r)| {
+            let (ox, oy) = (r.cx() - here.cx(), r.cy() - here.cy());
+            let (along, across) = if dx != 0.0 { (ox * dx, (oy.abs() - (r.h + here.h) / 2.0).max(0.0)) } else { (oy * dy, (ox.abs() - (r.w + here.w) / 2.0).max(0.0)) };
+            let edge = if dx != 0.0 { along - (r.w + here.w) / 2.0 } else { along - (r.h + here.h) / 2.0 };
+            (edge > -4.0 && along > 1.0).then(|| (p, edge.max(0.0) + across * 3.0 + if dx != 0.0 { oy.abs() } else { ox.abs() } * 0.2))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|b| b.0)
+}
+
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
@@ -543,6 +556,7 @@ impl App {
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Mouse => {}
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
@@ -798,7 +812,17 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
-            VK_ESCAPE if menu => return self.close_menu(),
+            // The keyboard goes back to where it was, unless a panel still needs it.
+            VK_ESCAPE if menu => {
+                self.close_menu();
+                if self.panel().is_none() {
+                    let before = std::mem::take(&mut self.before);
+                    if before != 0 && wins::exists(before) {
+                        util::foreground(util::hwnd(before));
+                    }
+                }
+                return;
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -910,16 +934,7 @@ impl App {
                 None => return self.step(1),
             },
         };
-        let best = all
-            .into_iter()
-            .filter_map(|(p, r)| {
-                let (ox, oy) = (r.cx() - here.cx(), r.cy() - here.cy());
-                let (along, across) = if dx != 0.0 { (ox * dx, (oy.abs() - (r.h + here.h) / 2.0).max(0.0)) } else { (oy * dy, (ox.abs() - (r.w + here.w) / 2.0).max(0.0)) };
-                let edge = if dx != 0.0 { along - (r.w + here.w) / 2.0 } else { along - (r.h + here.h) / 2.0 };
-                (edge > -4.0 && along > 1.0).then(|| (p, edge.max(0.0) + across * 3.0 + if dx != 0.0 { oy.abs() } else { ox.abs() } * 0.2))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((p, _)) = best {
+        if let Some(p) = nearest(all, here, dx, dy) {
             self.focus_on(n, slot, p);
         }
     }
@@ -1044,6 +1059,22 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Files => {
+                self.expect();
+                self.close(false);
+                util::thread("open", || {
+                    crate::folders::open("");
+                });
+            }
+            Key::Tasks | Key::Settings => {
+                self.expect();
+                self.close(false);
+                let room = if k == Key::Tasks { crate::desk::Room::Tasks } else { crate::desk::Room::Prefs(crate::desk::Topic::Look) };
+                util::thread("open", move || {
+                    crate::desk::open(room);
+                });
+            }
+            Key::Context => smooth_platform::desktop::ask(self.link.post(crate::jobs::Msg::Desktop)),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {

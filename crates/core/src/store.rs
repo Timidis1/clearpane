@@ -40,6 +40,14 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
     })
 }
 
+/// How big the windows beside the shell were last time; 0 for never opened.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sizes {
+    pub tasks: (f32, f32),
+    pub prefs: (f32, f32),
+}
+
 pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     write_atomic(path, serde_json::to_string_pretty(value)?.as_bytes())
 }

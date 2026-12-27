@@ -136,11 +136,15 @@ fn read_open() -> Option<Clip> {
 
 /// Paths carried by a drag or a file copy; none if there are too many.
 pub fn dropped(d: HDROP) -> Vec<String> {
+    if unsafe { DragQueryFileW(d, u32::MAX, None) } > MOST_FILES {
+        return vec![];
+    }
+    all_dropped(d)
+}
+/// However many there are.
+pub fn all_dropped(d: HDROP) -> Vec<String> {
     unsafe {
         let n = DragQueryFileW(d, u32::MAX, None);
-        if n > MOST_FILES {
-            return vec![];
-        }
         (0..n)
             .map(|i| {
                 let mut b = vec![0u16; DragQueryFileW(d, i, None) as usize + 1];
@@ -148,6 +152,34 @@ pub fn dropped(d: HDROP) -> Vec<String> {
                 crate::util::text(&b)
             })
             .collect()
+    }
+}
+
+/// The name under which programs say whether files are to be copied or moved.
+const EFFECT: PCWSTR = w!("Preferred DropEffect");
+/// Copied or cut files, and whether they were cut.
+pub fn files(owner: isize) -> Option<(Vec<String>, bool)> {
+    unsafe {
+        let _open = Open::new(owner)?;
+        let v = all_dropped(HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0));
+        let cut = bytes(RegisterClipboardFormatW(EFFECT)).is_some_and(|b| b.first().is_some_and(|b| b & 2 != 0));
+        (!v.is_empty()).then_some((v, cut))
+    }
+}
+pub fn has_files() -> bool {
+    unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }
+}
+pub fn write_files(owner: isize, f: &[String], cut: bool) -> bool {
+    unsafe {
+        let Some(_open) = Open::new(owner) else { return false };
+        let _ = EmptyClipboard();
+        // Copying also allows a link.
+        put(CF_HDROP.0 as u32, &drop_files(f)) && put(RegisterClipboardFormatW(EFFECT), &(if cut { 2u32 } else { 5 }).to_le_bytes())
+    }
+}
+pub fn clear(owner: isize) {
+    if let Some(_open) = Open::new(owner) {
+        let _ = unsafe { EmptyClipboard() };
     }
 }
 
@@ -212,20 +244,21 @@ fn put(format: u32, data: &[u8]) -> bool {
         SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
     }
 }
+/// DROPFILES: offset 20, unicode names, a double zero at the end.
+fn drop_files(f: &[String]) -> Vec<u8> {
+    let mut b = vec![0u8; 20];
+    b[0] = 20;
+    b[16] = 1;
+    b.extend(f.iter().flat_map(|f| f.encode_utf16().chain([0])).chain([0]).flat_map(u16::to_le_bytes));
+    b
+}
 pub fn write(owner: isize, c: &Clip) -> bool {
     unsafe {
         let Some(_open) = Open::new(owner) else { return false };
         let _ = EmptyClipboard();
         match c {
             Clip::Text(t) => put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>()),
-            Clip::Files(f) => {
-                // DROPFILES: offset 20, unicode names, a double zero at the end.
-                let mut b = vec![0u8; 20];
-                b[0] = 20;
-                b[16] = 1;
-                b.extend(f.iter().flat_map(|f| f.encode_utf16().chain([0])).chain([0]).flat_map(u16::to_le_bytes));
-                put(CF_HDROP.0 as u32, &b)
-            }
+            Clip::Files(f) => put(CF_HDROP.0 as u32, &drop_files(f)),
             Clip::Image(p) => put(CF_DIB.0 as u32, &as_dib(p)),
             // Both, because half of all programs know only one of them.
             Clip::Png(b) => {
