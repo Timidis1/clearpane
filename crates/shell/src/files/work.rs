@@ -1,9 +1,11 @@
 //! What the file manager does on other threads, and how the answers come back.
 use smooth_core::color::Color;
 use smooth_core::files::{Entry, Place};
-use smooth_platform::fileop::{Done, Job};
+use smooth_platform::about::About;
+use smooth_platform::fileop::{self, Done, Job};
 use smooth_platform::folder::{self, Places};
 use smooth_platform::image::Pixels;
+use smooth_platform::places;
 use smooth_platform::util::{hwnd, thread};
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Sender;
@@ -18,8 +20,16 @@ pub enum Msg {
     /// Something in the folder is different now.
     Changed(u64),
     Places(Places),
+    /// The folders in a folder, for the tree.
+    Below(String, Vec<(String, String)>),
+    /// New files that can be made: ending and name.
+    Kinds(Vec<(String, String)>),
+    About(String, About),
+    /// How far an archive is, and then what came of it.
+    Packing(f32),
+    Packed(Result<String, String>),
     Picture(Want, Option<Pixels>),
-    Done(Job, Done, bool),
+    Done(Job, Done, super::Way),
     Accent(Color),
     /// A folder was chosen to move these to.
     MoveTo(Vec<String>, String),
@@ -52,10 +62,14 @@ impl Link {
 /// `endings`: files keep the end of their names.
 pub fn list(link: &Link, turn: u64, at: Place, hidden: bool, endings: bool) {
     let link = link.clone();
-    thread("list", move || {
+    // Archives and the network want the kind of thread that windows have.
+    fileop::alone(move || {
         let r = match at {
             Place::Folder(p) => folder::list(&p).map_err(|e| e.to_string()),
             Place::Bin => folder::bin().map_err(|e| e.message()),
+            Place::Home => places::home().map_err(|e| e.message()),
+            Place::Pc => places::pc().map_err(|e| e.message()),
+            Place::Net => places::net().map_err(|e| e.message()),
         };
         link.send(Msg::Listed(
             turn,
@@ -67,10 +81,10 @@ pub fn list(link: &Link, turn: u64, at: Place, hidden: bool, endings: bool) {
         ))
     });
 }
-pub fn search(link: &Link, turns: &Arc<AtomicU64>, turn: u64, dir: String, query: String, hidden: bool, endings: bool) {
+pub fn search(link: &Link, turns: &Arc<AtomicU64>, turn: u64, dirs: Vec<String>, query: String, hidden: bool, endings: bool) {
     let (link, turns) = (link.clone(), turns.clone());
     thread("search", move || {
-        folder::search(&dir, &query, hidden, &turns, |mut v, end| {
+        folder::search(&dirs, &query, hidden, &turns, |mut v, end| {
             folder::dress(&mut v, endings);
             link.send(Msg::Found(turn, v, end))
         })

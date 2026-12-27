@@ -1,5 +1,7 @@
 //! What the file manager decides without asking Windows: the order of files, where one has been, what is chosen, and where
 //! everything stands.
+use crate::date::Date;
+use crate::i18n::tr;
 use crate::Rect;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -20,6 +22,14 @@ pub struct Entry {
     pub modified: i64,
     /// Where something in the Recycle Bin was before.
     pub from: String,
+    /// What Windows calls files like this one.
+    pub kind: String,
+    /// The heading it stands under.
+    pub group: String,
+    /// Said below the name, where there is room for it.
+    pub note: String,
+    /// Of a disk: what is free, and all there is.
+    pub space: Option<(u64, u64)>,
 }
 
 impl Entry {
@@ -96,11 +106,75 @@ pub fn sort(v: &mut [Entry], by: By, down: bool) {
             By::Name => Ordering::Equal,
             By::Date => a.modified.cmp(&b.modified),
             By::Size => a.size.cmp(&b.size),
-            By::Kind => a.ext().cmp(&b.ext()),
+            By::Kind => natural(&a.kind, &b.kind).then_with(|| a.ext().cmp(&b.ext())),
         };
         let o = o.then_with(|| natural(a.label(), b.label()).then_with(|| natural(&a.name, &b.name)));
         b.folder.cmp(&a.folder).then(if down { o.reverse() } else { o })
     });
+}
+
+/// Puts a list that is in order under headings. Those follow the order of the list if it is sorted by the same thing; otherwise
+/// the newest and the biggest come first.
+pub fn group(v: &mut [Entry], by: Option<By>, order: (By, bool), today: Date) {
+    let Some(by) = by else {
+        v.iter_mut().for_each(|e| e.group.clear());
+        return;
+    };
+    let mut ranks: std::collections::HashMap<String, i64> = Default::default();
+    for e in v.iter_mut() {
+        let (rank, name) = heading(e, by, today);
+        e.group = name;
+        ranks.insert(e.group.clone(), rank);
+    }
+    let down = if order.0 == by { order.1 } else { matches!(by, By::Date | By::Size) };
+    v.sort_by(|a, b| {
+        let o = ranks[&a.group].cmp(&ranks[&b.group]).then_with(|| natural(&a.group, &b.group));
+        if down {
+            o.reverse()
+        } else {
+            o
+        }
+    });
+}
+fn heading(e: &Entry, by: By, today: Date) -> (i64, String) {
+    const MB: u64 = 1 << 20;
+    match by {
+        By::Name => match e.label().chars().next() {
+            Some(c) if c.is_alphabetic() => (1, c.to_uppercase().collect()),
+            Some(c) if c.is_numeric() => (0, "0 \u{2013} 9".into()),
+            _ => (-1, "#".into()),
+        },
+        By::Date => {
+            let d = Date::of(e.modified);
+            match today.days() - d.days() {
+                0 => (i64::MAX, tr("Today").into()),
+                1 => (i64::MAX - 1, tr("Yesterday").into()),
+                _ => (d.y as i64 * 12 + d.m as i64, crate::i18n::month_year(d)),
+            }
+        }
+        By::Size if e.folder => (-1, e.kind.clone()),
+        By::Size => match e.size {
+            0..MB => (0, "< 1 MB".into()),
+            n if n < 100 * MB => (1, "1 \u{2013} 100 MB".into()),
+            n if n < 1024 * MB => (2, "100 MB \u{2013} 1 GB".into()),
+            _ => (3, "> 1 GB".into()),
+        },
+        By::Kind => (!e.folder as i64, if e.kind.is_empty() { e.ext().to_uppercase() } else { e.kind.clone() }),
+    }
+}
+/// The headings of a list, and how many things stand under each. Nothing if there are none.
+pub fn headings(v: &[Entry]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = vec![];
+    for e in v {
+        match out.last_mut() {
+            Some(l) if l.0 == e.group => l.1 += 1,
+            _ => out.push((e.group.clone(), 1)),
+        }
+    }
+    if out.iter().all(|g| g.0.is_empty()) {
+        out.clear();
+    }
+    out
 }
 
 /// Every word somewhere in the name.
@@ -114,6 +188,56 @@ pub fn matches(name: &str, query: &str) -> bool {
 pub enum Place {
     Folder(String),
     Bin,
+    /// What is pinned, and what was used last.
+    Home,
+    /// The disks.
+    Pc,
+    /// Other computers.
+    Net,
+}
+pub const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+pub const HOME: &str = "::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}";
+pub const PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+pub const NET: &str = "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}";
+impl Place {
+    /// By the name Windows has for it. Nothing means the start page.
+    pub fn of(path: &str) -> Place {
+        let is = |x: &str| path.eq_ignore_ascii_case(x);
+        match path {
+            _ if path.is_empty() || is(HOME) => Place::Home,
+            _ if is(BIN) => Place::Bin,
+            _ if is(PC) => Place::Pc,
+            _ if is(NET) => Place::Net,
+            _ if path.ends_with(':') => Place::Folder(format!("{path}\\")),
+            _ => Place::Folder(path.into()),
+        }
+    }
+    pub fn path(&self) -> &str {
+        match self {
+            Place::Folder(p) => p,
+            Place::Bin => BIN,
+            Place::Home => HOME,
+            Place::Pc => PC,
+            Place::Net => NET,
+        }
+    }
+    pub fn up(&self) -> Option<Place> {
+        let Place::Folder(p) = self else { return None };
+        Some(match parent(p) {
+            Some(p) => Place::Folder(p),
+            None => match p.trim_end_matches('\\').strip_prefix(r"\\") {
+                // A share is on a computer, and that is on the network.
+                Some(s) => s.split_once('\\').map_or(Place::Net, |(c, _)| Place::Folder(format!(r"\\{c}"))),
+                None => Place::Pc,
+            },
+        })
+    }
+    pub fn is(&self, other: &Place) -> bool {
+        match (self, other) {
+            (Place::Folder(a), Place::Folder(b)) => same(a, b),
+            (a, b) => a == b,
+        }
+    }
 }
 
 /// Where one has been.
@@ -175,6 +299,9 @@ impl Chosen {
     }
     pub fn all(&mut self, n: usize) {
         self.on = (0..n).collect();
+    }
+    pub fn turn_round(&mut self, n: usize) {
+        self.on = (0..n).filter(|i| !self.on.contains(i)).collect();
     }
     /// A click or an arrow key, with Ctrl and Shift.
     pub fn click(&mut self, i: usize, ctrl: bool, shift: bool) {
@@ -260,6 +387,44 @@ pub fn stem(name: &str, folder: bool) -> usize {
     name.chars().count() - if e > 0 { e + 1 } else { 0 }
 }
 
+/// The names of several things that are renamed at once: `Trip (1).jpg`, `Trip (2).jpg`. Every one keeps its ending. What is there
+/// already is left out of the count.
+pub fn numbered(to: &str, first_folder: bool, all: &[(String, bool)], taken: impl Fn(&str) -> bool) -> Vec<String> {
+    let base: String = to.chars().take(stem(to, first_folder)).collect();
+    let mut n = 0;
+    all.iter()
+        .map(|(name, folder)| {
+            let end: String = name.chars().skip(stem(name, *folder)).collect();
+            loop {
+                n += 1;
+                let new = format!("{base} ({n}){end}");
+                if !taken(&new) || all.iter().any(|a| a.0.eq_ignore_ascii_case(&new)) {
+                    return new;
+                }
+            }
+        })
+        .collect()
+}
+/// What can be unpacked, by its ending.
+pub fn packed(ext: &str) -> bool {
+    matches!(ext, "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "tzst")
+}
+/// The beginning of a file as text, if that is what it is.
+pub fn words(b: &[u8]) -> Option<String> {
+    let s = match b {
+        [0xff, 0xfe, rest @ ..] => String::from_utf16_lossy(&rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()),
+        _ if b.contains(&0) => return None,
+        // The end may be in the middle of a character. Old files are not in Unicode at all.
+        _ => match std::str::from_utf8(b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(b)) {
+            Ok(s) => s.into(),
+            Err(e) if e.error_len().is_none() => String::from_utf8_lossy(&b[..e.valid_up_to()]).into_owned(),
+            Err(_) => b.iter().map(|c| *c as char).collect(),
+        },
+    };
+    let s = s.replace('\r', "").replace('\t', "    ");
+    (!s.trim().is_empty()).then_some(s)
+}
+
 /// What a drop does: copy with Ctrl, move with Shift, otherwise move on the same disk and copy to another. `None`: nothing.
 pub fn drop_moves(from: &[String], to: &str, ctrl: bool, shift: bool) -> Option<bool> {
     let first = from.first()?;
@@ -282,30 +447,74 @@ pub struct Sheet {
     pub gap: f32,
     /// Top and height of every row.
     pub rows: Vec<(f32, f32)>,
+    /// The first thing in every row.
+    pub first: Vec<usize>,
+    /// Which rows begin below a heading, and which one that is.
+    pub heads: Vec<(usize, usize)>,
     pub total: f32,
 }
 impl Sheet {
     /// `need`: the height one item wants in a cell of the width it is given.
     pub fn new(count: usize, width: f32, least: f32, gap: f32, between: f32, need: impl Fn(usize, f32) -> f32) -> Sheet {
-        let cols = if least <= 0.0 { 1 } else { (((width + gap) / (least + gap)) as usize).max(1) };
+        Sheet::under(&[count], 0.0, width, least, gap, between, need)
+    }
+    /// The same under headings of a height: every group begins with a row of its own.
+    pub fn under(groups: &[usize], head: f32, width: f32, least: f32, gap: f32, between: f32, need: impl Fn(usize, f32) -> f32) -> Sheet {
+        let cols = Sheet::fits(width, least, gap);
         let cell = (width - gap * (cols - 1) as f32) / cols as f32;
+        let mut s = Sheet { cols, cell, gap, ..Default::default() };
         let mut y = 0.0;
-        let rows: Vec<(f32, f32)> = (0..count.div_ceil(cols))
-            .map(|r| {
-                let h = (r * cols..((r + 1) * cols).min(count)).map(|i| need(i, cell)).fold(0.0, f32::max);
-                let at = y;
+        for (n, many) in groups.iter().enumerate() {
+            if head > 0.0 && *many > 0 {
+                s.heads.push((s.rows.len(), n));
+                y += head;
+            }
+            let end = s.count + many;
+            while s.count < end {
+                let row = s.count..(s.count + cols).min(end);
+                let h = row.clone().map(|i| need(i, cell)).fold(0.0, f32::max);
+                s.rows.push((y, h));
+                s.first.push(s.count);
+                s.total = y + h;
                 y += h + between;
-                (at, h)
-            })
-            .collect();
-        Sheet { cols, count, cell, gap, total: rows.last().map_or(0.0, |r| r.0 + r.1), rows }
+                s.count = row.end;
+            }
+        }
+        s
+    }
+    pub fn fits(width: f32, least: f32, gap: f32) -> usize {
+        if least <= 0.0 {
+            1
+        } else {
+            (((width + gap) / (least + gap)) as usize).max(1)
+        }
+    }
+    /// What stands in a row.
+    pub fn items(&self, row: usize) -> std::ops::Range<usize> {
+        let end = self.first.get(row + 1).copied().unwrap_or(self.count);
+        self.first.get(row).copied().unwrap_or(end)..end
+    }
+    pub fn row_of(&self, i: usize) -> usize {
+        self.first.partition_point(|f| *f <= i).saturating_sub(1)
     }
     pub fn rect(&self, i: usize) -> Rect {
-        let (y, h) = self.rows.get(i / self.cols.max(1)).copied().unwrap_or_default();
-        crate::rect((i % self.cols.max(1)) as f32 * (self.cell + self.gap), y, self.cell, h)
+        let row = self.row_of(i);
+        let (y, h) = self.rows.get(row).copied().unwrap_or_default();
+        crate::rect((i - self.first.get(row).copied().unwrap_or(i)) as f32 * (self.cell + self.gap), y, self.cell, h)
     }
     pub fn at(&self, x: f32, y: f32) -> Option<usize> {
-        self.near(y, y).flat_map(|r| r * self.cols..((r + 1) * self.cols).min(self.count)).find(|i| self.rect(*i).contains(x, y))
+        self.near(y, y).flat_map(|r| self.items(r)).find(|i| self.rect(*i).contains(x, y))
+    }
+    /// Some rows up or down with the arrow keys, in the same column if there is something.
+    pub fn step(&self, i: usize, rows: isize) -> usize {
+        let from = self.row_of(i);
+        let to = from.saturating_add_signed(rows).min(self.rows.len().saturating_sub(1));
+        let r = self.items(to);
+        if to == from || r.is_empty() {
+            i
+        } else {
+            (r.start + i - self.items(from).start).min(r.end - 1)
+        }
     }
     /// The rows with any part between two heights.
     pub fn near(&self, top: f32, bottom: f32) -> std::ops::Range<usize> {
@@ -315,12 +524,12 @@ impl Sheet {
     /// Everything a frame drawn with the mouse touches.
     pub fn touched(&self, a: Rect) -> BTreeSet<usize> {
         let rows = self.near(a.y, a.bottom());
-        let all = rows.start * self.cols..(rows.end * self.cols).min(self.count);
-        all.filter(|i| {
-            let r = self.rect(*i);
-            r.x < a.right() && r.right() > a.x && r.y < a.bottom() && r.bottom() > a.y
-        })
-        .collect()
+        rows.flat_map(|r| self.items(r))
+            .filter(|i| {
+                let r = self.rect(*i);
+                r.x < a.right() && r.right() > a.x && r.y < a.bottom() && r.bottom() > a.y
+            })
+            .collect()
     }
     /// How far to scroll so that an item is in view.
     pub fn show(&self, i: usize, scroll: f32, view: f32, margin: f32) -> f32 {
@@ -336,20 +545,92 @@ impl Sheet {
     }
 }
 
+/// How things in a folder are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum View {
+    Largest,
+    Large,
+    Medium,
+    List,
+    Details,
+    Tiles,
+}
+impl View {
+    /// From small to big, for the wheel.
+    pub const ALL: [View; 6] = [View::Details, View::List, View::Tiles, View::Medium, View::Large, View::Largest];
+    pub fn next(self, bigger: bool) -> View {
+        let at = View::ALL.iter().position(|v| *v == self).unwrap_or(0);
+        View::ALL[if bigger { (at + 1).min(View::ALL.len() - 1) } else { at.saturating_sub(1) }]
+    }
+    /// Pictures with a name below them.
+    pub fn pictures(self) -> bool {
+        matches!(self, View::Largest | View::Large | View::Medium)
+    }
+}
+
 /// How the file manager was left.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Manner {
+    /// What there was before there were more than two ways.
     pub list: bool,
+    pub view: Option<View>,
     pub by: By,
     pub down: bool,
+    pub group: Option<By>,
+    /// More about what is chosen, beside the list.
+    pub pane: bool,
+    /// How wide the columns are, in the order of `COLUMNS`, and which are not wanted.
+    pub columns: [f32; 3],
+    pub without: Vec<By>,
     pub width: f32,
     pub height: f32,
     pub zoomed: bool,
 }
 impl Default for Manner {
     fn default() -> Self {
-        Manner { list: false, by: By::Name, down: false, width: 960.0, height: 640.0, zoomed: false }
+        Manner { list: false, view: None, by: By::Name, down: false, group: None, pane: false, columns: WIDE, without: vec![], width: 1080.0, height: 700.0, zoomed: false }
+    }
+}
+/// The columns beside the name.
+pub const COLUMNS: [By; 3] = [By::Date, By::Kind, By::Size];
+const WIDE: [f32; 3] = [158.0, 150.0, 82.0];
+/// No column gets narrower than this.
+const NARROW: f32 = 64.0;
+/// The name keeps this much, and columns that would take from it are not shown.
+const NAMED: f32 = 190.0;
+impl Manner {
+    pub fn view(&self) -> View {
+        self.view.unwrap_or(if self.list { View::Details } else { View::Large })
+    }
+    /// The width of the name, and the columns that have room beside it. The date goes last.
+    pub fn table(&self, w: f32) -> (f32, Vec<(By, f32)>) {
+        let mut v: Vec<(By, f32)> = COLUMNS.into_iter().zip(self.columns).filter(|c| !self.without.contains(&c.0)).map(|c| (c.0, c.1.clamp(NARROW, 2000.0))).collect();
+        let sum = |v: &[(By, f32)]| v.iter().map(|c| c.1).sum::<f32>();
+        for by in [By::Kind, By::Size, By::Date] {
+            if w - sum(&v) < NAMED {
+                v.retain(|c| c.0 != by);
+            }
+        }
+        (w - sum(&v), v)
+    }
+    /// The left edge of a column was pulled: it and its neighbour share what they have.
+    pub fn pull(&mut self, w: f32, by: By, to: f32) {
+        let (name, v) = self.table(w);
+        let Some(n) = v.iter().position(|c| c.0 == by) else { return };
+        let (left, before) = if n == 0 { (NAMED, name) } else { (NARROW, v[n - 1].1) };
+        let both = before + v[n].1;
+        let mine = (v[n].1 - to).clamp(NARROW, (both - left).max(NARROW));
+        let mut set = |by: By, w: f32| {
+            if let Some(i) = COLUMNS.iter().position(|c| *c == by) {
+                self.columns[i] = w;
+            }
+        };
+        set(by, mine);
+        if n > 0 {
+            set(v[n - 1].0, both - mine);
+        }
     }
 }
 
@@ -360,8 +641,8 @@ pub enum Undo {
     Move(Vec<(String, String)>),
     /// Copies and new folders go to the Recycle Bin.
     Remove(Vec<String>),
-    /// These come back from there, by the names they have in it.
-    Restore(Vec<String>),
+    /// These come back from there: the names they have in it, and where they were.
+    Restore(Vec<(String, String)>),
 }
 
 #[cfg(test)]
@@ -470,6 +751,7 @@ mod tests {
         assert_eq!(s.at(last.cx() + 200.0, last.cy()), None);
         assert_eq!((s.near(0.0, 100.0), s.near(101.0, 104.0).len(), s.near(0.0, 9e9)), (0..1, 0, 0..3));
         assert_eq!(s.touched(rect(150.0, 50.0, 100.0, 100.0)).into_iter().collect::<Vec<_>>(), [0, 1, 3, 4]);
+        assert_eq!((s.step(1, 1), s.step(4, 1), s.step(6, 1), s.step(6, -1), s.step(5, -9)), (4, 6, 6, 3, 2));
         assert_eq!(Sheet::new(0, 500.0, 150.0, 10.0, 5.0, |_, _| 1.0).total, 0.0);
         assert_eq!(Sheet::new(3, 20.0, 150.0, 10.0, 5.0, |_, _| 1.0).cols, 1);
     }
@@ -479,5 +761,71 @@ mod tests {
         assert_eq!(s.show(0, 200.0, 120.0, 8.0), 0.0);
         assert_eq!(s.show(9, 0.0, 120.0, 8.0), 380.0);
         assert_eq!(s.show(3, 120.0, 120.0, 8.0), 120.0);
+    }
+    #[test]
+    fn every_heading_begins_a_row() {
+        let s = Sheet::under(&[2, 0, 4], 30.0, 320.0, 100.0, 10.0, 5.0, |_, _| 50.0);
+        assert_eq!((s.cols, s.first.clone(), s.heads.clone()), (3, vec![0, 2, 5], vec![(0, 0), (1, 2)]));
+        assert_eq!((s.rows[0], s.rows[1], s.total), ((30.0, 50.0), (115.0, 50.0), 220.0));
+        assert_eq!((s.rect(2).x, s.at(5.0, 120.0), s.at(5.0, 90.0)), (0.0, Some(2), None));
+        assert_eq!((s.step(1, 1), s.step(4, -1), s.step(4, 1)), (3, 1, 5));
+        assert_eq!(s.touched(rect(0.0, 0.0, 320.0, 116.0)).len(), 5);
+    }
+    #[test]
+    fn under_headings() {
+        // They are in the language that is set, which other tests change.
+        let _alone = crate::i18n::tests::alone();
+        crate::i18n::set_language("en");
+        let today = Date::new(2026, 12, 27);
+        let on = |name: &str, d: Date, size: u64| Entry { modified: d.at(60), ..e(name, false, size) };
+        let mut v = vec![on("a", today, 5 << 20), on("b", today.add(-40), 1), on("c", today.add(-1), 2), on("7", today.add(-1), 3 << 30)];
+        group(&mut v, Some(By::Date), (By::Name, false), today);
+        assert_eq!(names(&v), "a c 7 b");
+        assert_eq!(headings(&v).iter().map(|h| h.1).collect::<Vec<_>>(), [1, 2, 1]);
+        group(&mut v, Some(By::Date), (By::Date, false), today);
+        assert_eq!(names(&v), "b c 7 a", "the way the list goes");
+        group(&mut v, Some(By::Size), (By::Name, false), today);
+        assert_eq!(names(&v), "7 a b c");
+        group(&mut v, Some(By::Name), (By::Name, false), today);
+        assert_eq!(names(&v), "7 a b c");
+        group(&mut v, None, (By::Name, false), today);
+        assert!(headings(&v).is_empty());
+    }
+    #[test]
+    fn places_and_the_way_up_from_them() {
+        assert_eq!((Place::of(""), Place::of(&PC.to_lowercase()), Place::of("D:")), (Place::Home, Place::Pc, Place::Folder("D:\\".into())));
+        let up = |p: &str| Place::of(p).up();
+        assert_eq!((up(r"C:\a"), up("C:\\"), up(PC)), (Some(Place::of("C:")), Some(Place::Pc), None));
+        assert_eq!((up(r"\\nas\films"), up(r"\\nas")), (Some(Place::of(r"\\nas")), Some(Place::Net)));
+        for p in [Place::Home, Place::Pc, Place::Net, Place::Bin, Place::of(r"C:\x")] {
+            assert_eq!(Place::of(p.path()), p);
+        }
+    }
+    #[test]
+    fn many_names_at_once() {
+        let all = [("a.JPG".to_string(), false), ("b.txt".into(), false), ("c.d".into(), true)];
+        assert_eq!(numbered("Trip.jpg", false, &all, |_| false), ["Trip (1).JPG", "Trip (2).txt", "Trip (3)"]);
+        assert_eq!(numbered("Trip", true, &all[..1], |n| n == "Trip (1).JPG"), ["Trip (2).JPG"]);
+    }
+    #[test]
+    fn columns_share_the_room() {
+        let mut m = Manner::default();
+        assert_eq!(m.table(1000.0), (610.0, vec![(By::Date, 158.0), (By::Kind, 150.0), (By::Size, 82.0)]));
+        assert_eq!(m.table(450.0).1.iter().map(|c| c.0).collect::<Vec<_>>(), [By::Date, By::Size]);
+        assert_eq!(m.table(200.0).1, []);
+        m.pull(1000.0, By::Kind, 40.0);
+        assert_eq!((m.table(1000.0).0, m.columns), (610.0, [198.0, 110.0, 82.0]));
+        m.pull(1000.0, By::Date, -9000.0);
+        assert_eq!(m.table(1000.0).0, NAMED);
+        assert_eq!(View::Details.next(false), View::Details);
+        assert_eq!(serde_json::from_str::<Manner>(r#"{"list": true}"#).unwrap().view(), View::Details);
+    }
+    #[test]
+    fn is_it_text() {
+        assert_eq!(words("\u{feff}caf\u{e9}\r\n".as_bytes()).as_deref(), Some("caf\u{e9}\n"));
+        assert_eq!(words(&"caf\u{e9}".as_bytes()[..4]).as_deref(), Some("caf"), "cut in the middle of a letter");
+        assert_eq!(words(b"caf\xe9 au lait").as_deref(), Some("caf\u{e9} au lait"));
+        assert_eq!(words(&[0xff, 0xfe, b'h', 0, b'i', 0]).as_deref(), Some("hi"));
+        assert!(words(b"MZ\0\x01").is_none() && words(b"  ").is_none());
     }
 }

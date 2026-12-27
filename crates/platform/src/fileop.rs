@@ -21,6 +21,10 @@ pub enum Job {
     /// `true`: for good. Windows asks first.
     Delete(Vec<String>, bool),
     NewFolder(String, String),
+    /// Where, and the ending.
+    NewFile(String, String),
+    /// What is in an archive, into a new folder.
+    Unzip(String, String),
     /// Out of the Recycle Bin, by the paths there.
     Restore(Vec<String>),
     /// Out of it for good. Windows asks first.
@@ -37,9 +41,7 @@ pub struct Done {
     pub error: Option<String>,
 }
 
-fn item(path: &str) -> Result<IShellItem> {
-    unsafe { SHCreateItemFromParsingName(&HSTRING::from(path.replace('/', "\\")), None) }
-}
+use crate::folder::item;
 fn path(i: Ref<IShellItem>) -> Option<String> {
     unsafe { i.as_ref()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take) }
 }
@@ -141,6 +143,8 @@ pub fn carry_out(job: &Job, owner: isize) -> Done {
     let r = match job {
         Job::Restore(v) => in_bin(v, s!("undelete"), owner),
         Job::Destroy(v) => in_bin(v, s!("delete"), owner),
+        Job::NewFile(dir, ext) => crate::desktop::new_file(dir, ext).map(|p| made.borrow_mut().push((String::new(), p))),
+        Job::Unzip(from, to) => unzip(from, to, owner).map(|_| made.borrow_mut().push((String::new(), to.clone()))),
         _ => operate(job, owner, &made),
     };
     // Whoever cancels knows it.
@@ -195,10 +199,39 @@ fn operate(job: &Job, owner: isize, made: &Made) -> Result<()> {
                 }
             }
             Job::NewFolder(dir, name) => op.NewItem(&item(dir)?, FILE_ATTRIBUTE_DIRECTORY.0, &HSTRING::from(name), None, None)?,
-            Job::Restore(_) | Job::Destroy(_) => return Ok(()),
+            _ => return Ok(()),
         }
         op.SetOperationFlags(flags)?;
         op.PerformOperations()
+    }
+}
+
+/// Windows treats an archive as a folder, so copying out of it unpacks.
+fn unzip(from: &str, to: &str, owner: isize) -> Result<()> {
+    std::fs::create_dir(to)?;
+    let r = transfer(crate::places::children(&item(from)?), to, owner);
+    // Only if nothing has arrived.
+    if r.is_err() {
+        let _ = std::fs::remove_dir(to);
+    }
+    r
+}
+fn transfer(v: Result<Vec<IShellItem>>, to: &str, owner: isize) -> Result<()> {
+    unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        op.SetOperationFlags(FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT)?;
+        if owner != 0 {
+            op.SetOwnerWindow(hwnd(owner))?;
+        }
+        let to = item(to)?;
+        for i in v? {
+            op.CopyItem(&i, &to, None, None)?;
+        }
+        op.PerformOperations()?;
+        if op.GetAnyOperationsAborted()?.as_bool() {
+            return Err(ERROR_CANCELLED.to_hresult().into());
+        }
+        Ok(())
     }
 }
 
@@ -220,7 +253,7 @@ pub fn empty_bin(owner: isize) {
     });
 }
 
-fn invoke(m: &IContextMenu, verb: PCSTR, owner: isize) -> Result<()> {
+pub(crate) fn invoke(m: &IContextMenu, verb: PCSTR, owner: isize) -> Result<()> {
     unsafe {
         let menu = CreatePopupMenu()?;
         // The words mean nothing to it before it has made its menu.
@@ -233,9 +266,9 @@ fn invoke(m: &IContextMenu, verb: PCSTR, owner: isize) -> Result<()> {
     }
 }
 /// What Windows can do with these files.
-fn menu_of(paths: &[String]) -> Result<IContextMenu> {
+pub(crate) fn menu_of(paths: &[String]) -> Result<IContextMenu> {
     unsafe {
-        let ids: Vec<_> = paths.iter().map(|p| ILCreateFromPathW(&HSTRING::from(p.replace('/', "\\"))) as *const Common::ITEMIDLIST).filter(|p| !p.is_null()).collect();
+        let ids: Vec<_> = paths.iter().filter_map(|p| SHGetIDListFromObject(&item(p).ok()?).ok()).map(|p| p as *const Common::ITEMIDLIST).collect();
         menu_for(ids)
     }
 }
@@ -270,6 +303,17 @@ pub fn open(path: &str, owner: isize) -> Result<()> {
         };
         ShellExecuteExW(&mut i)
     }
+}
+/// The same for what only the shell can reach, such as a phone or a file in an archive.
+pub fn open_there(path: &str, owner: isize) -> Result<()> {
+    invoke(&menu_of(&[path.to_string()])?, s!("open"), owner)
+}
+/// Windows asks whether that is allowed.
+pub fn as_admin(path: &str, owner: isize) -> Result<()> {
+    invoke(&menu_of(&[path.to_string()])?, s!("runas"), owner)
+}
+pub fn eject(path: &str, owner: isize) -> Result<()> {
+    invoke(&menu_of(&[path.to_string()])?, s!("eject"), owner)
 }
 /// Let a program be chosen.
 pub fn open_with(path: &str, owner: isize) -> Result<()> {
