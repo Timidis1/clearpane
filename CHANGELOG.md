@@ -16,6 +16,9 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - Follow your teams: *Settings → Sports* finds them by name, in the NFL, NBA, NHL, MLB, college sports and the big soccer leagues. An island on
   the bar shows the live score, or when the next game is, and a click lists all of your teams' games,
   with their records, college rankings and places in the soccer tables.
+- Experimental: see your Discord voice channel and its server on the bar. Discord has not approved this. When somebody joins, their name shows for a few seconds: in place of the channel, next
+  to it, or in a bubble above. Switch it on in *Settings → Discord*; there is nothing to sign in to. Joins are only noticed while Discord shows the
+  server of your channel.
 
 ## 0.1.0
 
