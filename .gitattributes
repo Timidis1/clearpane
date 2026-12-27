@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.ico binary
+# Everyone adds lines at the end of these: keep both.
+crates/core/src/lang/*.txt merge=union

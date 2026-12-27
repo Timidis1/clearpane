@@ -251,7 +251,7 @@ fn template(ext: &str) -> Option<String> {
     of(format!(r"{ext}\ShellNew")).or_else(|| of(format!(r"{ext}\{kind}\ShellNew"))).or_else(|| reg_keys(HKEY_CLASSES_ROOT, ext).into_iter().find_map(|k| of(format!(r"{ext}\{k}\ShellNew"))))
 }
 /// What Explorer offers under New, except for folders and shortcuts.
-fn kinds() -> Vec<(String, String)> {
+pub fn kinds() -> Vec<(String, String)> {
     let Some(b) = reg_bytes(HKEY_CURRENT_USER, TEMPLATES, "Classes") else { return vec![] };
     let w: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     let all = String::from_utf16_lossy(&w);
@@ -273,10 +273,10 @@ fn home() -> Result<String> {
     unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).map(take) }
 }
 /// A file that is there already is never touched.
-fn new_file(ext: &str) -> Result<String> {
-    let (dir, name) = (home()?, kind_name(ext));
-    let name = files::free_name(&name, |n| std::path::Path::new(&files::join(&dir, &format!("{n}{ext}"))).exists());
-    let path = files::join(&dir, &format!("{name}{ext}"));
+pub fn new_file(dir: &str, ext: &str) -> Result<String> {
+    let name = kind_name(ext);
+    let name = files::free_name(&name, |n| std::path::Path::new(&files::join(dir, &format!("{n}{ext}"))).exists());
+    let path = files::join(dir, &format!("{name}{ext}"));
     let key = template(ext).unwrap_or_default();
     let from = reg_text(HKEY_CLASSES_ROOT, &key, "FileName").and_then(|f| {
         let win = std::env::var("SystemRoot").unwrap_or_default();
@@ -399,7 +399,7 @@ fn carry_out(what: &Do, at: (i32, i32)) -> Result<()> {
                 std::fs::create_dir(&path)?;
                 name_it(&d, &path, at)
             }
-            Do::NewFile(ext) => name_it(&d, &new_file(ext)?, at),
+            Do::NewFile(ext) => name_it(&d, &new_file(&home()?, ext)?, at),
             Do::Icons(px) => d.view.SetViewModeAndIconSize(FVM_ICON, *px),
             Do::Sort(by) => {
                 // The newest and the biggest first, like in Explorer.

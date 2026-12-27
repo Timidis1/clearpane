@@ -67,10 +67,13 @@ pub enum Tick {
     Apps,
     Files,
     Towns,
+    Teams,
     Rescan,
     Weather,
     Calendars,
     Github,
+    /// Seasons and scores, for as long as somebody can see them.
+    Sports,
     Limits,
     Agents,
     /// Is there a new version?
@@ -105,6 +108,25 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+
+/// When to ask for games again.
+struct Sports {
+    /// For the seasons.
+    whole: Instant,
+    /// For the scores of what is on.
+    next: Option<Instant>,
+    /// An answer is on its way.
+    asked: bool,
+    /// How many times in a row something did not answer.
+    failed: u32,
+}
+impl Default for Sports {
+    fn default() -> Self {
+        Sports { whole: Instant::now(), next: None, asked: false, failed: 0 }
+    }
+}
+/// How long the seasons are good for.
+const SEASON: Duration = Duration::from_secs(6 * 3600);
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -217,6 +239,7 @@ pub struct App {
     pub revealed: Option<isize>,
     pub game: bool,
     visible: bool,
+    sports: Sports,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -330,6 +353,7 @@ impl App {
             revealed: None,
             game: false,
             visible: true,
+            sports: Sports::default(),
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -527,6 +551,14 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        // Scores are only asked for while they can be seen. What was missed is due at once then.
+        if (bar || widget == Some(Island::Sports)) && crate::views::sports::wanted(&self.st) {
+            if !self.sports.asked && !self.waiting(Tick::Sports) {
+                self.at(Tick::Sports, self.sports.next.map_or(self.sports.whole, |n| n.min(self.sports.whole)));
+            }
+        } else {
+            self.cancel(Tick::Sports);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -673,6 +705,15 @@ impl App {
                     jobs::towns(&self.link, &q);
                 }
             }
+            Tick::Teams => {
+                let q = self.st.draft(Field::Team).trim().to_string();
+                if q.chars().count() >= 2 {
+                    jobs::teams(&self.link, q);
+                } else {
+                    self.st.teams.clear();
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Tick::Rescan => {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
@@ -699,6 +740,15 @@ impl App {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
+                }
+            }
+            Tick::Sports => {
+                self.sports.asked = true;
+                let on = smooth_core::sports::live(self.st.sports.as_deref().unwrap_or_default(), util::local_now());
+                if self.sports.whole <= Instant::now() || on.is_empty() {
+                    jobs::seasons(&self.link, self.st.cfg.sports.teams.clone());
+                } else {
+                    jobs::scores(&self.link, on);
                 }
             }
             Tick::Limits => {
@@ -805,6 +855,8 @@ impl App {
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
+                self.sports.whole = Instant::now() + Duration::from_secs(8);
+                self.cancel(Tick::Sports);
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.power();
                 self.refresh_power();
@@ -1141,6 +1193,13 @@ impl App {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
+            Msg::Teams(q, v) => {
+                if st.draft(Field::Team).trim() == q {
+                    st.teams = v;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Sports(s) => self.scores(s),
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
@@ -2289,6 +2348,31 @@ impl App {
         self.dirty |= topic::TIMER;
     }
 
+    /// Games have arrived.
+    fn scores(&mut self, new: jobs::Scores) {
+        let (now, at) = (util::local_now(), Instant::now());
+        let s = &mut self.sports;
+        s.asked = false;
+        s.failed = if new.failed { s.failed + 1 } else { 0 };
+        let again = Duration::from_secs(60 << s.failed.clamp(1, 6).saturating_sub(1));
+        if new.whole {
+            s.whole = at + if new.failed { again } else { SEASON };
+            // A logo may have failed for the same reason as everything else.
+            self.st.icons.borrow_mut().retain(|k, p| p.is_some() || !k.starts_with(crate::icons::LOGO));
+        }
+        let mut games = if new.whole && !new.failed { vec![] } else { self.st.sports.clone().unwrap_or_default() };
+        smooth_core::sports::merge(&mut games, new.games);
+        games.retain(|g| self.st.cfg.sports.teams.iter().any(|t| t.plays(g)));
+        let wait = smooth_core::sports::pause(&games, now).map(|p| Duration::from_secs(p as u64));
+        s.next = wait.map(|w| at + if new.failed { w.max(again) } else { w });
+        // Without any answer nothing is known, which is not the same as no games.
+        if (!games.is_empty() || !new.failed) && self.st.sports.as_ref() != Some(&games) {
+            self.st.sports = Some(games);
+            self.dirty |= topic::SPORTS;
+        }
+        self.demand();
+    }
+
     // Settings and files.
 
     /// Change the settings and do whatever follows from the change.
@@ -2358,6 +2442,11 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
+        }
+        if was.sports.teams != now.sports.teams {
+            // What is on its way was asked for the old ones; `jobs` drops it.
+            self.sports = Sports::default();
+            self.cancel(Tick::Sports);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();

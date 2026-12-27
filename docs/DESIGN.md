@@ -230,6 +230,17 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## Scores
+
+Games come from the addresses ESPN's own pages use: free, without a key, and one format for all leagues. They are not documented and may change, so
+`core/sports.rs` takes every field as one that may be missing, and is the only place that knows them. Another source would replace that file.
+
+The seasons of the teams somebody follows are read every six hours, and tell when the next game is. Nothing is asked for between games. From the start of one, only
+that game is read (about 2 KB), every 30 seconds until it is over, and only while the bar or the panel can be seen (`App::demand`).
+Ranks and records come with the seasons, but only for games that are over. So with every season the next three games of each team are read once for theirs,
+and for soccer the table of each league instead. A result that comes in changes the records of the games to come; a table is read again with the seasons.
+If something does not answer, the wait doubles up to half an hour. The logos are kept in the folder `logos`.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -272,6 +283,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
+| `logos` | those of teams, fetched once |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
@@ -284,7 +296,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `clearpane --try` starts beside the taskbar and takes no keys.
 - `clearpane --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-sports`, `bar-sports`, `pill-timer`, `update`, `updating`…
 - `clearpane --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

@@ -7,6 +7,7 @@ use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
+use smooth_core::sports;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -43,6 +44,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Sports => (g::STAR, tr("Sports")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -229,6 +231,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
+        Island::Sports => tr("Sports"),
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -506,6 +509,23 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
+        Page::Sports => {
+            l.section(tr("Teams"));
+            for t in &cfg.sports.teams {
+                let gone = t.clone();
+                l.button(&t.name, sports::league_name(&t.league), tr("Remove"), Act::Set(Rc::new(move |c| c.sports.teams.retain(|x| !x.same(&gone)))));
+            }
+            l.field(tr("Add a team"), "", Field::Team, tr("Search for a team"));
+            for t in st.teams.iter().filter(|t| !cfg.sports.teams.iter().any(|x| x.same(t))).take(8) {
+                l.button(&t.name, sports::league_name(&t.league), tr("Follow"), Act::Follow(t.clone()));
+            }
+            l.note(tr(ESPN));
+            l.section(tr("Appearance"));
+            l.toggle(tr("Show # before rankings"), "", cfg.sports.rank_sign, |c| c.sports.rank_sign ^= true);
+            l.section(tr("On the bar"));
+            let on = cfg.bar.order.contains(&Island::Sports);
+            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Sports) } else { c.bar.order.push(Island::Sports) })));
+        }
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
@@ -513,6 +533,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr(ESPN));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -535,6 +556,9 @@ fn rows(l: &mut List, p: Page) {
         }
     }
 }
+
+/// Where the scores come from, and when.
+const ESPN: &str = "Scores, schedules and logos come from ESPN once you follow a team. Its list of teams is loaded when you search for one.";
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
