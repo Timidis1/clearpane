@@ -5,6 +5,7 @@ pub mod home;
 pub mod menu;
 pub mod quick;
 pub mod settings;
+pub mod sports;
 pub mod start;
 pub mod switcher;
 pub mod update;
@@ -42,6 +43,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const SPORTS: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -83,6 +85,7 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
+        What::Island(I::Sports) | What::Widget(I::Sports) => SPORTS | ICONS | CLOCK,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,

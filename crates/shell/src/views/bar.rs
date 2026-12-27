@@ -79,6 +79,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Sports => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             _ => None,
         };
     }
@@ -101,6 +102,7 @@ fn detail(st: &State, i: Island) -> String {
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
+        Island::Sports => super::sports::detail(st),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
     }
@@ -137,6 +139,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Sports => w("Sports"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -420,6 +423,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(if i > 0 { 3.0 } else { 0.0 });
             }
         }
+        Island::Sports => sports(f, st),
         Island::ScreenTime => {
             for (id, _) in st.screen.top(day, 3) {
                 f.add(20.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
@@ -443,6 +447,46 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         _ => {}
     }
     f.gap(14.0);
+}
+
+/// The game that matters most: how it stands, or when it starts.
+fn sports(f: &mut Flow, st: &State) {
+    use smooth_core::sports::Phase;
+    let c = f.c;
+    let Some(g) = super::sports::main(st) else {
+        f.icon(g::STAR, 14.0, c.dim);
+        f.gap(7.0);
+        f.text(tr("Sports"), 12.5, 400, c.dim);
+        return;
+    };
+    let [a, b] = g.sides();
+    let live = g.phase == Phase::Live;
+    if live {
+        f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.bad));
+        f.gap(8.0);
+    }
+    f.add(22.0, |ui, r| super::sports::logo(ui, &a.team, r.center(22.0, 22.0)));
+    if a.score.is_empty() {
+        f.gap(5.0);
+    } else {
+        f.gap(7.0);
+        f.text(&format!("{} – {}", a.score, b.score), 13.5, 600, c.text);
+        f.gap(7.0);
+    }
+    f.add(22.0, |ui, r| super::sports::logo(ui, &b.team, r.center(22.0, 22.0)));
+    f.gap(8.0);
+    let state = super::sports::state(st, g);
+    if g.phase == Phase::Before {
+        f.text(&state, 13.0, 600, c.text);
+    } else {
+        let w = f.sh.measure(&state, 12.5, 400, None).0.ceil() + 1.0;
+        f.add(w.min(110.0), |ui, r| ui.text(&state, r, 12.5, 400, c.dim));
+    }
+    let more = smooth_core::sports::others_live(st.sports.as_deref().unwrap_or_default(), &st.cfg.sports.teams);
+    if live && more > 0 {
+        f.gap(7.0);
+        f.text(&format!("+{more}"), 12.5, 600, c.accent);
+    }
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.
