@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, row_around, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -17,10 +17,13 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
-    let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
+    let middle = st.cfg.bar.middle.island();
+    // Everything else is on one side or the other of this one.
+    let mid = order.iter().position(|i| *i == middle.unwrap_or(Island::Pill)).unwrap_or(0);
+    let row = |items: &[Item<Island>]| row_around(items, middle, ctx.w, GAP, MARGIN);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Discord) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -30,7 +33,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
-        // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
+        // Too tight: apps matter more than the widgets, and those furthest from the middle go first.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
         let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
@@ -38,19 +41,19 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
+    // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays where it is.
     let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
-    let mut placed = row(&items, ctx.w, GAP);
+    let mut placed = row(&items);
     let corner = corner.filter(|c| {
         let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
         if !room {
             items.push(Item { kind: c.kind, w: c.w });
-            placed = row(&items, ctx.w, GAP);
+            placed = row(&items);
         }
         room
     });
     if let Some((i, s)) = grown {
-        // A panel stays over its island, and one from the side opens away from the pill.
+        // A panel stays over its island, and one from the side opens away from the middle.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
         let hold = match at.cmp(&mid) {
             Ordering::Less => 1.0,
@@ -146,6 +149,29 @@ mod tests {
     }
 
     #[test]
+    fn a_voice_channel_takes_space_only_while_there_is_one() {
+        use crate::state::Joined;
+        use smooth_core::{
+            config::Joins,
+            discord::{Person, Room},
+        };
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let before = islands(&st, &sh, &mut ctx, None);
+        st.cfg.show_discord();
+        assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+        st.discord.room = Some(Room { name: "Raid night".into(), ..Default::default() });
+        let mut width = |st: &State| islands(st, &sh, &mut ctx, None).iter().find(|i| i.0 == Island::Discord).unwrap().1.w;
+        let rest = width(&st);
+        st.discord.joined = Some(Joined { people: vec![Person { name: "Mara".into(), ..Default::default() }] });
+        for (joins, wider) in [(Joins::Bubble, false), (Joins::Slide, true)] {
+            st.cfg.discord.joins = joins;
+            assert_eq!(width(&st) > rest, wider, "{joins:?}");
+        }
+        st.cfg.discord.joins = Joins::Swap;
+        assert_ne!(width(&st), rest);
+    }
+    #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
@@ -222,6 +248,27 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn the_apps_hold_the_middle_in_any_order() {
+        use smooth_core::config::Middle;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.middle = Middle::Apps;
+        let apps = |v: &[(Island, Rect)]| v.iter().find(|i| i.0 == Island::Apps).unwrap().1;
+        st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps];
+        for _ in 0..3 {
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(v.iter().map(|i| i.0).collect::<Vec<_>>(), st.cfg.bar.order);
+            assert!((apps(&v).cx() - 960.0).abs() <= 1.0, "{v:?}");
+            // The panel of a neighbour opens away from the apps, which stay where they are.
+            for (i, at) in v.iter().enumerate().filter(|(_, i)| i.0 != Island::Apps) {
+                let near = v.get(i + 1).into_iter().chain(i.checked_sub(1).map(|i| &v[i])).any(|x| x.0 == Island::Apps);
+                let open = islands(&st, &sh, &mut ctx, Some((at.0, (400.0, 500.0))));
+                assert!(!near || apps(&open) == apps(&v), "{open:?}");
+            }
+            st.cfg.bar.order.rotate_left(1);
+        }
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

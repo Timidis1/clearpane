@@ -177,7 +177,8 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
+- The islands are one row. Either the whole of it is in the middle of the screen, or the apps or the pill are, with the others on both sides
+  (`row_around` in `core/layout.rs`); if one side is too long for that, the row moves over. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
@@ -242,6 +243,28 @@ The bar has room for one game (`sports::turns`). A live one has it to itself. Ot
 one of them is over; before that only the next one is there. Several change every 8 seconds, but not while somebody points at them.
 If something does not answer, the wait doubles up to half an hour. The logos are kept in the folder `logos`.
 
+## Voice channels
+
+Discord tells other programs about voice channels only if it has approved them. So `platform/voice.rs` reads its window the way a screen reader does, through UI
+Automation, and `core/voice.rs` makes sense of it. Nothing is clicked, kept or sent. The channel stands at the bottom left whatever Discord shows; who is in it only
+stands in the list of channels of that server, so joins go unnoticed while another one is on show, and whoever is there on the way back is not announced.
+Only what is the same in every language is relied on. A new version of Discord can still break it, and then there is no island.
+Discord does not say when something changes, so this looks: every second while Discord is running, else every 3 seconds, and only while the island is wanted.
+Discord's terms forbid scraping its services and do not say whether that includes reading one's own window.
+
+The other way is ready for when there is an approved application, with pictures and without looking. It is used as soon as `APP` in `core/discord.rs`, or `app` under
+`[discord]` in the settings file, has its number.
+
+The Discord app has a pipe for other programs, `\\.\pipe\discord-ipc-0`, whose messages [Discord documents](https://docs.discord.com/developers/topics/rpc).
+`platform/discord.rs` carries them, `core/discord.rs` knows what they mean, and `shell/discord.rs` holds the conversation on a thread of its own, which
+only exists while the island is wanted. That thread waits: Discord says by itself when a channel is entered and when somebody joins it. Only while Discord is
+not running does it look for the pipe, every 20 seconds, because nothing announces it.
+
+After entering a channel it first listens and then asks who is there, so that nobody slips in between or is announced for having been there before.
+
+Discord asks the user once. The answer is exchanged for a key without a secret of ours (PKCE), and the key is kept in `discord.bin`, encrypted by Windows for this
+user. Discord answers only applications it knows: until it has approved one, that is its owner and 50 testers. Pictures of people are not kept on the disk.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -285,6 +308,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
 | `logos` | those of teams, fetched once |
+| `discord.bin` | what Discord lets us in with, encrypted |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |

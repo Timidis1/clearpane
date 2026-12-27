@@ -76,6 +76,8 @@ pub enum Tick {
     Sports,
     /// The next game has its turn on the bar.
     Turn,
+    /// Who has joined the voice channel is old news.
+    Joined,
     Limits,
     Agents,
     /// Is there a new version?
@@ -244,6 +246,7 @@ pub struct App {
     pub game: bool,
     visible: bool,
     sports: Sports,
+    pub discord: Option<crate::discord::Talk>,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -358,6 +361,7 @@ impl App {
             game: false,
             visible: true,
             sports: Sports::default(),
+            discord: None,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -400,6 +404,7 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        a.voice(false);
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -769,6 +774,10 @@ impl App {
                 self.dirty |= topic::SPORTS;
             }
             Tick::Turn => {}
+            Tick::Joined => {
+                self.st.discord.joined = None;
+                self.dirty |= topic::DISCORD;
+            }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
@@ -1218,6 +1227,11 @@ impl App {
                 }
             }
             Msg::Sports(s) => self.scores(s),
+            Msg::Discord(turn, s) => {
+                if self.discord.as_ref().is_some_and(|t| t.turn == turn) {
+                    self.heard(s);
+                }
+            }
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
@@ -2366,6 +2380,50 @@ impl App {
         self.dirty |= topic::TIMER;
     }
 
+    /// Talk to Discord for as long as its island is wanted. `ask`: it may ask the user for permission.
+    pub fn voice(&mut self, ask: bool) {
+        self.discord = None;
+        self.st.discord = Discord::default();
+        self.cancel(Tick::Joined);
+        let app = smooth_core::discord::app(&self.st.cfg.discord.app).to_string();
+        if self.st.cfg.bar.order.contains(&Island::Discord) {
+            self.discord = crate::discord::start(&self.link, app, ask);
+        }
+        self.dirty |= topic::DISCORD | topic::VIEW;
+    }
+    fn heard(&mut self, s: crate::discord::Said) {
+        use crate::discord::Said;
+        use smooth_core::discord::News;
+        let d = &mut self.st.discord;
+        match s {
+            Said::Line(l) => {
+                d.line = l;
+                self.dirty |= topic::VIEW;
+            }
+            Said::News(News::Room(r)) => {
+                if d.room.as_ref().map(|r| &r.id) != r.as_ref().map(|r| &r.id) {
+                    d.joined = None;
+                    // A picture may have failed only because there was no network.
+                    self.st.icons.borrow_mut().retain(|k, p| p.is_some() || !k.starts_with(crate::icons::LINK));
+                }
+                d.room = r;
+            }
+            Said::News(News::Joined(p)) => {
+                if self.st.cfg.alerts.do_not_disturb {
+                    return;
+                }
+                let until = Instant::now() + Duration::from_secs(self.st.cfg.discord.seconds as u64);
+                let mut people = d.joined.take().map_or(vec![], |j| j.people);
+                people.retain(|x| x.id != p.id);
+                people.push(p);
+                d.joined = Some(Joined { people });
+                self.cancel(Tick::Joined);
+                self.at(Tick::Joined, until);
+            }
+        }
+        self.dirty |= topic::DISCORD;
+    }
+
     /// Games have arrived.
     fn scores(&mut self, new: jobs::Scores) {
         let (now, at) = (util::local_now(), Instant::now());
@@ -2460,6 +2518,10 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
+        }
+        let voice = |c: &Config| (c.bar.order.contains(&Island::Discord), c.discord.app.clone());
+        if voice(&was) != voice(&now) {
+            self.voice(false);
         }
         if was.sports.teams != now.sports.teams {
             // What is on its way was asked for the old ones; `jobs` drops it.

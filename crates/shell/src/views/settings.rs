@@ -45,6 +45,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Sports => (g::STAR, tr("Sports")),
+        Page::Discord => (g::HEADPHONES, "Discord"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -232,6 +233,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::Sports => tr("Sports"),
+        Island::Discord => "Discord",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -311,6 +313,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
+            l.pick(tr("In the middle of the screen"), "", picks!(cfg.bar.middle, bar.middle; tr("Whole bar") => Middle::Row, tr("Apps") => Middle::Apps, tr("Pill") => Middle::Pill));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
@@ -525,6 +528,45 @@ fn rows(l: &mut List, p: Page) {
             let on = cfg.bar.order.contains(&Island::Sports);
             l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Sports) } else { c.bar.order.push(Island::Sports) })));
         }
+        Page::Discord => {
+            use smooth_core::discord as dc;
+            let on = cfg.bar.order.contains(&Island::Discord);
+            let window = dc::app(&cfg.discord.app).is_empty();
+            l.section(tr("On the bar"));
+            l.switch(
+                if window { tr("Show my voice channel (experimental)") } else { tr("Show my voice channel") },
+                if on && window && st.discord.line == Line::Away { tr("Discord is not open") } else { tr("Only while you are in a voice channel") },
+                on,
+                Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Discord) } else { c.show_discord() })),
+            );
+            if window {
+                l.note(tr("Discord has not approved this. Its terms forbid scraping and do not say whether reading your own window counts, so using it is at your own risk. An update of Discord can break it."));
+            } else {
+                l.section(tr("Connection"));
+                match &st.discord.line {
+                    Line::Off => l.button(tr("Not connected"), tr("Discord asks you once for permission"), tr("Connect"), Act::Discord(true)),
+                    Line::Away => l.button(tr("Discord is not open"), tr("Connects by itself once it is"), tr("Disconnect"), Act::Discord(false)),
+                    Line::Asking => l.button(tr("Say yes in Discord"), tr("It is asking for your permission"), tr("Cancel"), Act::Discord(false)),
+                    Line::On => l.button(tr("Connected"), "", tr("Disconnect"), Act::Discord(false)),
+                    Line::Failed(e) => l.button(tr("That did not work"), e, tr("Try again"), Act::Discord(true)),
+                }
+            }
+            l.section(tr("When somebody joins"));
+            l.pick(
+                tr("Show the name"),
+                match cfg.discord.joins {
+                    Joins::Swap => tr("In place of the channel"),
+                    Joins::Slide => tr("Next to the channel"),
+                    Joins::Bubble => tr("In a bubble above the island"),
+                },
+                picks!(cfg.discord.joins, discord.joins; tr("Swap") => Joins::Swap, tr("Slide out") => Joins::Slide, tr("Pop up") => Joins::Bubble),
+            );
+            l.pick(tr("For how long"), "", picks!(cfg.discord.seconds, discord.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10));
+            if window {
+                l.note(tr("Joins are only noticed while Discord shows the server of your channel."));
+            }
+            l.note(tr(if window { WINDOW } else { DISCORD }));
+        }
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
@@ -533,6 +575,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.note(tr(ESPN));
+            l.note(tr(if smooth_core::discord::app(&cfg.discord.app).is_empty() { WINDOW } else { DISCORD }));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -555,6 +598,11 @@ fn rows(l: &mut List, p: Page) {
         }
     }
 }
+
+/// Without a number at Discord.
+const WINDOW: &str = "Your voice channel and the names in it are read from the Discord window on this PC. They are never saved or sent anywhere.";
+/// What is known of a voice channel, and from where.
+const DISCORD: &str = "Your voice channel and who joins it come from the Discord app on this PC. Signing in and pictures go through discord.com. Only the sign-in is kept, encrypted.";
 
 /// Where the scores come from, and when.
 const ESPN: &str = "Scores, schedules and logos come from ESPN once you follow a team. Its list of teams is loaded when you search for one.";

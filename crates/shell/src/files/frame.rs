@@ -30,6 +30,8 @@ pub const SHOW: u32 = WM_APP + 60;
 pub struct Who {
     pub class: PCWSTR,
     pub least: (f32, f32),
+    /// The app that its windows belong to on the taskbar.
+    pub app: &'static str,
     /// Takes care of everything that has happened.
     pub pump: fn(),
 }
@@ -64,6 +66,8 @@ pub enum More {
 pub struct Map {
     pub scale: f32,
     pub main: isize,
+    /// How far down the window can be moved by, in units of the interface.
+    pub top: f32,
     /// Everything in the top row that is not for moving the window, in pixels.
     pub solid: Vec<Rect>,
     pub maximize: Rect,
@@ -72,7 +76,7 @@ pub struct Map {
     pub here: Option<String>,
 }
 thread_local! {
-    static WHO: Cell<Who> = const { Cell::new(Who { class: CLASS, least: LEAST, pump: || {} }) };
+    static WHO: Cell<Who> = const { Cell::new(Who { class: CLASS, least: LEAST, app: super::APP_ID, pump: || {} }) };
     pub static MAP: RefCell<Map> = RefCell::default();
     static MORE: RefCell<VecDeque<More>> = RefCell::default();
     static SHADE: Cell<(isize, i32)> = const { Cell::new((0, 0)) };
@@ -140,7 +144,7 @@ fn what_is_at(h: HWND, x: i32, y: i32) -> u32 {
         if m.maximize.contains(fx, fy) {
             // Windows offers its layouts over this one.
             HTMAXBUTTON
-        } else if fy < TOP * m.scale && !m.solid.iter().any(|r| r.contains(fx, fy)) {
+        } else if fy < (if m.top > 0.0 { m.top } else { TOP }) * m.scale && !m.solid.iter().any(|r| r.contains(fx, fy)) {
             HTCAPTION
         } else {
             HTCLIENT
@@ -164,6 +168,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             };
         }
         match m {
+            // The real pointer is never over it.
+            WM_MOUSELEAVE if aside().is_some() => LRESULT(0),
             WM_NCCALCSIZE if w.0 != 0 => {
                 // The whole window is ours. A maximised one sticks out of the screen by its border.
                 if zoomed(h) {
@@ -263,11 +269,8 @@ pub fn register(who: Who, icon: HICON) -> Result<()> {
     }
 }
 
-pub fn folder_icon() -> HICON {
-    let mut i = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
-    let _ = unsafe { SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | SHGSI_LARGEICON, &mut i) };
-    i.hIcon
-}
+/// The folder that stands for the file manager of Windows, in `imageres.dll`.
+pub const FOLDERS: i32 = -5325;
 /// An icon from a program of Windows. A negative number is the name it has in there.
 pub fn icon_from(file: &str, n: i32) -> HICON {
     let mut i = HICON::default();
@@ -298,9 +301,11 @@ pub fn window(title: &str, w: f32, h: f32, size: f32) -> Result<(isize, f32)> {
         let step = ((std::process::id() / 4 % 5) as f32 * 26.0 * k) as i32 - (52.0 * k) as i32;
         let place = |low: i32, high: i32, size: i32| (low + (high - low - size) / 2 + step).clamp(low, (high - size).max(low));
         let (x, y) = (place(a.left, a.right, w), place(a.top, a.bottom, h));
+        let (x, y) = aside().unwrap_or((x, y));
         let hi = GetModuleHandleW(None)?;
         let win = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, WHO.get().class, &HSTRING::from(title), WS_OVERLAPPEDWINDOW, x, y, w, h, None, None, Some(hi.into()), None)?;
         MAP.with_borrow_mut(|m| m.main = id(win));
+        let _ = smooth_platform::wins::belongs(id(win), WHO.get().app);
         flag(win, DWMWA_USE_HOSTBACKDROPBRUSH, 1);
         // The corners, the line around them and the shadow are ours.
         flag(win, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
@@ -360,8 +365,18 @@ pub fn popup(owner: isize, x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
         Ok(id(win))
     }
 }
+/// While something is being tried out it can stand where nobody sees it: `SMOOTH_TEST=-6000,0`.
+fn aside() -> Option<(i32, i32)> {
+    let at = std::env::var("SMOOTH_TEST").ok()?;
+    let (x, y) = at.split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
 /// The part of the screen without bars, around a point.
 pub fn work_area(x: i32, y: i32) -> (i32, i32, i32, i32) {
+    // The menus of a window that stands aside stay with it.
+    if aside().is_some() {
+        return (x - 2000, 0, x + 2000, 2000);
+    }
     unsafe {
         let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), &mut m);

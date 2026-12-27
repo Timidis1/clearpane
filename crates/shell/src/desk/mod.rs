@@ -1,5 +1,6 @@
 //! The Task Manager and the settings of Windows, as windows of their own. Both are programs beside the shell: they
 //! draw with its views and its surface, and end when their window is closed.
+mod display;
 mod prefs;
 mod run;
 mod tasks;
@@ -16,7 +17,7 @@ use smooth_core::config::{Config, Theme};
 use smooth_core::i18n::tr;
 use smooth_core::procs::{By, Group};
 use smooth_core::{rect, Rect};
-use smooth_platform::{prefs as win_prefs, tasks as win_tasks};
+use smooth_platform::{prefs as win_prefs, screens as win_screens, tasks as win_tasks};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use windows::core::{w, PCWSTR};
@@ -35,6 +36,7 @@ pub enum Room {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Topic {
     Look,
+    Display,
     System,
     Bluetooth,
     Internet,
@@ -44,10 +46,11 @@ pub enum Topic {
     Access,
 }
 impl Topic {
-    pub const ALL: [Topic; 8] = [Topic::Look, Topic::System, Topic::Bluetooth, Topic::Internet, Topic::Sound, Topic::Apps, Topic::Account, Topic::Access];
+    pub const ALL: [Topic; 9] = [Topic::Look, Topic::Display, Topic::System, Topic::Bluetooth, Topic::Internet, Topic::Sound, Topic::Apps, Topic::Account, Topic::Access];
     pub fn word(self) -> &'static str {
         match self {
             Topic::Look => "look",
+            Topic::Display => "display",
             Topic::System => "system",
             Topic::Bluetooth => "bluetooth",
             Topic::Internet => "internet",
@@ -135,6 +138,18 @@ pub enum Do {
     Start(usize, bool),
     Remove(String),
     Program(&'static str),
+    /// One of the screens, by its place in the list; what follows is about the chosen one.
+    Screen(usize),
+    Identify,
+    Main,
+    Size(u32, u32),
+    Rate(u32),
+    Turn(u32),
+    Scale(u32),
+    Hdr(bool),
+    Together(win_screens::Together),
+    Keep,
+    Undo,
 }
 
 /// What is known about Windows' settings.
@@ -161,6 +176,9 @@ pub enum News {
     /// What was ended, and what came of it.
     Ended(String, win_tasks::End),
     Facts(Box<Facts>),
+    Screens(win_screens::All),
+    /// A change to a screen that waits for a yes.
+    Trying,
     /// Something was not allowed.
     Refused,
 }
@@ -191,6 +209,14 @@ pub struct Desk {
     pub facts: Facts,
     /// The apps that start with Windows instead of all of them.
     pub starting: bool,
+
+    pub screens: win_screens::All,
+    /// The name of the chosen one.
+    pub screen: String,
+    /// One is being carried: which, and how far.
+    pub carry: Option<(usize, f32, f32)>,
+    /// Seconds until a change is taken back.
+    pub trial: Option<u32>,
 }
 
 pub mod glyph {
@@ -226,7 +252,7 @@ pub fn radius(st: &State) -> f32 {
         CORNER
     }
 }
-fn system32(file: &str) -> String {
+pub fn system32(file: &str) -> String {
     format!(r"{}\System32\{file}", std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into()))
 }
 fn picture(r: Room) -> IconRef {
@@ -309,6 +335,7 @@ pub fn instead(c: &Config, url: &str) -> Option<Room> {
     // Only those of which everything is here too.
     let t = match page {
         "" | "personalization-background" => Topic::Look,
+        "display" => Topic::Display,
         "sound" => Topic::Sound,
         "bluetooth" => Topic::Bluetooth,
         "network" | "network-wifi" => Topic::Internet,
@@ -346,6 +373,7 @@ mod tests {
         assert_eq!(instead(&c, "taskmgr.exe"), Some(Room::Tasks));
         assert_eq!(instead(&c, "ms-settings:"), Some(Room::Prefs(Topic::Look)));
         assert_eq!(instead(&c, "ms-settings:sound"), Some(Room::Prefs(Topic::Sound)));
+        assert_eq!((instead(&c, "ms-settings:display"), instead(&c, "ms-settings:display-advanced")), (Some(Room::Prefs(Topic::Display)), None));
         assert_eq!((instead(&c, "ms-settings:windowsupdate"), instead(&c, "https://a.b")), (None, None));
         let apps = ["windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", r"C:\Windows\System32\Taskmgr.exe", "Notes"];
         assert_eq!(apps.map(|a| instead_of_app(&c, a)), [Some(Room::Prefs(Topic::Look)), Some(Room::Tasks), None]);

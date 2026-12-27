@@ -18,6 +18,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// What stands in the middle of the screen: the row as a whole, or one island with the others on both sides of it.
+    Middle { Row, Apps, Pill }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -58,6 +62,16 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+impl Middle {
+    pub fn island(self) -> Option<Island> {
+        match self {
+            Middle::Row => None,
+            Middle::Apps => Some(Island::Apps),
+            Middle::Pill => Some(Island::Pill),
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -107,6 +121,7 @@ pub enum Island {
     Tray,
     ShowDesktop,
     Sports,
+    Discord,
 }
 
 impl Island {
@@ -125,6 +140,7 @@ impl Island {
         Island::Tray,
         Island::ShowDesktop,
         Island::Sports,
+        Island::Discord,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -146,6 +162,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub sports: Sports,
+    pub discord: Discord,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -201,6 +218,7 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    pub middle: Middle,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -329,6 +347,32 @@ pub struct Sports {
     pub teams: Vec<Team>,
 }
 
+/// How the bar says that somebody has joined the voice channel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Joins {
+    /// In place of the channel.
+    #[default]
+    Swap,
+    /// Next to the channel.
+    Slide,
+    /// Above the island.
+    Bubble,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Discord {
+    pub joins: Joins,
+    pub seconds: u32,
+    /// The number of the application at Discord, for as long as there is none of our own.
+    pub app: String,
+}
+impl Default for Discord {
+    fn default() -> Self {
+        Self { joins: Joins::Swap, seconds: 4, app: String::new() }
+    }
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -374,6 +418,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            middle: Middle::Row,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -438,6 +483,13 @@ impl Ai {
     }
 }
 impl Config {
+    /// Whoever connects Discord wants to see it.
+    pub fn show_discord(&mut self) {
+        if !self.bar.order.contains(&Island::Discord) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.bar.order.insert(at, Island::Discord);
+        }
+    }
     /// The first team brings its island along.
     pub fn follow(&mut self, t: Team) {
         if self.sports.teams.iter().any(|x| x.same(&t)) {
@@ -480,6 +532,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             sports: section(&t, "sports"),
+            discord: section(&t, "discord"),
         };
         c.repair();
         c
@@ -506,6 +559,7 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.discord.seconds = self.discord.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -543,6 +597,8 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert_eq!(c.bar.middle, Middle::Row);
+        c.bar.middle = Middle::Apps;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
@@ -576,6 +632,18 @@ mod tests {
         assert_eq!(c.sports.teams.len(), 1);
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Sports).count(), 1);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn discord_brings_its_island_once_and_keeps_the_choice() {
+        let mut c = Config::default();
+        c.show_discord();
+        c.show_discord();
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Discord).count(), 1);
+        for joins in [Joins::Swap, Joins::Slide, Joins::Bubble] {
+            c.discord = Discord { joins, seconds: 10, app: "123".into() };
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        }
+        assert_eq!(Config::parse("[discord]\njoins = \"loud\"\nseconds = 6").discord, Discord { seconds: 6, ..Default::default() });
     }
     #[test]
     fn languages_round_trip() {

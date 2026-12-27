@@ -113,7 +113,7 @@ impl IDropTarget_Impl for Target_Impl {
         if v.iter().any(|f| files::within(f, &temp)) && !files::within(&to, &temp) {
             let job = Job::Copy(v, to);
             let done = fileop::carry_out(&job, self.win);
-            self.link.send(Msg::Done(job, done, false));
+            self.link.send(Msg::Done(job, done, super::Way::New));
         } else {
             frame::push(More::Drop(v, to, moves));
         }

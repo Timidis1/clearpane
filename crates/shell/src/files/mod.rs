@@ -2,6 +2,7 @@
 mod dnd;
 pub(crate) mod frame;
 mod menu;
+mod tabs;
 pub(crate) mod view;
 mod work;
 
@@ -14,22 +15,24 @@ use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Clock, Config, Glass as GlassKind, MotionSpeed, MotionStyle, Theme};
 use smooth_core::edit::{Move, TextBox};
-use smooth_core::files::{self, By, Chosen, Entry, Manner, Place, Sheet, Trail, Undo};
+use smooth_core::files::{self, By, Chosen, Entry, Manner, Place, Sheet, Trail, Undo, View};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, store, Rect};
 use smooth_motion::{Animated, Motion, Speed, Style};
+use smooth_platform::about::{self, About};
 use smooth_platform::extras::{self, Extras, Of};
 use smooth_platform::fileop::{self, Done, Job};
 use smooth_platform::folder::{self, Places};
-use smooth_platform::{clipboard, util, wallpaper};
+use smooth_platform::{clipboard, desktop, pack, places, util, wallpaper};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use view::{glyph, Scene, Spot, CORNER};
+use tabs::Tab;
+use view::{glyph, Scene, Spot, CORNER, HEAD};
 use windows::core::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Ole::OleInitialize;
@@ -56,8 +59,39 @@ pub enum Act {
     Minimize,
     Maximize,
     Close,
-    List(bool),
+    View(View),
     Sort(By),
+    Group(Option<By>),
+    /// The left edge of a column.
+    Edge(By),
+    Column(By),
+    Tab(usize),
+    NewTab,
+    CloseTab(usize),
+    CloseOthers(usize),
+    /// In a tab behind this one, or in a window of its own.
+    Beside(Vec<String>),
+    Window(Place),
+    Unfold(String),
+    NewMenu,
+    SortMenu,
+    GroupMenu,
+    RestMenu,
+    NewFile(String),
+    Pane,
+    Pin(String, bool),
+    Zip,
+    Unpack,
+    Stop,
+    Terminal,
+    Admin,
+    Eject(String),
+    Reveal,
+    Hidden(bool),
+    Endings(bool),
+    All,
+    TurnRound,
+    Redo,
     Open,
     OpenWith,
     Paint,
@@ -112,6 +146,9 @@ enum Grab {
     Spot(usize),
     /// How far below the top of the bar it was taken.
     Bar(f32),
+    Tab(usize),
+    /// The edge of a column, and where the pointer was.
+    Edge(By, f32),
     Text,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -121,6 +158,22 @@ enum Tick {
     Pull,
     Search,
     Reload,
+    Tip,
+    About,
+}
+/// What can be done with what is chosen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Can {
+    /// The things themselves, so that anything new is noticed.
+    on: std::collections::BTreeSet<usize>,
+    count: usize,
+    some: bool,
+    change: bool,
+    copy: bool,
+    share: bool,
+    unpack: bool,
+    make: bool,
+    clip: bool,
 }
 /// What has to be painted again. The list finds that out by itself.
 #[derive(Default)]
@@ -131,11 +184,27 @@ pub struct Stale {
     field: bool,
     empty: bool,
     toast: bool,
+    foot: bool,
+    pane: bool,
+    tip: bool,
 }
 impl Stale {
     fn all() -> Stale {
-        Stale { top: true, side: true, head: true, field: true, empty: true, toast: true }
+        Stale { top: true, side: true, head: true, field: true, empty: true, toast: true, foot: true, pane: true, tip: true }
     }
+}
+/// What to do next: something new, or taking back the last thing, or that again.
+enum Next {
+    New(Job),
+    Undo,
+    Redo,
+}
+/// Where the change came from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way {
+    New,
+    Undo,
+    Redo,
 }
 type Pics = HashMap<Want, (Option<Rc<Bitmap>>, u64)>;
 
@@ -176,24 +245,43 @@ pub struct App {
     chosen: Chosen,
     cut: HashSet<String>,
     undo: Vec<Undo>,
-    /// What waits for a quick change to be through. Nothing stands for taking back the last one.
-    queue: VecDeque<Option<Job>>,
+    redo: Vec<Undo>,
+    /// What waits for a quick change to be through.
+    queue: VecDeque<Next>,
     /// A quick change is being made.
     quick: bool,
     /// To be chosen as soon as they are there, and whether the first is to be renamed.
     want: Vec<String>,
     rename: bool,
 
+    /// One of them is in front, and what it shows is what the window shows.
+    tabs: Vec<Tab>,
+    tab: usize,
+    /// The folders in those that are unfolded at the side.
+    tree: HashMap<String, Vec<(String, String)>>,
+    kinds: Vec<(String, String)>,
+    could: Can,
+    about: Option<(String, About)>,
+    /// An archive that is being made, how far it is, and how to end it.
+    packing: Option<(String, f32)>,
+    /// What is being taken back, or done again.
+    taking: Option<Undo>,
+    stop: Arc<AtomicBool>,
+    tip: Option<usize>,
+
     side_w: f32,
     side_total: f32,
     side_scroll: f32,
     side_from: usize,
     lane: Rect,
+    /// Where one types what to look for.
+    seek: Rect,
     crumb_icon: Rect,
     crumbs: Vec<(String, Rect)>,
     spots: Vec<Spot>,
     sheet: Sheet,
-    /// Rows with room for pictures.
+    heads: Vec<(String, usize)>,
+    /// Things in rows with room for pictures.
     tall: Vec<bool>,
     scroll: Animated,
     gliding: bool,
@@ -299,6 +387,8 @@ fn start(path: &str) -> Result<()> {
             std::thread::sleep(Duration::from_millis(1500));
             extras::ready();
         });
+        let link = app.link.clone();
+        util::thread("kinds", move || link.send(Msg::Kinds(desktop::kinds())));
         APP.set(Some(app));
         pump();
         // While something is being tried out, the keyboard stays where it is.
@@ -391,7 +481,7 @@ impl App {
         let pump = || {
             pump();
         };
-        frame::register(frame::Who { class: frame::CLASS, least, pump }, frame::folder_icon())?;
+        frame::register(frame::Who { class: frame::CLASS, least, app: APP_ID, pump }, frame::icon_from(&crate::desk::system32("imageres.dll"), frame::FOLDERS))?;
         let (win, k) = frame::window(smooth_core::APP, manner.width.max(least.0), manner.height.max(least.1), cfg.general.size.factor())?;
         let (tx, rx) = std::sync::mpsc::channel();
         let link = Link::new(tx, win);
@@ -427,14 +517,11 @@ impl App {
         let path = drive(path);
         let mut want = vec![];
         let first = match std::path::Path::new(&path) {
-            _ if path.is_empty() => Place::Folder(folder::profile()),
-            _ if path.eq_ignore_ascii_case(folder::BIN) => Place::Bin,
-            p if p.is_file() => {
+            p if p.is_file() && !places::archive(&path) => {
                 want.push(path.clone());
                 Place::Folder(files::parent(&path).unwrap_or(path.clone()))
             }
-            _ if path.ends_with(':') => Place::Folder(path + "\\"),
-            _ => Place::Folder(path),
+            _ => Place::of(&path),
         };
         let mut a = App {
             pool: Pool::new(&link),
@@ -447,6 +534,19 @@ impl App {
             cfg_at: changed_at(),
             _target: target,
             scene: Some(scene),
+            tabs: vec![Tab::new(first.clone())],
+            tab: 0,
+            tree: HashMap::new(),
+            kinds: vec![],
+            could: Can::default(),
+            about: None,
+            packing: None,
+            taking: None,
+            stop: Default::default(),
+            tip: None,
+            redo: vec![],
+            seek: Rect::default(),
+            heads: vec![],
             trail: Trail::new(first),
             size: (screen.2, screen.3),
             zoomed: false,
@@ -560,6 +660,9 @@ impl App {
                 break;
             }
         }
+        if self.dirty && self.manner.pane && self.chosen.on != self.could.on {
+            self.after(Tick::About, 90);
+        }
         if std::mem::take(&mut self.dirty) && self.paint().is_err() && self.gfx.recover() {
             self.restyle();
             let _ = self.paint();
@@ -622,17 +725,8 @@ impl App {
         self.trouble = None;
         self.watch = None;
         self.found = None;
-        self.title = match self.trail.here() {
-            Place::Folder(p) => Some(folder::title(p)).filter(|t| !t.is_empty()),
-            Place::Bin => None,
-        };
-        let name = match (self.trail.here(), &self.title) {
-            // The list of places comes a moment after the window.
-            (Place::Bin, _) if self.places.bin.is_empty() => folder::title(folder::BIN),
-            (Place::Bin, _) => self.places.bin.clone(),
-            (_, Some(t)) => t.clone(),
-            (Place::Folder(p), _) => files::last(p).into(),
-        };
+        self.title = Some(folder::title(self.trail.here().path())).filter(|t| !t.is_empty());
+        let name = self.tab_title(self.tab);
         unsafe {
             let _ = SetWindowTextW(util::hwnd(self.win), &HSTRING::from(name));
         }
@@ -666,7 +760,7 @@ impl App {
         self.dismiss_menu();
         self.chosen = Chosen::default();
         (self.hover, self.focus, self.over) = (Hover::None, None, None);
-        self.entries.clear();
+        self.forget();
         self.scroll_to(0.0, false);
         self.arrive();
         self.relay();
@@ -684,16 +778,22 @@ impl App {
         }
     }
     fn up(&mut self) {
-        if let Place::Folder(p) = self.trail.here() {
-            if let Some(p) = files::parent(p) {
-                self.go(Place::Folder(p));
+        if let Some(p) = self.trail.here().up() {
+            if let Place::Folder(p) = self.trail.here() {
+                self.want = vec![p.clone()];
             }
+            self.go(p);
         }
     }
     /// The new list takes the place of the old one, with the same things chosen.
     fn listed(&mut self, mut v: Vec<Entry>) {
         if self.found.is_none() {
-            files::sort(&mut v, self.manner.by, self.manner.down);
+            if self.free() {
+                files::sort(&mut v, self.manner.by, self.manner.down);
+                files::group(&mut v, self.manner.group, (self.manner.by, self.manner.down), smooth_core::date::Date::of(util::local_now()));
+            } else if *self.trail.here() == Place::Net {
+                files::sort(&mut v, By::Name, false);
+            }
         }
         self.busy = false;
         if v == self.entries && self.want.is_empty() {
@@ -758,7 +858,7 @@ impl App {
                 }
                 Err(e) => {
                     (self.busy, self.trouble) = (false, Some(e));
-                    self.entries.clear();
+                    self.forget();
                     self.chosen = Chosen::default();
                     self.relay();
                 }
@@ -790,9 +890,46 @@ impl App {
                 if top {
                     (self.stale.top, self.stale.side) = (true, true);
                 }
+                self.stale.pane |= self.manner.pane;
                 self.dirty = true;
             }
-            Msg::Done(job, done, back) => self.done(job, done, back),
+            Msg::Done(job, done, way) => self.done(job, done, way),
+            Msg::Below(p, v) => {
+                self.tree.insert(p, v);
+                self.relay();
+            }
+            Msg::Kinds(v) => self.kinds = v,
+            Msg::About(p, a) => {
+                self.about = Some((p, a));
+                self.stale.pane = true;
+                self.dirty = true;
+            }
+            Msg::Packing(part) => {
+                if let Some(p) = &mut self.packing {
+                    p.1 = part;
+                    self.stale.foot = true;
+                    self.dirty = true;
+                }
+            }
+            Msg::Packed(r) => {
+                self.packing = None;
+                match r {
+                    Ok(p) => {
+                        self.undo.push(Undo::Remove(vec![p.clone()]));
+                        self.redo.clear();
+                        if self.trail.here().up().is_some() && files::parent(&p).is_some_and(|d| Place::Folder(d).is(self.trail.here())) {
+                            self.want = vec![p];
+                            self.rename = true;
+                        }
+                        if self.found.is_none() {
+                            self.ask();
+                        }
+                    }
+                    Err(e) if e.is_empty() => {}
+                    Err(e) => self.say(e),
+                }
+                self.relay();
+            }
             Msg::Accent(c) => {
                 self.wall = Some(c);
                 self.restyle();
@@ -818,7 +955,7 @@ impl App {
             },
             Msg::Extras(..) => {}
             Msg::MoveTo(v, to) => self.work(Job::Move(v, to)),
-            Msg::Went(p) => self.go(Place::Folder(p)),
+            Msg::Went(p) => self.go(Place::of(&p)),
             Msg::Error(e) => self.say(e),
             Msg::Dragged => self.grab = Grab::None,
         }
@@ -833,6 +970,15 @@ impl App {
             }
             Tick::Reload => self.ask(),
             Tick::Search => self.look_for(),
+            Tick::Tip => {
+                self.tip = match self.hover {
+                    Hover::Spot(n) if self.menu.is_none() => Some(n),
+                    _ => None,
+                };
+                self.stale.tip = true;
+                self.dirty = true;
+            }
+            Tick::About => self.ask_about(),
             Tick::Pull => {
                 if let Grab::Band(..) = self.grab {
                     let (x, y) = dnd::pointer();
@@ -874,7 +1020,7 @@ impl App {
                     if by != 0.0 {
                         self.scroll_to(self.scroll.target() + by, true);
                     }
-                    self.hover = self.spots.iter().position(|s| matches!(s.act, Act::Go(Place::Folder(_))) && s.r.contains(x, y)).map_or(Hover::None, Hover::Spot);
+                    self.hover = self.spots.iter().position(|s| matches!(s.act, Act::Go(Place::Folder(_)) | Act::Tab(_)) && s.r.contains(x, y)).map_or(Hover::None, Hover::Spot);
                 } else {
                     self.hover = Hover::None;
                 }
@@ -890,57 +1036,89 @@ impl App {
     // ---- Files
 
     fn work(&mut self, job: Job) {
-        self.queue.push_back(Some(job));
+        self.queue.push_back(Next::New(job));
         self.next_job();
     }
     /// Copies run side by side, but whatever comes right after a new name has to wait for it.
     fn next_job(&mut self) {
         while !self.quick {
             let Some(next) = self.queue.pop_front() else { return };
-            let (job, back) = match next {
-                Some(job) => (job, false),
-                None => match self.undo.pop() {
-                    Some(Undo::Move(v)) => (Job::Back(v), true),
-                    Some(Undo::Remove(v)) => (Job::Delete(v, false), true),
-                    Some(Undo::Restore(v)) => (Job::Restore(v), true),
+            let of = |u: Undo| match u {
+                Undo::Move(v) => Job::Back(v),
+                Undo::Remove(v) => Job::Delete(v, false),
+                Undo::Restore(v) => Job::Restore(v.into_iter().map(|x| x.0).collect()),
+            };
+            let (job, way) = match next {
+                Next::New(job) => (job, Way::New),
+                Next::Undo => match self.undo.pop() {
+                    Some(u) => {
+                        self.taking = Some(u.clone());
+                        (of(u), Way::Undo)
+                    }
+                    None => continue,
+                },
+                Next::Redo => match self.redo.pop() {
+                    Some(u) => {
+                        self.taking = Some(u.clone());
+                        (of(u), Way::Redo)
+                    }
                     None => continue,
                 },
             };
-            self.quick = !matches!(job, Job::Copy(..) | Job::Move(..));
-            self.start_job(job, back);
+            self.quick = !matches!(job, Job::Copy(..) | Job::Move(..) | Job::Unzip(..));
+            self.start_job(job, way);
         }
     }
-    fn start_job(&self, job: Job, back: bool) {
+    fn start_job(&self, job: Job, way: Way) {
         let link = self.link.clone();
         let j = job.clone();
-        fileop::start(job, self.win, move |d| link.send(Msg::Done(j, d, back)));
+        fileop::start(job, self.win, move |d| link.send(Msg::Done(j, d, way)));
     }
-    fn done(&mut self, job: Job, d: Done, back: bool) {
+    fn done(&mut self, job: Job, d: Done, way: Way) {
         if let Some(e) = d.error {
             self.say(e);
         }
         // Whatever took the place of something else is better left alone.
         let clean: Vec<(String, String)> = d.made.iter().filter(|m| !m.1.is_empty() && !d.mixed.iter().any(|x| files::same(x, &m.1))).cloned().collect();
         let made: Vec<String> = d.made.iter().map(|m| m.1.clone()).filter(|m| !m.is_empty()).collect();
+        let taking = if way == Way::New { None } else { self.taking.take() };
         let undo = match &job {
-            Job::Copy(..) | Job::NewFolder(..) => Some(Undo::Remove(clean.iter().map(|c| c.1.clone()).collect())),
-            Job::Move(..) | Job::Rename(..) => Some(Undo::Move(clean.iter().map(|c| (c.1.clone(), c.0.clone())).collect())),
-            Job::Delete(_, false) => Some(Undo::Restore(made.clone())),
+            Job::Copy(..) | Job::NewFolder(..) | Job::NewFile(..) | Job::Unzip(..) => Some(Undo::Remove(clean.iter().map(|c| c.1.clone()).collect())),
+            Job::Move(..) | Job::Rename(..) | Job::Back(..) => Some(Undo::Move(clean.iter().map(|c| (c.1.clone(), c.0.clone())).collect())),
+            Job::Delete(_, false) => Some(Undo::Restore(d.made.iter().filter(|m| !m.1.is_empty()).map(|m| (m.1.clone(), m.0.clone())).collect())),
+            // They are where they were.
+            Job::Restore(_) => match taking {
+                Some(Undo::Restore(v)) => Some(Undo::Remove(v.into_iter().map(|x| x.1).collect())),
+                _ => None,
+            },
             _ => None,
         };
         let empty = |u: &Undo| match u {
-            Undo::Move(v) => v.is_empty(),
-            Undo::Remove(v) | Undo::Restore(v) => v.is_empty(),
+            Undo::Move(v) | Undo::Restore(v) => v.is_empty(),
+            Undo::Remove(v) => v.is_empty(),
         };
-        if let Some(u) = undo.filter(|u| !back && !empty(u)) {
-            self.undo.push(u);
+        if let Some(u) = undo.filter(|u| !empty(u)) {
+            match way {
+                Way::New => {
+                    self.redo.clear();
+                    self.undo.push(u);
+                }
+                Way::Undo => self.redo.push(u),
+                Way::Redo => self.undo.push(u),
+            }
         }
         if let Place::Folder(here) = self.trail.here().clone() {
             let shown = |p: &String| files::parent(p).is_some_and(|p| files::same(&p, &here));
+            // From inside an archive one goes to what came out of it.
+            if let (Job::Unzip(from, _), Some(to)) = (&job, made.first()) {
+                if files::within(&here, from) {
+                    return self.go(Place::Folder(to.clone()));
+                }
+            }
             let new: Vec<String> = made.into_iter().filter(shown).collect();
             if !new.is_empty() && !matches!(job, Job::Delete(..)) {
                 self.want = new;
-                self.rename = matches!(job, Job::NewFolder(..));
+                self.rename = way == Way::New && matches!(job, Job::NewFolder(..) | Job::NewFile(..));
             }
         }
         if let (Job::Rename(..), Some(_)) = (&job, &self.found) {
@@ -969,17 +1147,69 @@ impl App {
         if self.found.is_none() {
             self.ask();
         }
-        if !matches!(job, Job::Copy(..) | Job::Move(..)) {
+        if !matches!(job, Job::Copy(..) | Job::Move(..) | Job::Unzip(..)) {
             self.quick = false;
             self.next_job();
         }
     }
-    fn undo(&mut self) {
-        self.queue.push_back(None);
-        self.next_job();
-    }
     fn taken(&self) -> Vec<String> {
         self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).map(|e| e.path.clone()).collect()
+    }
+    /// Nothing is listed until the next answer, and nothing has a place in the window either.
+    fn forget(&mut self) {
+        self.entries.clear();
+        self.sheet = Sheet::default();
+        self.heads.clear();
+        self.tall.clear();
+        self.chosen.clear();
+    }
+    /// The archive that is chosen, or the one we are in.
+    fn archive(&self) -> Option<String> {
+        if let [i] = self.chosen.on.iter().copied().collect::<Vec<_>>()[..] {
+            return self.entries.get(i).filter(|e| files::packed(&e.ext())).map(|e| e.path.clone());
+        }
+        let Place::Folder(here) = self.trail.here() else { return None };
+        // Only names that end like one are looked at, so this costs nothing in other folders.
+        let mut at = Some(here.clone());
+        while let Some(p) = at {
+            if files::last(&p).rsplit_once('.').is_some_and(|(_, e)| files::packed(&e.to_lowercase())) && std::path::Path::new(&p).is_file() {
+                return Some(p);
+            }
+            at = files::parent(&p);
+        }
+        None
+    }
+    pub fn can(&self) -> Can {
+        let v: Vec<&Entry> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).collect();
+        let some = !v.is_empty();
+        let here = self.trail.here();
+        // A disk is no file, and what is pinned would be gone from where it really is.
+        let away = matches!(here, Place::Folder(p) if places::archive(p));
+        let fixed = away || matches!(here, Place::Pc | Place::Net) || *here == Place::Home && v.iter().any(|e| e.folder);
+        let make = matches!(here, Place::Folder(_)) && !away && self.found.is_none() && self.trouble.is_none();
+        Can {
+            some,
+            change: some && !fixed,
+            copy: some && !matches!(here, Place::Pc | Place::Net),
+            share: some && !fixed && v.iter().all(|e| !e.folder),
+            unpack: *here != Place::Bin && self.archive().is_some(),
+            make,
+            clip: clipboard::has_files(),
+            count: self.entries.len(),
+            on: self.chosen.on.clone(),
+        }
+    }
+    /// Asks for what the pane shows, a moment after the last change.
+    fn ask_about(&mut self) {
+        if !self.manner.pane || self.chosen.on.len() != 1 {
+            return;
+        }
+        let Some(p) = self.entries.get(self.chosen.at).map(|e| e.path.clone()).filter(|p| self.about.as_ref().is_none_or(|a| a.0 != *p)) else { return };
+        let link = self.link.clone();
+        fileop::alone(move || {
+            let a = about::about(&p);
+            link.send(Msg::About(p, a));
+        });
     }
     fn open(&mut self) {
         let bin = *self.trail.here() == Place::Bin;
@@ -991,7 +1221,7 @@ impl App {
             return self.act(Act::Properties, None);
         }
         if let [e] = &v[..] {
-            if e.folder {
+            if e.folder || files::packed(&e.ext()) && !packed_away(&e.path) {
                 return self.go(Place::Folder(e.path.clone()));
             }
         }
@@ -1008,7 +1238,8 @@ impl App {
                         return link.send(Msg::Went(p));
                     }
                 }
-                if let Err(e) = fileop::open(&e.path, win) {
+                let there = e.path.starts_with("::") || packed_away(&e.path);
+                if let Err(e) = if there { fileop::open_there(&e.path, win) } else { fileop::open(&e.path, win) } {
                     if e.code() != windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() {
                         link.send(Msg::Error(e.message()));
                     }
@@ -1031,6 +1262,10 @@ impl App {
         let bin = *self.trail.here() == Place::Bin;
         match a {
             Act::None => {}
+            // Also when it was asked for with the keyboard.
+            Act::Delete | Act::Cut | Act::Rename | Act::MoveTo if !bin && !self.can().change => {}
+            Act::Copy if !self.can().copy => {}
+            Act::NewFolder | Act::NewFile(_) | Act::Paste if !self.can().make => {}
             Act::Back => self.step(false),
             Act::Forward => self.step(true),
             Act::Up => self.up(),
@@ -1038,11 +1273,9 @@ impl App {
                 self.go(p);
             }
             Act::Path => {
-                if let Place::Folder(p) = self.trail.here() {
-                    let mut t = TextBox::new(p);
-                    t.select_all();
-                    self.start_edit(What::Path, t);
-                }
+                let mut t = TextBox::new(if let Place::Folder(p) = self.trail.here() { p } else { "" });
+                t.select_all();
+                self.start_edit(What::Path, t);
             }
             Act::CrumbMenu(v) => {
                 let items = v.into_iter().map(|(name, path)| Item::row(g::FOLDER, &name, "", Act::Go(Place::Folder(path)))).collect();
@@ -1050,14 +1283,162 @@ impl App {
             }
             Act::Search => self.start_edit(What::Search, TextBox::new(self.found.as_deref().unwrap_or(""))),
             Act::ViewMenu => {
-                let list = self.manner.list;
+                let now = self.view();
+                let mut m = vec![];
+                if self.free() {
+                    let all = [
+                        (View::Largest, tr("Extra large icons")),
+                        (View::Large, tr("Large icons")),
+                        (View::Medium, tr("Medium icons")),
+                        (View::List, tr("List")),
+                        (View::Details, tr("Details")),
+                        (View::Tiles, tr("Tiles")),
+                    ];
+                    m.extend(all.map(|(v, l)| Item::choice(v == now, l, Act::View(v))));
+                    m.push(Item::Line);
+                }
+                let (hidden, endings) = folder::habits();
+                m.push(Item::choice(hidden, tr("Hidden files"), Act::Hidden(!hidden)));
+                m.push(Item::choice(endings, tr("File name extensions"), Act::Endings(!endings)));
+                self.open_menu(m, at, false);
+            }
+            Act::SortMenu => {
                 let by = self.manner.by;
-                let mut m = vec![Item::choice(!list, tr("Pictures view"), Act::List(false)), Item::choice(list, tr("List view"), Act::List(true)), Item::Line];
-                m.extend([(By::Name, tr("Name")), (By::Date, tr("Date")), (By::Size, tr("Size")), (By::Kind, tr("Type"))].map(|(b, l)| {
-                    let mark = (b == by).then_some(if self.manner.down { g::DOWN } else { g::UP });
-                    Item::Row { glyph: mark, pic: None, label: l.into(), key: "", act: Act::Sort(b) }
-                }));
-                self.open_menu(m, at, true);
+                let mut m: Vec<Item> = [By::Name, By::Date, By::Size, By::Kind]
+                    .map(|b| {
+                        let mark = (b == by).then_some(if self.manner.down { g::DOWN } else { g::UP });
+                        Item::Row { glyph: mark, pic: None, label: view::column(b).into(), key: "", act: Act::Sort(b) }
+                    })
+                    .into();
+                m.extend([Item::Line, Item::row(glyph::GROUP, tr("Group by"), menu::MORE, Act::GroupMenu)]);
+                self.open_menu(m, at, false);
+            }
+            Act::GroupMenu => {
+                let now = self.manner.group;
+                let mut m = vec![Item::choice(now.is_none(), tr("No groups"), Act::Group(None)), Item::Line];
+                m.extend([By::Name, By::Date, By::Size, By::Kind].map(|b| Item::choice(now == Some(b), view::column(b), Act::Group(Some(b)))));
+                self.open_menu(m, at, false);
+            }
+            Act::NewMenu => {
+                let mut m = vec![Item::row(glyph::NEW_FOLDER, tr("Folder"), "Ctrl+Shift+N", Act::NewFolder), Item::Line];
+                m.extend(self.kinds.iter().map(|(ext, name)| Item::row(g::FILE, name, "", Act::NewFile(ext.clone()))));
+                self.open_menu(m, at, false);
+            }
+            Act::RestMenu => {
+                let mut m = vec![];
+                if !self.undo.is_empty() {
+                    m.push(Item::row(glyph::UNDO, tr("Undo"), "Ctrl+Z", Act::Undo));
+                }
+                if !self.redo.is_empty() {
+                    m.push(Item::row(glyph::REDO, tr("Redo"), "Ctrl+Y", Act::Redo));
+                }
+                if !m.is_empty() {
+                    m.push(Item::Line);
+                }
+                if !self.entries.is_empty() {
+                    m.extend([Item::row(glyph::SELECT, tr("Select all"), "Ctrl+A", Act::All), Item::row(glyph::SELECT, tr("Invert selection"), "", Act::TurnRound), Item::Line]);
+                }
+                m.push(Item::row(glyph::NEW_WINDOW, tr("New window"), "Ctrl+N", Act::NewWindow));
+                if matches!(self.trail.here(), Place::Folder(_)) {
+                    m.extend([
+                        Item::row(glyph::TERMINAL, tr("Open in Terminal"), "", Act::Terminal),
+                        Item::row(g::COPY, tr("Copy the path"), "Ctrl+Shift+C", Act::CopyPath),
+                        Item::Line,
+                        Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties),
+                    ]);
+                }
+                self.open_menu(m, at, false);
+            }
+            Act::Tab(n) => self.switch(n),
+            Act::NewTab => self.new_tab(Place::Home, true),
+            Act::CloseTab(n) => self.close_tab(n),
+            Act::CloseOthers(n) => self.close_others(n),
+            Act::Beside(v) => {
+                for p in v.into_iter().rev() {
+                    self.new_tab(Place::of(&p), false);
+                }
+            }
+            Act::Window(p) => new_window(p.path()),
+            Act::Unfold(p) => self.unfold(p),
+            Act::Edge(_) => {}
+            Act::Column(by) => {
+                match self.manner.without.iter().position(|b| *b == by) {
+                    Some(n) => drop(self.manner.without.remove(n)),
+                    None => self.manner.without.push(by),
+                }
+                self.relay();
+                self.keep();
+            }
+            Act::Group(by) => {
+                self.manner.group = by;
+                let v = self.entries.clone();
+                self.listed(v);
+                self.keep();
+            }
+            Act::NewFile(ext) => {
+                if let Place::Folder(to) = self.trail.here().clone() {
+                    self.work(Job::NewFile(to, ext));
+                }
+            }
+            Act::Pane => {
+                self.manner.pane = !self.manner.pane;
+                self.relay();
+                self.ask_about();
+                self.keep();
+            }
+            Act::Pin(p, on) => {
+                let link = self.link.clone();
+                fileop::alone(move || match places::pin(&p, on) {
+                    Ok(()) => link.send(Msg::Places(folder::places())),
+                    Err(e) => link.send(Msg::Error(e.message())),
+                });
+            }
+            Act::Zip => self.zip(v),
+            Act::Unpack => {
+                let Some(from) = self.archive() else { return };
+                let Some(dir) = files::parent(&from) else { return };
+                let name: String = files::last(&from).chars().take(files::stem(files::last(&from), false)).collect();
+                let name = files::free_name(name.trim_end(), |n| std::path::Path::new(&files::join(&dir, n)).exists());
+                self.work(Job::Unzip(from, files::join(&dir, &name)));
+            }
+            Act::Stop => self.stop.store(true, SeqCst),
+            Act::Terminal => {
+                let dir = match (&v[..], self.trail.here()) {
+                    ([one], _) if std::path::Path::new(one).is_dir() => one.clone(),
+                    (_, Place::Folder(p)) => p.clone(),
+                    _ => folder::profile(),
+                };
+                // A path that ends with a backslash would swallow the quotation mark.
+                let dir = if dir.ends_with('\\') { dir + "." } else { dir };
+                fileop::alone(move || {
+                    if !util::run("wt.exe", &format!("-d \"{dir}\""), false) {
+                        util::run("powershell.exe", &format!("-NoExit -Command Set-Location -LiteralPath '{}'", dir.replace('\'', "''")), false);
+                    }
+                });
+            }
+            Act::Admin => {
+                if let Some(p) = v.into_iter().next() {
+                    later(move || tell(fileop::as_admin(&p, win)));
+                }
+            }
+            Act::Eject(p) => later(move || tell(fileop::eject(&p, win))),
+            Act::Reveal => {
+                if let Some(p) = v.into_iter().next() {
+                    if let Some(dir) = files::parent(&p) {
+                        self.want = vec![p];
+                        self.go(Place::Folder(dir));
+                    }
+                }
+            }
+            Act::Hidden(on) => self.habit(Some(on), None),
+            Act::Endings(on) => self.habit(None, Some(on)),
+            Act::All => {
+                self.chosen.all(self.entries.len());
+                self.dirty = true;
+            }
+            Act::TurnRound => {
+                self.chosen.turn_round(self.entries.len());
+                self.dirty = true;
             }
             Act::Minimize => unsafe {
                 let _ = ShowWindow(util::hwnd(win), SW_MINIMIZE);
@@ -1066,14 +1447,16 @@ impl App {
                 let _ = ShowWindow(util::hwnd(win), if self.zoomed { SW_RESTORE } else { SW_MAXIMIZE });
             },
             Act::Close => self.quit = true,
-            Act::List(on) => {
-                self.manner.list = on;
+            Act::View(_) if !self.free() => {}
+            Act::View(v) => {
+                (self.manner.view, self.manner.list) = (Some(v), v == View::Details);
                 self.relay();
                 if !self.chosen.on.is_empty() {
                     self.show(self.chosen.at);
                 }
                 self.keep();
             }
+            Act::Sort(_) if !self.free() => {}
             Act::Sort(by) => {
                 // The newest and the biggest are what one looks for.
                 self.manner.down = if self.manner.by == by { !self.manner.down } else { matches!(by, By::Date | By::Size) };
@@ -1192,11 +1575,15 @@ impl App {
                 let name = files::free_name(tr("New folder"), |n| std::path::Path::new(&files::join(&to, n)).exists());
                 self.work(Job::NewFolder(to, name));
             }
-            Act::NewWindow => match self.trail.here() {
-                Place::Folder(p) => new_window(p),
-                Place::Bin => new_window(folder::BIN),
-            },
-            Act::Undo => self.undo(),
+            Act::NewWindow => new_window(self.trail.here().path()),
+            Act::Undo => {
+                self.queue.push_back(Next::Undo);
+                self.next_job();
+            }
+            Act::Redo => {
+                self.queue.push_back(Next::Redo);
+                self.next_job();
+            }
             Act::Refresh => {
                 self.pics.clear();
                 self.asked.clear();
@@ -1208,6 +1595,39 @@ impl App {
                 }
             }
         }
+    }
+
+    /// These into an archive beside them. It takes the name of what is in it.
+    fn zip(&mut self, v: Vec<String>) {
+        let Some(first) = v.first().filter(|_| self.packing.is_none()) else { return };
+        let Some(dir) = files::parent(first) else { return };
+        let one = files::last(first);
+        let base: String = one.chars().take(files::stem(one, std::path::Path::new(first).is_dir())).collect();
+        let name = files::free_name(&base, |n| std::path::Path::new(&files::join(&dir, &format!("{n}.zip"))).exists()) + ".zip";
+        let to = files::join(&dir, &name);
+        self.packing = Some((name, 0.0));
+        self.stop = Default::default();
+        let (link, stop) = (self.link.clone(), self.stop.clone());
+        util::thread("zip", move || {
+            let mut said = Instant::now();
+            let r = pack::pack(&v, &to, |part| {
+                if said.elapsed() > Duration::from_millis(120) {
+                    said = Instant::now();
+                    link.send(Msg::Packing(part));
+                }
+                !stop.load(SeqCst)
+            });
+            // Whoever stopped it knows.
+            link.send(Msg::Packed(r.map(|_| to).map_err(|e| if e.kind() == std::io::ErrorKind::Interrupted { String::new() } else { e.to_string() })));
+        });
+        self.relay();
+    }
+    fn habit(&mut self, hidden: Option<bool>, endings: Option<bool>) {
+        places::set_habit(hidden, endings);
+        self.tree.clear();
+        self.forget();
+        self.ask();
+        self.relay();
     }
 
     // ---- Menus
@@ -1245,18 +1665,67 @@ impl App {
             return self.open_menu(m, at, false);
         }
         let one = v.len() == 1;
+        let here = self.trail.here().clone();
+        let folders: Vec<String> = v.iter().filter(|e| e.folder).map(|e| e.path.clone()).collect();
+        let only_folders = folders.len() == v.len();
+        let beside = Item::row(g::ADD, tr("Open in new tab"), "", Act::Beside(folders.clone()));
+        let window = Item::row(glyph::NEW_WINDOW, tr("Open in new window"), "", Act::Window(Place::of(&first.path)));
+        let pin = || {
+            let on = self.places.home.iter().any(|p| files::same(&p.0, &first.path));
+            if on {
+                Item::row(g::UNPIN, tr("Unpin"), "", Act::Pin(first.path.clone(), false))
+            } else {
+                Item::row(g::PIN, tr("Pin to the side"), "", Act::Pin(first.path.clone(), true))
+            }
+        };
+        if matches!(here, Place::Pc | Place::Net) {
+            let mut m = vec![Item::row(glyph::OPEN, tr("Open"), "Enter", Act::Open)];
+            if only_folders {
+                m.push(beside);
+                if one {
+                    m.extend([window, pin()]);
+                }
+            }
+            if one && folder::removable(&first.path) {
+                m.push(Item::row(glyph::EJECT, tr("Eject"), "", Act::Eject(first.path.clone())));
+            }
+            m.extend([Item::Line, Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties)]);
+            return self.open_menu(m, at, false);
+        }
+        let can = self.can();
+        let program = one && matches!(first.ext().as_str(), "exe" | "bat" | "cmd" | "msi");
+        let packed = one && files::packed(&first.ext());
+        let elsewhere = one && (here == Place::Home || self.found.is_some());
         let picture = v.iter().all(|e| matches!(e.ext().as_str(), "png" | "jpg" | "jpeg" | "bmp" | "gif" | "tif" | "tiff" | "webp" | "heic"));
-        let mut icons = vec![(glyph::CUT, tr("Cut"), Act::Cut), (g::COPY, tr("Copy"), Act::Copy)];
-        if one {
+        let mut icons = vec![(g::COPY, tr("Copy"), Act::Copy)];
+        if can.change {
+            icons.insert(0, (glyph::CUT, tr("Cut"), Act::Cut));
             icons.push((glyph::RENAME, tr("Rename"), Act::Rename));
         }
         if v.iter().all(|e| !e.folder) {
             icons.push((glyph::SHARE, tr("Share"), Act::Share));
         }
-        icons.push((g::DELETE, tr("Delete"), Act::Delete));
+        if can.change {
+            icons.push((g::DELETE, tr("Delete"), Act::Delete));
+        }
         let mut m = vec![Item::Icons(icons), Item::row(glyph::OPEN, tr("Open"), "Enter", Act::Open)];
-        if one && !first.folder {
+        if only_folders {
+            m.push(beside);
+            if one {
+                m.extend([window, pin()]);
+            }
+        }
+        if one && !first.folder && !packed_away(&first.path) {
             m.push(Item::row(glyph::OPEN_WITH, tr("Open with"), "", Act::OpenWith));
+        }
+        if elsewhere {
+            m.push(Item::row(g::FOLDER, tr("Open file location"), "", Act::Reveal));
+        }
+        if program {
+            m.push(Item::row(g::SHIELD, tr("Run as administrator"), "", Act::Admin));
+        }
+        if packed {
+            m.push(Item::row(glyph::ZIP, tr("Extract"), "", Act::Unpack));
         }
         if picture {
             m.push(Item::row(g::EDIT, tr("Edit in Paint"), "", Act::Paint));
@@ -1264,9 +1733,17 @@ impl App {
                 m.push(Item::row(g::BRUSH, tr("Set as wallpaper"), "", Act::Wallpaper));
             }
         }
+        m.push(Item::Line);
+        if can.change {
+            m.push(Item::row(glyph::MOVE, tr("Move to folder"), "", Act::MoveTo));
+            if !packed {
+                m.push(Item::row(glyph::ZIP, tr("Compress to ZIP"), "", Act::Zip));
+            }
+        }
+        if one && first.folder {
+            m.push(Item::row(glyph::TERMINAL, tr("Open in Terminal"), "", Act::Terminal));
+        }
         m.extend([
-            Item::Line,
-            Item::row(glyph::MOVE, tr("Move to folder"), "", Act::MoveTo),
             Item::row(g::COPY, tr("Copy the path"), "Ctrl+Shift+C", Act::CopyPath),
             Item::row(g::MORE, tr("More options"), menu::MORE, Act::More),
             Item::Line,
@@ -1278,7 +1755,14 @@ impl App {
     /// Before anybody asks for it, so that it is there by then.
     fn ask_extras(&mut self, at: Option<(i32, i32)>) {
         let mut v: Vec<String> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).map(|e| e.path.clone()).collect();
-        let Place::Folder(dir) = self.trail.here().clone() else { return };
+        let dir = match self.trail.here() {
+            Place::Folder(dir) => dir.clone(),
+            Place::Home => String::new(),
+            _ => return,
+        };
+        if v.is_empty() && dir.is_empty() {
+            return;
+        }
         let of = if v.is_empty() { Of::Space(dir.clone()) } else { Of::Things(v.clone()) };
         if v.is_empty() {
             v.push(dir);
@@ -1322,8 +1806,14 @@ impl App {
             m.push(Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh));
             return self.open_menu(m, at, false);
         }
-        if self.found.is_none() {
-            m.push(Item::row(glyph::NEW_FOLDER, tr("New folder"), "Ctrl+Shift+N", Act::NewFolder));
+        if !matches!(self.trail.here(), Place::Folder(_)) {
+            m.push(Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh));
+            m.push(Item::row(glyph::NEW_WINDOW, tr("New window"), "Ctrl+N", Act::NewWindow));
+            return self.open_menu(m, at, false);
+        }
+        m.extend([Item::row(view::view_glyph(self.view()), tr("View"), menu::MORE, Act::ViewMenu), Item::row(glyph::SORT, tr("Sort by"), menu::MORE, Act::SortMenu)]);
+        if self.can().make {
+            m.push(Item::row(glyph::NEW, tr("New"), menu::MORE, Act::NewMenu));
             if clipboard::has_files() {
                 m.push(Item::row(g::PASTE, tr("Paste"), "Ctrl+V", Act::Paste));
             }
@@ -1336,7 +1826,7 @@ impl App {
         }
         m.extend([
             Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh),
-            Item::row(glyph::NEW_WINDOW, tr("New window"), "Ctrl+N", Act::NewWindow),
+            Item::row(glyph::TERMINAL, tr("Open in Terminal"), "", Act::Terminal),
             Item::row(g::COPY, tr("Copy the path"), "Ctrl+Shift+C", Act::CopyPath),
             Item::row(g::MORE, tr("More options"), menu::MORE, Act::More),
             Item::Line,
@@ -1372,9 +1862,11 @@ impl App {
     }
     fn start_rename(&mut self) {
         let i = self.chosen.at;
-        if self.chosen.on.len() != 1 || !self.chosen.has(i) || *self.trail.here() == Place::Bin {
+        let i = if self.chosen.has(i) { i } else { self.chosen.on.first().copied().unwrap_or(0) };
+        if !self.can().change || *self.trail.here() == Place::Bin {
             return;
         }
+        self.chosen.at = i;
         let Some(e) = self.entries.get(i) else { return };
         let mut t = TextBox::new(&e.name);
         t.place(0, false);
@@ -1401,6 +1893,16 @@ impl App {
                 }
                 let path = old.path.clone();
                 let Some(dir) = files::parent(&path) else { return };
+                if self.chosen.on.len() > 1 && self.chosen.has(i) {
+                    // All of them get this name and a number, the one that was typed on first.
+                    let mut order = vec![i];
+                    order.extend(self.chosen.on.iter().filter(|n| **n != i));
+                    let v: Vec<&Entry> = order.iter().filter_map(|n| self.entries.get(*n)).collect();
+                    let names: Vec<(String, bool)> = v.iter().map(|e| (e.name.clone(), e.folder)).collect();
+                    let new = files::numbered(&name, old.folder, &names, |n| std::path::Path::new(&files::join(&dir, n)).exists());
+                    let pairs = v.iter().zip(new).filter_map(|(e, n)| Some((e.path.clone(), files::join(&files::parent(&e.path)?, &n)))).collect();
+                    return self.work(Job::Back(pairs));
+                }
                 // The new name is there at once. Windows takes half a second for it.
                 let new = files::join(&dir, &name);
                 let e = &mut self.entries[i];
@@ -1416,14 +1918,20 @@ impl App {
     fn look_for(&mut self) {
         let Some(e) = self.edit.as_ref().filter(|e| e.what == What::Search) else { return };
         let q = e.t.text.trim().to_string();
-        let Place::Folder(dir) = self.trail.here().clone() else { return };
+        // From the start page through everything of one's own, from the disks through all of them.
+        let dirs = match self.trail.here() {
+            Place::Folder(dir) => vec![dir.clone()],
+            Place::Home => vec![folder::profile()],
+            Place::Pc => self.places.disks.iter().map(|d| d.0.clone()).collect(),
+            _ => return,
+        };
         if self.found.as_ref() == Some(&q) {
             return;
         }
         self.turn += 1;
         self.turns.store(self.turn, SeqCst);
         self.chosen = Chosen::default();
-        self.entries.clear();
+        self.forget();
         self.trouble = None;
         self.busy = true;
         self.scroll_to(0.0, false);
@@ -1431,12 +1939,14 @@ impl App {
             self.found = None;
             // Back to what is in the folder; the field stays.
             let (link, turn) = (self.link.clone(), self.turn);
-            self.watch = folder::watch(&dir, move || link.send(Msg::Changed(turn)));
+            if let Place::Folder(dir) = self.trail.here() {
+                self.watch = folder::watch(dir, move || link.send(Msg::Changed(turn)));
+            }
             self.ask();
         } else {
             self.found = Some(q.clone());
             let (hidden, endings) = folder::habits();
-            work::search(&self.link, &self.turns, self.turn, dir, q, hidden, endings);
+            work::search(&self.link, &self.turns, self.turn, dirs, q, hidden, endings);
         }
         self.relay();
     }
@@ -1530,11 +2040,14 @@ impl App {
         }
         let p = p.split('%').enumerate().map(|(n, s)| if n % 2 == 1 { std::env::var(s).unwrap_or_else(|_| format!("%{s}%")) } else { s.into() }).collect::<String>();
         let p = if p.ends_with(':') { p + "\\" } else { p };
+        if !matches!(Place::of(&p), Place::Folder(_)) {
+            return self.go(Place::of(&p));
+        }
         // This can take a while on a network.
         let (link, win) = (self.link.clone(), self.win);
         fileop::alone(move || {
             let at = std::path::Path::new(&p);
-            if at.is_dir() {
+            if at.is_dir() || places::archive(&p) || p.starts_with(r"\\") && !p.trim_end_matches('\\').trim_start_matches('\\').contains('\\') {
                 link.send(Msg::Went(p));
             } else if let Err(e) = fileop::open(&p, win) {
                 link.send(Msg::Error(e.message()));
@@ -1567,17 +2080,20 @@ impl App {
             Ev::Press(w, b, x, y) => self.press(w, b, x, y),
             Ev::Release(w, b, x, y) => self.release(w, b, x, y),
             Ev::Lost => {
-                if matches!(self.grab, Grab::Band(..) | Grab::Bar(_) | Grab::Text) && !win::captured() {
+                if matches!(self.grab, Grab::Band(..) | Grab::Bar(_) | Grab::Text | Grab::Tab(_) | Grab::Edge(..)) && !win::captured() {
                     self.let_go();
                 }
             }
             Ev::Wheel(_, d, x, y) => {
                 self.dismiss_menu();
+                if win::held(VK_CONTROL) {
+                    return self.act(Act::View(self.view().next(d > 0)), None);
+                }
                 let (x, y) = self.unit_at(x, y);
                 let by = -d as f32 * 0.9;
                 if x < self.area().x {
                     let h = self.size.1 as f32 / self.k;
-                    let to = (self.side_scroll + by).clamp(0.0, (self.side_total - (h - frame::TOP)).max(0.0));
+                    let to = (self.side_scroll + by).clamp(0.0, (self.side_total - (h - HEAD)).max(0.0));
                     if to != self.side_scroll {
                         self.side_scroll = to;
                         self.relay();
@@ -1732,20 +2248,29 @@ impl App {
             VK_F3 => Act::Search,
             VK_N if ctrl && shift => Act::NewFolder,
             VK_N if ctrl => Act::NewWindow,
-            VK_W if ctrl => Act::Close,
+            VK_W if ctrl => Act::CloseTab(self.tab),
+            VK_T if ctrl => Act::NewTab,
+            VK_TAB if ctrl => Act::Tab((self.tab + if shift { self.tabs.len() - 1 } else { 1 }) % self.tabs.len()),
+            VIRTUAL_KEY(0x31..=0x38) if ctrl && shift => {
+                let all = [View::Largest, View::Large, View::Medium, View::List, View::List, View::Details, View::Tiles, View::Tiles];
+                Act::View(all[(k.0 - VK_1.0) as usize])
+            }
+            // The last one, however many there are.
+            VK_9 if ctrl => Act::Tab(self.tabs.len() - 1),
+            VIRTUAL_KEY(0x31..=0x38) if ctrl => Act::Tab((k.0 - VK_1.0) as usize),
+            VK_Y if ctrl => Act::Redo,
+            VK_P if alt => Act::Pane,
             VK_C if ctrl && shift => Act::CopyPath,
             VK_C if ctrl => Act::Copy,
             VK_X if ctrl => Act::Cut,
             VK_V if ctrl => Act::Paste,
             VK_Z if ctrl => Act::Undo,
             VK_R if ctrl => Act::Refresh,
-            VK_1 if ctrl => Act::List(false),
-            VK_2 if ctrl => Act::List(true),
             VK_F5 => Act::Refresh,
             VK_F2 => Act::Rename,
             VK_DELETE if shift && *self.trail.here() != Place::Bin => {
                 let v = self.taken();
-                if !v.is_empty() {
+                if self.can().change {
                     self.work(Job::Delete(v, true));
                 }
                 return;
@@ -1760,7 +2285,7 @@ impl App {
         let n = self.entries.len();
         let at = self.chosen.at.min(n.saturating_sub(1));
         let cols = self.sheet.cols.max(1);
-        let page = (self.area().h / self.sheet.rows.first().map_or(40.0, |r| r.1 + 2.0)).max(1.0) as usize * cols;
+        let page = (self.area().h / self.sheet.rows.first().map_or(40.0, |r| r.1 + 2.0)).max(1.0) as isize;
         let to = match k {
             VK_A if ctrl => {
                 self.chosen.all(n);
@@ -1819,14 +2344,12 @@ impl App {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.chosen.on.is_empty() => at,
             VK_LEFT if cols > 1 => at.saturating_sub(1),
             VK_RIGHT if cols > 1 => (at + 1).min(n - 1),
-            VK_UP => at.checked_sub(cols).unwrap_or(at),
-            VK_DOWN if at + cols < n => at + cols,
-            // From the last whole row to the end of the one that is not.
-            VK_DOWN if at / cols < (n - 1) / cols => n - 1,
+            VK_UP => self.sheet.step(at, -1),
+            VK_DOWN => self.sheet.step(at, 1),
             VK_HOME => 0,
             VK_END => n - 1,
-            VK_PRIOR => at.checked_sub(page).unwrap_or(at % cols),
-            VK_NEXT => (at + page).min(n - 1),
+            VK_PRIOR => self.sheet.step(at, -page),
+            VK_NEXT => self.sheet.step(at, page),
             _ => return,
         };
         if ctrl && !shift {
@@ -1862,7 +2385,7 @@ impl App {
         self.sheet.at(x, y).filter(|i| *i < self.entries.len())
     }
     fn hover_at(&self, x: f32, y: f32) -> Hover {
-        match self.spots.iter().position(|s| s.r.contains(x, y) && (y < self.area().y || x < self.area().x)) {
+        match self.spots.iter().enumerate().position(|(n, s)| s.r.contains(x, y) && !self.area().contains(x, y) && (y >= HEAD || n < self.side_from)) {
             Some(n) => Hover::Spot(n),
             None => self.item_at(x, y).map_or(Hover::None, Hover::Item),
         }
@@ -1916,12 +2439,38 @@ impl App {
             }
             Grab::Text => self.caret_to(ux, true),
             Grab::Spot(_) => {}
+            Grab::Tab(n) => {
+                let to = self.spots.iter().find_map(|s| match s.act {
+                    Act::Tab(m) if m != n && ux >= s.r.x && ux < s.r.right() => Some((m, s.r)),
+                    _ => None,
+                });
+                let mine = self.spots.iter().find(|s| s.act == Act::Tab(n)).map_or(0.0, |s| s.r.w);
+                // Not before it would stay there, or two of different widths would change places forever.
+                if let Some((m, _)) = to.filter(|(m, r)| if *m > n { ux > r.right() - mine } else { ux < r.x + mine }) {
+                    self.swap_tabs(n, m);
+                    self.grab = Grab::Tab(m);
+                }
+            }
+            Grab::Edge(by, from) => {
+                let w = self.columns(self.area().w - 30.0).0;
+                let all = self.columns(self.area().w - 30.0).1.iter().map(|c| c.1).sum::<f32>() + w;
+                self.manner.pull(all, by, ux - from);
+                self.grab = Grab::Edge(by, ux);
+                self.relay();
+            }
             Grab::None => {
                 win::text_cursor(self.on_field(ux, uy));
                 let h = self.hover_at(ux, uy);
                 if h != self.hover {
                     self.hover = h;
                     self.dirty = true;
+                    self.cancel(Tick::Tip);
+                    if self.tip.take().is_some() {
+                        self.stale.tip = true;
+                    }
+                    if matches!(h, Hover::Spot(n) if self.spots[n].quiet()) {
+                        self.after(Tick::Tip, 450);
+                    }
                 }
             }
         }
@@ -1953,6 +2502,9 @@ impl App {
             let _ = s.band.hide(self.motion.content_out());
         }
         self.cancel(Tick::Pull);
+        if matches!(self.grab, Grab::Edge(..)) {
+            self.keep();
+        }
         self.grab = Grab::None;
         self.dirty = true;
     }
@@ -1996,9 +2548,24 @@ impl App {
         }
         self.focus = None;
         self.dirty = true;
+        self.cancel(Tick::Tip);
+        self.stale.tip |= self.tip.take().is_some();
         if let Hover::Spot(n) = hit {
-            if b == Button::Left && self.spots[n].alive {
-                self.grab = Grab::Spot(n);
+            let act = self.spots[n].act.clone();
+            match (b, act) {
+                (Button::Left, Act::Tab(n)) => {
+                    self.switch(n);
+                    self.grab = Grab::Tab(n);
+                    win::capture(Some(self.win));
+                }
+                (Button::Left, Act::Edge(by)) => {
+                    self.grab = Grab::Edge(by, ux);
+                    win::capture(Some(self.win));
+                }
+                (Button::Left, _) if self.spots[n].alive => self.grab = Grab::Spot(n),
+                (Button::Middle, Act::Tab(n)) => self.close_tab(n),
+                (Button::Middle, Act::Go(p)) => self.new_tab(p, false),
+                _ => {}
             }
             return;
         }
@@ -2037,7 +2604,7 @@ impl App {
             }
             (Button::Right, Some(i)) if !self.chosen.has(i) => self.chosen.only(i),
             (Button::Right, None) => self.chosen.clear(),
-            (Button::Middle, Some(i)) if self.entries[i].folder => new_window(&self.entries[i].path),
+            (Button::Middle, Some(i)) if self.entries[i].folder => self.new_tab(Place::Folder(self.entries[i].path.clone()), false),
             _ => {}
         }
     }
@@ -2074,6 +2641,24 @@ impl App {
                 Hover::Spot(n) => {
                     let m = match &self.spots[n].act {
                         Act::Go(Place::Bin) => vec![Item::row(glyph::OPEN, tr("Open"), "", Act::Go(Place::Bin)), Item::row(g::DELETE, tr("Empty Recycle Bin"), "", Act::EmptyBin)],
+                        Act::Tab(n) => return self.tab_menu(*n, (x, y)),
+                        // Which columns there are.
+                        Act::Sort(_) | Act::Edge(_) => files::COLUMNS.map(|b| Item::choice(!self.manner.without.contains(&b), view::column(b), Act::Column(b))).into(),
+                        Act::Go(p) if n >= self.side_from => {
+                            let mut m = vec![
+                                Item::row(glyph::OPEN, tr("Open"), "", Act::Go(p.clone())),
+                                Item::row(g::ADD, tr("Open in new tab"), "", Act::Beside(vec![p.path().into()])),
+                                Item::row(glyph::NEW_WINDOW, tr("Open in new window"), "", Act::Window(p.clone())),
+                            ];
+                            if let Place::Folder(f) = p {
+                                let on = self.places.home.iter().any(|h| files::same(&h.0, f));
+                                m.push(if on { Item::row(g::UNPIN, tr("Unpin"), "", Act::Pin(f.clone(), false)) } else { Item::row(g::PIN, tr("Pin to the side"), "", Act::Pin(f.clone(), true)) });
+                                if folder::removable(f) {
+                                    m.push(Item::row(glyph::EJECT, tr("Eject"), "", Act::Eject(f.clone())));
+                                }
+                            }
+                            m
+                        }
                         Act::Go(p) => vec![Item::row(glyph::OPEN, tr("Open"), "", Act::Go(p.clone()))],
                         _ => return,
                     };
@@ -2088,6 +2673,10 @@ impl App {
     }
 }
 
+/// Is this in an archive, where only the shell can reach it?
+fn packed_away(path: &str) -> bool {
+    files::parent(path).is_some_and(|p| places::archive(&p))
+}
 fn new_window(path: &str) {
     if let Ok(exe) = std::env::current_exe() {
         // A path that ends with a backslash would swallow the quotation mark.

@@ -218,7 +218,7 @@ fn external(m: isize, set: Option<f32>) -> Option<f32> {
 }
 
 /// Is a screen wired into the computer itself, going by how Windows says it is connected?
-fn built_in(t: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
+pub(crate) fn built_in(t: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
     [DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED].contains(&t)
 }
 /// The names (`\\.\DISPLAY1`) of the screens in use that are built in. `None` when Windows does not say.
@@ -264,12 +264,12 @@ fn white_of(level: f32) -> u32 {
 
 /// `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`, which tells HDR from a wide range of colours.
 #[repr(C)]
-struct ColorInfo {
-    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
-    flags: u32,
-    encoding: u32,
-    bits: u32,
-    mode: u32,
+pub(crate) struct ColorInfo {
+    pub(crate) header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    pub(crate) flags: u32,
+    pub(crate) encoding: u32,
+    pub(crate) bits: u32,
+    pub(crate) mode: u32,
 }
 #[repr(C)]
 struct SetWhite {
@@ -277,17 +277,17 @@ struct SetWhite {
     white: u32,
     last: u8,
 }
-const COLOR_INFO: i32 = 15;
+pub(crate) const COLOR_INFO: i32 = 15;
 const HDR: u32 = 2;
 /// Not documented, though Twinkle Tray uses it too. So the answer is always checked.
 const SET_WHITE: i32 = 0xFFFF_FFEE_u32 as i32;
 static REFUSED: AtomicBool = AtomicBool::new(false);
 
-fn header<T>(kind: i32, t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+pub(crate) fn header<T>(kind: i32, t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
     DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(kind), size: size_of::<T>() as u32, adapterId: t.adapterId, id: t.id }
 }
 /// Whether a target shows HDR right now. Versions of Windows without the newer question only know "advanced colour".
-fn shows_hdr(t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> bool {
+pub(crate) fn shows_hdr(t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> bool {
     unsafe {
         let mut c = ColorInfo { header: header::<ColorInfo>(COLOR_INFO, t), flags: 0, encoding: 0, bits: 0, mode: 0 };
         if DisplayConfigGetDeviceInfo(&mut c.header) == 0 {
