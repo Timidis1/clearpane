@@ -2,7 +2,10 @@
 mod acts;
 mod app;
 mod clips;
+mod desk;
 mod drop;
+mod files;
+mod folders;
 mod guard;
 mod icons;
 mod input;
@@ -29,6 +32,9 @@ use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "clearpane [option]
   (nothing)     start, or open the settings of the running copy
+  --files [folder]  open the file manager
+  --tasks       open the Task Manager
+  --settings [page]  open the settings of Windows
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
@@ -66,7 +72,11 @@ fn main() {
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
-        "--restore" => taskbar::restore(),
+        "--restore" => {
+            folders::give_back();
+            smooth_platform::frames::set(None);
+            taskbar::restore()
+        }
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
@@ -75,6 +85,10 @@ fn main() {
         }
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
+        smooth_platform::extras::OPTION => smooth_platform::extras::run(),
+        "--files" => files::run(arg(1)),
+        "--tasks" => desk::run(desk::Room::Tasks),
+        "--settings" => desk::run(desk::Room::Prefs(desk::Topic::from_word(arg(1)).unwrap_or(desk::Topic::Look))),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::ID, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),

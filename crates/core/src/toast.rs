@@ -71,6 +71,14 @@ pub fn link(xml: &str) -> Option<String> {
     }
     attr(tag, "launch").filter(|l| is_link(l))
 }
+/// A call, an alarm or a reminder: it stays until it is answered, with buttons that only the banner of Windows has.
+pub fn waits(xml: &str) -> bool {
+    let tag = || {
+        let rest = &xml[xml.find("<toast")? + 6..];
+        attr(&rest[..end_of_tag(rest)?], "scenario")
+    };
+    tag().is_some_and(|s| ["alarm", "reminder", "incomingcall"].contains(&s.to_lowercase().as_str()))
+}
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
@@ -146,6 +154,11 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_call_waits_for_an_answer() {
+        assert!(waits("<toast launch='x' scenario='incomingCall'><visual/></toast>") && waits(r#"<toast scenario="alarm"/>"#));
+        assert!(!waits("<toast scenario='urgent'/>") && !waits("<toast launch='a'><text>scenario='alarm'</text></toast>") && !waits(""));
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

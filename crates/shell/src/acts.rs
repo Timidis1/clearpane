@@ -25,6 +25,21 @@ pub struct At {
     pub y: f32,
 }
 
+pub fn restart_explorer() {
+    util::thread("explorer", || {
+        let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
+        pids.dedup();
+        for p in pids {
+            wins::end(p);
+        }
+        // Windows usually starts it again by itself.
+        std::thread::sleep(Duration::from_secs(3));
+        if taskbar::explorer_bars().is_empty() {
+            util::run("explorer.exe", "", false);
+        }
+    });
+}
+
 impl App {
     pub fn show_desktop(&mut self) {
         self.close(false);
@@ -33,6 +48,7 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        let was = self.shown.menu.as_ref().map(|p| (p.from.x, p.from.y));
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
             self.close_menu();
@@ -44,7 +60,12 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
+                let place = self.shown.menu.as_ref().map(|p| (p.from.x, p.from.y)).or(was);
+                match (&m, place) {
+                    // The next page of the same menu stays where it is.
+                    (Menu::Desktop(_), Some((x, y))) => self.open_menu(What::Menu(m), at.monitor, x, y),
+                    _ => self.open_menu(What::Menu(m), at.monitor, at.x, at.y),
+                }
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -352,18 +373,26 @@ impl App {
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
+                let ours = crate::desk::instead(&self.st.cfg, &u);
                 util::thread("open", move || {
                     if shot {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    util::open(&u);
+                    if !ours.is_some_and(crate::desk::open) {
+                        util::open(&u);
+                    }
                 });
             }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
-                util::thread("open", move || util::reveal(&p));
+                let ours = self.st.cfg.general.replace_files;
+                util::thread("open", move || {
+                    if !ours || !crate::folders::open(&p) {
+                        util::reveal(&p);
+                    }
+                });
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
@@ -417,18 +446,22 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
-            Act::RestartExplorer => util::thread("explorer", || {
-                let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
-                pids.dedup();
-                for p in pids {
-                    wins::end(p);
+            Act::RestartExplorer => restart_explorer(),
+            Act::Desk(_) => {}
+            Act::Extras => {
+                let (x, y) = was.unwrap_or((at.x, at.y));
+                self.open_menu(What::Menu(Menu::Desktop(Part::First)), at.monitor, x, y);
+                self.more_page();
+            }
+            Act::Extra(id) => {
+                if let Some(e) = self.extras.take() {
+                    e.choose(id);
                 }
-                // Windows usually starts it again by itself.
-                std::thread::sleep(Duration::from_secs(3));
-                if taskbar::explorer_bars().is_empty() {
-                    util::run("explorer.exe", "", false);
-                }
-            }),
+            }
+            Act::Desktop(d) => {
+                let link = self.link.clone();
+                smooth_platform::desktop::act(d, self.st.spot.at, move |e| link.send(crate::jobs::Msg::Refused(e)));
+            }
         }
     }
 
@@ -477,7 +510,12 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let files = id == smooth_core::tasks::EXPLORER && !admin && self.st.cfg.general.replace_files;
+        let ours = crate::desk::instead_of_app(&self.st.cfg, &id);
         util::thread("launch", move || {
+            if files && crate::folders::open("") || ours.is_some_and(crate::desk::open) {
+                return;
+            }
             apps::launch(&id, admin);
         });
     }
@@ -538,7 +576,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Desk => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

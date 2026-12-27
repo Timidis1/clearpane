@@ -156,6 +156,16 @@ pub struct General {
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
+    /// Folders and Win+E open in our file manager.
+    pub replace_files: bool,
+    /// Ctrl+Shift+Esc opens our Task Manager.
+    pub replace_tasks: bool,
+    /// Win+I opens our window for the settings of Windows.
+    pub replace_settings: bool,
+    /// The right button on the desktop opens our menu.
+    pub replace_menu: bool,
+    /// Give the windows of other programs title bars and borders that match.
+    pub title_bars: bool,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -172,6 +182,8 @@ pub struct General {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    /// Windows is light by day and dark by night.
+    pub sun: bool,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -265,6 +277,8 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    /// Leave the banners of Windows alone.
+    pub windows_too: bool,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -322,6 +336,11 @@ impl Default for General {
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
+            replace_files: true,
+            replace_tasks: true,
+            replace_settings: true,
+            replace_menu: true,
+            title_bars: true,
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -337,6 +356,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            sun: false,
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
@@ -389,7 +409,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, windows_too: false, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

@@ -32,6 +32,8 @@ pub fn detach(pid: u32) {
 pub fn watch(pid: u32) {
     let code = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            crate::folders::give_back();
+            smooth_platform::frames::set(None);
             return taskbar::restore();
         };
         // Holds almost nothing in memory while it waits.
@@ -45,6 +47,8 @@ pub fn watch(pid: u32) {
     };
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
+        crate::folders::give_back();
+        smooth_platform::frames::set(None);
         taskbar::restore();
     }
     let second = Duration::from_secs(1);

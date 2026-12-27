@@ -18,6 +18,21 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
+/// For the switches of the parts, here and in the settings of Windows.
+pub fn part_glyph(p: crate::desk::Part) -> char {
+    use crate::desk::Part::*;
+    match p {
+        Taskbar => g::APPS,
+        Files => g::FOLDER,
+        Tasks => g::SPEED,
+        Prefs => g::SETTINGS,
+        TitleBars => crate::desk::glyph::TITLE_BAR,
+        Notifications => g::BELL,
+        Theme => g::MOON,
+        Menu => crate::desk::glyph::POINTER,
+    }
+}
+
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
@@ -242,6 +257,11 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open in Clearpane Files"), cfg.general.replace_files, |c| c.general.replace_files ^= true);
+            l.toggle(tr("Replace the Task Manager"), tr("Ctrl+Shift+Esc opens the one from Clearpane"), cfg.general.replace_tasks, |c| c.general.replace_tasks ^= true);
+            l.toggle(tr("Replace the Windows settings"), tr("Win+I opens the window from Clearpane"), cfg.general.replace_settings, |c| c.general.replace_settings ^= true);
+            l.toggle(tr("Match the right-click menu"), tr("On the desktop. Hold Shift for the one from Windows"), cfg.general.replace_menu, |c| c.general.replace_menu ^= true);
+            l.toggle(tr("Match title bars"), tr("Windows of other apps get glass title bars and borders"), cfg.general.title_bars, |c| c.general.title_bars ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
@@ -345,6 +365,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle(tr("Windows shows its own banners too"), "", cfg.alerts.windows_too, |c| c.alerts.windows_too ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
@@ -362,7 +383,6 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
@@ -384,6 +404,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
+                ("Win + E", tr("Files")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),

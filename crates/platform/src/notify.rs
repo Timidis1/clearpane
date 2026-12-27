@@ -2,13 +2,13 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{face, lines, link, waits, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
@@ -25,6 +25,8 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// It stays until somebody answers it.
+    pub waits: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -39,6 +41,11 @@ pub enum Cmd {
     Remove(u32),
     Clear,
 }
+
+/// Enough for a second and a half.
+const QUICK: u32 = 10;
+/// One seldom comes alone, so this long there is a look more often.
+const BUSY: Duration = Duration::from_secs(30);
 
 /// The list that Windows itself keeps.
 fn database() -> Option<PathBuf> {
@@ -57,6 +64,13 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
     Some((of(db.clone())?, of(db.with_extension("db-wal"))))
 }
 
+/// Those of the last minute, straight from that list.
+fn recent() -> Option<Vec<u32>> {
+    const NEW: &CStr = c"SELECT Id FROM Notification WHERE Type = 'toast' AND ArrivalTime > ?1";
+    let since = (crate::util::now() - 60 + 11_644_473_600) * 10_000_000;
+    let rows = Db::open(&database()?)?.rows(NEW, since)?;
+    Some(rows.iter().filter_map(|r| r.first()?.parse().ok()).collect())
+}
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
@@ -78,6 +92,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            waits: waits(&xml),
         });
     }
     Some(out)
@@ -105,6 +120,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        waits: false,
     })
 }
 
@@ -120,14 +136,33 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
     gone.retain(|id| present.contains(id));
 }
 
+fn allowed(s: Result<UserNotificationListenerAccessStatus>) -> bool {
+    s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed)
+}
+/// All there are, or `None` if Windows does not say.
+fn list(l: &UserNotificationListener) -> Option<Vec<UserNotification>> {
+    Some(l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()).ok()?.into_iter().collect())
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
-        let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
         if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
             post(Event::Denied);
         }
+        // On a thread of its own: it can take seconds, and a new one is not to wait for that.
+        let ((ask_for, asked), (tell, lists)) = (channel::<()>(), channel());
+        crate::util::thread("notification list", move || {
+            let Ok(l) = UserNotificationListener::Current() else { return };
+            for () in asked {
+                let ids = list(&l).filter(|_| allowed(l.GetAccessStatus())).map(|v| v.iter().filter_map(|n| n.Id().ok()).collect::<Vec<u32>>());
+                if tell.send(ids).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut waiting = false;
         let mut last: Vec<Note> = vec![];
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
@@ -137,10 +172,19 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // Still to be done, if the look right after it fails.
         let (mut cleared, mut forced) = (false, false);
         let mut looks = Looks::default();
+        // Windows has said that there is one, but it is not in the list at once. So many quick looks are left for it.
+        let mut soon = 0u32;
+        let (mut busy, mut mark): (Option<Instant>, _) = (None, stamp());
+        // Found that way, and perhaps not known yet to whoever is asked properly. That often it is asked again.
+        let (mut early, mut again): (HashSet<u32>, u32) = (HashSet::new(), 0);
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(Duration::from_millis(match soon {
+                0 if busy.is_none_or(|t| t.elapsed() > BUSY) => 1500,
+                0 => 400,
+                _ => 150,
+            })) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -152,25 +196,63 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     (cleared, forced) = (true, true);
                     looks.again();
                 }
-                Ok(Cmd::Look) => looks.again(),
+                Ok(Cmd::Look) => {
+                    soon = QUICK;
+                    busy = Some(Instant::now());
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }
-            // Before the look: what is written during it counts for the next one.
-            if !looks.due(stamp()) {
-                continue;
+            // Windows keeps quiet about more of them while the first is to be seen.
+            let now = stamp();
+            let moved = std::mem::replace(&mut mark, now) != now;
+            // Asking Windows takes seconds when there are many, so the new one comes straight from its list.
+            if let Some(seen) = seen.as_mut().filter(|_| (soon > 0 || moved) && !forced) {
+                soon = soon.saturating_sub(1);
+                let ids: Vec<u32> = recent().unwrap_or_default().into_iter().filter(|i| !seen.contains(i) && !gone.contains(i)).collect();
+                let mut fresh = if ids.is_empty() { vec![] } else { read(&ids, &last).unwrap_or_default() };
+                fresh.retain(|n| !n.title.is_empty() || !n.body.is_empty());
+                if !fresh.is_empty() {
+                    soon = 0;
+                    let new: Vec<u32> = fresh.iter().map(|n| n.id).collect();
+                    seen.extend(&new);
+                    early.extend(&new);
+                    fresh.append(&mut last);
+                    fresh.sort_by_key(|n| std::cmp::Reverse(n.at));
+                    last = fresh;
+                    post(Event::All(last.clone(), new));
+                }
+                if soon > 0 {
+                    continue;
+                }
             }
-            if !allowed(l.GetAccessStatus()) {
-                looks.again();
-                continue;
-            }
-            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else {
-                looks.again();
-                continue;
+            soon = 0;
+            let ids = match lists.try_recv() {
+                Ok(Some(ids)) => ids,
+                Ok(None) => {
+                    waiting = false;
+                    looks.again();
+                    continue;
+                }
+                Err(_) => {
+                    // Before the look: what is written during it counts for the next one.
+                    if !waiting && looks.due(now) {
+                        waiting = ask_for.send(()).is_ok();
+                    }
+                    continue;
+                }
             };
-            let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
+            waiting = false;
             still_gone(&mut gone, &ids, cleared);
             cleared = false;
+            early.retain(|i| !ids.contains(i) && !gone.contains(i));
+            if !early.is_empty() && again < 3 {
+                again += 1;
+                looks.again();
+                continue;
+            }
+            early.clear();
+            again = 0;
             if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
                 continue;
             }
@@ -181,7 +263,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     looks.again();
                     continue;
                 }
-                None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+                None => list(&l).into_iter().flatten().filter_map(|n| ask(&n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };

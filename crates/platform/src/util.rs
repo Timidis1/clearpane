@@ -102,6 +102,23 @@ pub fn reg_keys(root: HKEY, path: &str) -> Vec<String> {
     }
     out
 }
+/// The names of the values in a key.
+pub fn reg_names(root: HKEY, path: &str) -> Vec<String> {
+    let mut out = vec![];
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).is_ok() {
+            // Nor has any value.
+            let (mut b, mut n) = (vec![0u16; 16384], 16384);
+            while RegEnumValueW(k, out.len() as u32, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_ok() {
+                out.push(String::from_utf16_lossy(&b[..n as usize]));
+                n = 16384;
+            }
+            let _ = RegCloseKey(k);
+        }
+    }
+    out
+}
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
     Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
@@ -117,12 +134,29 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
 }
+pub fn reg_set_bytes(root: HKEY, path: &str, name: &str, value: &[u8]) -> Result<()> {
+    unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_BINARY.0, Some(value.as_ptr() as _), value.len() as u32).ok() }
+}
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
         let _ = RegDeleteKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name));
     }
 }
 
+/// Removes a key with nothing in it. False if there is something, or no such key.
+pub fn reg_delete_empty(root: HKEY, path: &str) -> bool {
+    let path = HSTRING::from(path);
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, &path, None, KEY_READ, &mut k).is_err() {
+            return false;
+        }
+        let (mut keys, mut values) = (1, 1);
+        let known = RegQueryInfoKeyW(k, None, None, None, Some(&mut keys), None, None, Some(&mut values), None, None, None, None).is_ok();
+        let _ = RegCloseKey(k);
+        known && keys == 0 && values == 0 && RegDeleteKeyW(root, &path).is_ok()
+    }
+}
 /// Removes a key and everything in it.
 pub fn reg_delete_tree(root: HKEY, path: &str) {
     unsafe {

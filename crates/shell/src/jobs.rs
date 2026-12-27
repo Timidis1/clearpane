@@ -73,6 +73,14 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// For a window beside the shell.
+    Desk(crate::desk::News),
+    /// The right button on the desktop.
+    Desktop(os::desktop::Event),
+    /// What other programs add to the menu; nothing if that could not be found out.
+    Extras(Option<Vec<smooth_core::extras::Page>>),
+    /// Something did not work, in the words of Windows.
+    Refused(String),
 }
 
 /// A way back to the interface's thread, which it wakes up.

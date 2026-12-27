@@ -186,7 +186,7 @@ fn traffic() -> (u64, u64) {
 }
 
 /// The part of the time between two readings of (idle time, clock) that was not idle.
-fn busy(was: (i64, i64), now: (i64, i64)) -> f32 {
+pub(crate) fn busy(was: (i64, i64), now: (i64, i64)) -> f32 {
     let (idle, time) = (now.0 - was.0, now.1 - was.1);
     if time <= 0 {
         return 0.0;
@@ -204,11 +204,14 @@ fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
     }
 }
 /// The number of the drive a letter is on. A volume over several drives has none.
-fn drive(letter: char) -> Option<u32> {
+pub(crate) fn drive(letter: char) -> Option<u32> {
     ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
 }
+pub(crate) fn performance(n: u32) -> Option<DISK_PERFORMANCE> {
+    ask(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE)
+}
 fn drive_times(n: u32) -> Option<(i64, i64)> {
-    ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
+    performance(n).map(|p| (p.IdleTime, p.QueryTime))
 }
 
 /// The letters of the disks that are built in, or behave like it.

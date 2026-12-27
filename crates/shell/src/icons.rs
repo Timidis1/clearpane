@@ -8,6 +8,11 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
+/// Pictures from the menus of other programs, by page and place.
+pub const EXTRA: &str = "extra:";
+pub fn extra(page: usize, n: usize) -> String {
+    format!("{EXTRA}{page}:{n}")
+}
 
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
