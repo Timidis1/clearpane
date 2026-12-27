@@ -13,7 +13,7 @@ use smooth_compose::{Bitmap, Gfx, GlassStyle, Shape};
 use smooth_core::color::Color;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::store;
-use smooth_platform::{audio, clipboard, net, power, taskbar, util, wallpaper};
+use smooth_platform::{audio, clipboard, net, power, screens, taskbar, util, wallpaper};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -36,6 +36,8 @@ enum Tick {
     /// Look again for networks and devices.
     Rescan,
     Stats,
+    /// A second less for what is being tried.
+    Trial,
     /// Something of the look is different; the transition may need another turn.
     Settle,
 }
@@ -45,7 +47,11 @@ enum Grab {
     Press(Place, Act, String),
     Slide(Slide, Rect, bool),
     Text(Field),
+    /// One of the screens, and where it was taken.
+    Screen(usize, f32, f32),
 }
+/// Seconds until a change to a screen is taken back.
+const TRIAL: u32 = 15;
 type Work = Box<dyn FnOnce() + Send>;
 
 /// Only for the settings.
@@ -188,6 +194,8 @@ fn start(r: Room) -> Result<()> {
             DispatchMessageW(&m);
         }
         win::visible(h, false);
+        // Whoever closes the window has not said yes.
+        screens::undo();
         if let Some(a) = APP.take() {
             a.keep();
         }
@@ -609,6 +617,16 @@ impl App {
                 win_tasks::End::Needed => self.say(&tr("Windows cannot run without {}").replace("{}", &name)),
             },
             News::Facts(f) => st.desk.facts = *f,
+            News::Screens(all) => {
+                // While one is in the hand the picture stays as it is.
+                if st.desk.carry.is_none() {
+                    st.desk.screens = all;
+                }
+            }
+            News::Trying => {
+                st.desk.trial = Some(TRIAL);
+                self.after(Tick::Trial, 1000);
+            }
             News::Refused => {
                 self.say(tr("Windows did not allow it"));
                 self.look_again();
@@ -619,6 +637,77 @@ impl App {
     fn look_again(&self) {
         let link = self.link.clone();
         let _ = self.work.send(Box::new(move || link.send(Msg::Desk(News::Facts(Box::new(facts()))))));
+    }
+    /// What there is to see, and how bright it is.
+    fn look_at_screens(&self) {
+        let link = self.link.clone();
+        let _ = self.work.send(Box::new(move || link.send(Msg::Desk(News::Screens(screens::all())))));
+        if let Some(to) = &self.to {
+            let _ = to.light.send(power::Cmd::Refresh);
+        }
+    }
+    /// Change something about the screens, and see what came of it. What is only tried asks whether to stay.
+    fn change_screens(&mut self, tried: bool, f: impl FnOnce() -> bool + Send + 'static) {
+        let link = self.link.clone();
+        let _ = self.work.send(Box::new(move || {
+            let ok = f();
+            link.send(Msg::Desk(match (ok, tried) {
+                (false, _) => News::Refused,
+                (true, true) => News::Trying,
+                (true, false) => News::Screens(screens::all()),
+            }));
+        }));
+        self.look_at_screens();
+    }
+    fn screen(&self) -> Option<screens::Shown> {
+        let d = &self.st.desk;
+        d.screens.screens.get(display::chosen(d)).cloned()
+    }
+    /// The same screen, but larger, faster or turned.
+    fn try_mode(&mut self, w: u32, h: u32, hz: u32, turn: u32) {
+        let Some(s) = self.screen() else { return };
+        if (w as i32, h as i32, hz, turn) != (s.at.w, s.at.h, s.hz, s.turn) {
+            self.change_screens(true, move || screens::try_mode(&s.name, w, h, hz, turn));
+        }
+    }
+    fn end_trial(&mut self, keep: bool) {
+        if self.st.desk.trial.take().is_some() {
+            self.cancel(Tick::Trial);
+            self.change_screens(false, if keep { screens::keep } else { screens::undo });
+        }
+    }
+    /// They stand somewhere else now.
+    fn arrange(&mut self, to: Vec<smooth_core::screens::Spot>) {
+        let all = &mut self.st.desk.screens.screens;
+        if all.iter().map(|s| s.at).eq(to.iter().copied()) {
+            return;
+        }
+        for (s, at) in all.iter_mut().zip(&to) {
+            (s.at, s.main) = (*at, (at.x, at.y) == (0, 0));
+        }
+        let v: Vec<_> = all.iter().map(|s| (s.name.clone(), s.at.x, s.at.y)).collect();
+        self.change_screens(false, move || screens::arrange(&v));
+    }
+    /// Let go of a screen in the picture.
+    fn drop_screen(&mut self) {
+        let Some((i, dx, dy)) = self.st.desk.carry.take() else { return };
+        self.dirty = true;
+        let Some(k) = self.stage_scale() else { return };
+        let mut v = display::spots(&self.st.desk);
+        let main = self.st.desk.screens.screens.iter().position(|s| s.main).unwrap_or(0);
+        if let Some(s) = v.get_mut(i) {
+            (s.x, s.y) = (s.x + (dx / k) as i32, s.y + (dy / k) as i32);
+            self.arrange(smooth_core::screens::settle(&v, i, main));
+        }
+    }
+    /// How much smaller the screens are in the picture than they are.
+    fn stage_scale(&self) -> Option<f32> {
+        let d = &self.st.desk;
+        let s = d.screens.screens.first()?;
+        let page = &self.surface.as_ref()?.page;
+        let shown = page.order().into_iter().filter(|p| matches!(page.spot(*p).map(|s| &s.act), Some(Act::Desk(Do::Screen(0))))).find_map(|p| page.place(p))?;
+        // The gap between two of them is not a part of either.
+        Some((shown.w + 4.0) / s.at.w.max(1) as f32)
     }
     /// Something that Windows may refuse.
     fn change(&self, f: impl FnOnce() -> bool + Send + 'static) {
@@ -635,6 +724,13 @@ impl App {
             Tick::Toast => self.st.desk.toast = None,
             Tick::Sure => self.st.desk.sure = None,
             Tick::Rescan | Tick::Stats => self.demand(),
+            Tick::Trial => match self.st.desk.trial {
+                Some(n) if n > 1 => {
+                    self.st.desk.trial = Some(n - 1);
+                    self.after(Tick::Trial, 1000);
+                }
+                _ => self.end_trial(false),
+            },
             Tick::Settle => {}
         }
     }
@@ -661,6 +757,7 @@ impl App {
                 let _ = to.net.send(net::Cmd::Devices);
                 self.after(Tick::Rescan, 10_000);
             }
+            Topic::Display => self.look_at_screens(),
             Topic::System => {
                 let _ = to.stats.send(jobs::StatsAsk { disks: true, disk_activity: false, top: None });
                 self.after(Tick::Stats, 3000);
@@ -732,6 +829,8 @@ impl App {
             Ev::Release(_, b, x, y) => self.release(b, x, y),
             Ev::Lost => {
                 if !win::captured() {
+                    // Something came in between. A screen in the hand goes back to its place.
+                    self.st.desk.carry = None;
                     self.let_go();
                 }
             }
@@ -769,7 +868,12 @@ impl App {
                 }
                 self.new_look();
             }
-            Ev::Display => self.new_look(),
+            Ev::Display => {
+                self.new_look();
+                if self.room == Room::Prefs(Topic::Display) {
+                    self.look_at_screens();
+                }
+            }
             Ev::Ask(_, id, a) => self.asked(id, a),
             _ => {}
         }
@@ -832,7 +936,7 @@ impl App {
         })
     }
     fn moved(&mut self) {
-        let Some((x, _)) = self.pointer else { return self.point() };
+        let Some((x, y)) = self.pointer else { return self.point() };
         match &self.grab {
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
@@ -843,6 +947,14 @@ impl App {
                 self.caret_to(f, x, true);
             }
             Grab::Press(..) => {}
+            Grab::Screen(i, x0, y0) => {
+                let (dx, dy) = (x - x0, y - y0);
+                // A hand is never quite still.
+                if self.st.desk.carry.is_some() || dx.hypot(dy) > 5.0 {
+                    self.st.desk.carry = Some((*i, dx, dy));
+                    self.dirty = true;
+                }
+            }
             Grab::None => {
                 self.point();
                 let text = self.hover.and_then(|p| self.surface.as_ref()?.page.spot(p)).is_some_and(|s| matches!(s.act, Act::Field(_)));
@@ -885,6 +997,15 @@ impl App {
                 self.caret_to(f, at.0, win::held(VK_SHIFT));
                 Grab::Text(f)
             }
+            Act::Desk(Do::Screen(i)) => {
+                self.act(Act::Desk(Do::Screen(i)));
+                let d = &self.st.desk.screens;
+                // Those that show the same cannot stand somewhere else.
+                if d.screens.len() < 2 || d.together != screens::Together::Extend {
+                    return;
+                }
+                Grab::Screen(i, at.0, at.1)
+            }
             act => {
                 let from = self.surface.as_ref().map_or((0.0, 0.0), |s| (at.0 - s.rect.x, at.1 - s.rect.y));
                 self.with(|cx, s| s.page.press(cx, p, Some(from)));
@@ -897,6 +1018,7 @@ impl App {
             Grab::Press(p, ..) => {
                 self.with(|cx, s| s.page.press(cx, p, None));
             }
+            Grab::Screen(..) => self.drop_screen(),
             // From now on Windows knows better again.
             Grab::Slide(Slide::Volume | Slide::App(_), ..) => {
                 if let Some(to) = &self.to {
@@ -1065,7 +1187,15 @@ impl App {
                 return;
             }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            VK_ESCAPE if self.st.desk.trial.is_some() => return self.end_trial(false),
+            VK_RETURN if self.st.desk.trial.is_some() && self.focus.is_none() => return self.end_trial(true),
             VK_ESCAPE => {
+                // Whatever is in the hand goes back to its place.
+                if self.st.desk.carry.take().is_some() {
+                    self.grab = Grab::None;
+                    self.dirty = true;
+                    return;
+                }
                 if self.st.field == Some(Field::WifiPassword) {
                     return self.set_field(None);
                 }
@@ -1288,6 +1418,50 @@ impl App {
                     util::run(&system32(exe), "", false);
                 });
             }
+
+            Do::Screen(i) => {
+                if let Some(s) = self.st.desk.screens.screens.get(i) {
+                    self.st.desk.screen = s.name.clone();
+                }
+            }
+            Do::Identify => screens::identify(self.st.desk.screens.screens.iter().map(|s| s.name.clone()).collect()),
+            Do::Main => {
+                let v = display::spots(&self.st.desk);
+                self.arrange(smooth_core::screens::from(&v, display::chosen(&self.st.desk)));
+            }
+            Do::Size(w, h) => {
+                let Some(s) = self.screen() else { return };
+                // As fast as it is now, or else as fast as it can.
+                let v = display::rates(&s, w, h);
+                let Some(hz) = v.iter().find(|r| **r == s.hz).or(v.first()) else { return };
+                self.try_mode(w, h, *hz, s.turn);
+            }
+            Do::Rate(hz) => {
+                let Some(s) = self.screen() else { return };
+                self.try_mode(s.at.w as u32, s.at.h as u32, hz, s.turn);
+            }
+            Do::Turn(t) => {
+                let Some(s) = self.screen() else { return };
+                let (w, h) = (s.at.w as u32, s.at.h as u32);
+                let (w, h) = if t % 2 == s.turn % 2 { (w, h) } else { (h, w) };
+                self.try_mode(w, h, s.hz, t);
+            }
+            Do::Scale(p) => {
+                let Some(s) = self.screen().filter(|s| s.scale != p) else { return };
+                self.change_screens(false, move || screens::set_scale(&s.name, p));
+            }
+            Do::Hdr(on) => {
+                let Some(s) = self.screen() else { return };
+                self.change_screens(false, move || screens::set_hdr(&s.name, on));
+            }
+            Do::Together(t) => {
+                let Some(s) = self.screen() else { return };
+                if t != self.st.desk.screens.together {
+                    self.change_screens(true, move || screens::try_together(t, &s.name));
+                }
+            }
+            Do::Keep => self.end_trial(true),
+            Do::Undo => self.end_trial(false),
 
             Do::Sort(by) => {
                 self.st.desk.by = by;

@@ -10,12 +10,13 @@ use smooth_platform::prefs::{Aid, Waits, SPEEDS};
 const SIDE: f32 = 153.0;
 const NAV: f32 = 36.0;
 /// Room for the highlight around what stands in the scrolled part.
-const AIR: f32 = 12.0;
+pub(super) const AIR: f32 = 12.0;
 const BUTTON: f32 = 32.0;
 
 fn topic(t: Topic) -> (char, &'static str) {
     match t {
         Topic::Look => (g::BRUSH, tr("Look")),
+        Topic::Display => (g::SCREEN, tr("Display")),
         Topic::System => (super::glyph::LAPTOP, tr("System")),
         Topic::Bluetooth => (g::BLUETOOTH, "Bluetooth"),
         Topic::Internet => (g::GLOBE, tr("Internet")),
@@ -32,13 +33,16 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
             (g::BRUSH, tr("Colours"), "ms-settings:personalization-colors"),
             (g::PICTURE, tr("Themes"), "ms-settings:themes"),
             (g::LOCK, tr("Lock screen"), "ms-settings:lockscreen"),
-            (g::NIGHT, tr("Night light"), "ms-settings:nightlight"),
             (g::TEXT, tr("Fonts"), "ms-settings:fonts"),
             (g::APPS, tr("Taskbar"), "ms-settings:taskbar"),
         ],
+        Topic::Display => vec![
+            (g::NIGHT, tr("Night light"), "ms-settings:nightlight"),
+            (g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics"),
+            (g::SPEED, tr("Advanced display"), "ms-settings:display-advanced"),
+        ],
         Topic::System => vec![
             (g::RESTART, tr("Windows Update"), "ms-settings:windowsupdate"),
-            (g::SCREEN, tr("Display"), "ms-settings:display"),
             (g::DISK, tr("Storage"), "ms-settings:storagesense"),
             (g::POWER, tr("Power and sleep"), "ms-settings:powersleep"),
             (g::SHIELD, tr("Windows Security"), "windowsdefender:"),
@@ -92,7 +96,8 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
 fn here(t: Topic) -> Vec<&'static str> {
     match t {
         Topic::Look => vec![tr("Light"), tr("Dark"), tr("Follow the sun"), tr("Wallpaper"), tr("Transparent windows"), tr("Animations"), tr("File manager"), tr("Title bars"), tr("Task Manager")],
-        Topic::System => vec![tr("Power"), tr("Brightness"), tr("Screen off after"), tr("Sleep after"), tr("Disks"), tr("Memory"), tr("Processor")],
+        Topic::Display => vec![tr("Brightness"), tr("Resolution"), tr("Refresh rate"), tr("Scale"), tr("Orientation"), tr("Main screen"), tr("Several screens"), "HDR"],
+        Topic::System => vec![tr("Power"), tr("Screen off after"), tr("Sleep after"), tr("Disks"), tr("Memory"), tr("Processor")],
         Topic::Bluetooth => vec!["Bluetooth", tr("Mouse speed"), tr("Swap the mouse buttons"), tr("Lines per notch of the wheel")],
         Topic::Internet => vec![tr("Wi-Fi")],
         Topic::Sound => vec![tr("Volume"), tr("Play through")],
@@ -135,6 +140,7 @@ pub fn draw(ui: &mut Ui, t: Topic) {
     }
     let x = MARGIN + side + 10.0;
     let mut a = rect(x, TOP, area.w - x - 7.0, area.h - TOP - 8.0);
+    display::trial(ui, &mut a);
     toast(ui, &mut a);
     let mut l = List { ui, w: a.w - 2.0 * AIR, y: 0.0, dry: true };
     rows(&mut l, t);
@@ -151,28 +157,28 @@ pub fn body(ui: &mut Ui, t: Topic) {
 }
 
 /// Rows from top to bottom. A dry one only measures.
-struct List<'u, 'a, 'p> {
-    ui: &'u mut Ui<'a, 'p>,
-    w: f32,
-    y: f32,
+pub(super) struct List<'u, 'a, 'p> {
+    pub ui: &'u mut Ui<'a, 'p>,
+    pub w: f32,
+    pub y: f32,
     dry: bool,
 }
-type Pick = (String, bool, Act);
+pub(super) type Pick = (String, bool, Act);
 
 impl List<'_, '_, '_> {
-    fn take(&mut self, h: f32) -> Option<Rect> {
+    pub fn take(&mut self, h: f32) -> Option<Rect> {
         let r = rect(AIR, self.y, self.w, h);
         self.y += h;
         (!self.dry).then_some(r)
     }
-    fn section(&mut self, s: &str) {
+    pub fn section(&mut self, s: &str) {
         self.y += if self.y > 0.0 { 12.0 } else { 4.0 };
         if let Some(r) = self.take(30.0) {
             self.ui.text(s, r, 13.0, 400, self.ui.c.dim);
         }
     }
     /// The whole row, once its picture and its text are there. `ctl`: how much of it the control needs.
-    fn row(&mut self, icon: IconRef, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+    pub fn row(&mut self, icon: IconRef, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         let r = self.take(if sub.is_empty() { 42.0 } else { 52.0 })?;
         let c = self.ui.c;
         match icon {
@@ -188,7 +194,7 @@ impl List<'_, '_, '_> {
         }
         Some(r)
     }
-    fn switch(&mut self, gl: char, title: &str, sub: &str, on: bool, act: Act) {
+    pub fn switch(&mut self, gl: char, title: &str, sub: &str, on: bool, act: Act) {
         self.switch_of(IconRef::Glyph(gl), title, sub, on, act);
     }
     fn switch_of(&mut self, i: IconRef, title: &str, sub: &str, on: bool, act: Act) {
@@ -207,7 +213,7 @@ impl List<'_, '_, '_> {
         self.ui.segments(rect(r.right() - w, r.cy() - 17.0, w, 34.0), items);
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
-    fn slider(&mut self, gl: char, title: &str, v: f32, s: Slide) {
+    pub fn slider(&mut self, gl: char, title: &str, v: f32, s: Slide) {
         let w = self.w * 0.42;
         if let Some(r) = self.row(IconRef::Glyph(gl), title, "", w + 50.0) {
             self.ui.slider(rect(r.right() - w, r.cy() - 13.0, w, 26.0), v, None, title, s);
@@ -215,14 +221,14 @@ impl List<'_, '_, '_> {
             self.ui.right(&percent((v * 100.0).round() as u32), rect(r.right() - w - 58.0, r.y, 46.0, r.h), 12.5, 400, c.dim);
         }
     }
-    fn button(&mut self, i: IconRef, title: &str, sub: &str, label: &str, kind: Kind, act: Act) {
+    pub fn button(&mut self, i: IconRef, title: &str, sub: &str, label: &str, kind: Kind, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600).ceil() + 30.0;
         if let Some(r) = self.row(i, title, sub, w) {
             self.ui.button(rect(r.right() - w, r.cy() - BUTTON / 2.0, w, BUTTON), None, label, kind, act).detail = title.into();
         }
     }
     /// One of several, marked when it is the one.
-    fn one_of(&mut self, gl: char, title: &str, sub: &str, on: bool, act: Act) {
+    pub fn one_of(&mut self, gl: char, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.row(IconRef::Glyph(gl), title, sub, 24.0) {
             let c = self.ui.c;
             if on {
@@ -231,13 +237,48 @@ impl List<'_, '_, '_> {
             self.ui.spot(r.inset(-10.0, 1.0), title, 11.0, act).role = Role::Radio(on);
         }
     }
+    /// What it is now; pressed, what else it could be.
+    pub fn choose(&mut self, key: &str, gl: char, title: &str, sub: &str, now: &str, items: &[Pick]) {
+        let open = self.ui.st.desk.open.contains(key);
+        let w = self.ui.p.measure(now, 13.0, 400).ceil() + 26.0;
+        // With nothing to choose from it only says so.
+        let some = items.len() > 1;
+        if let Some(r) = self.row(IconRef::Glyph(gl), title, sub, w) {
+            let c = self.ui.c;
+            self.ui.right(now, rect(r.right() - w, r.y, w - 24.0, r.h), 13.0, 400, c.dim);
+            if some {
+                self.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 18.0, r.y, 18.0, r.h), 11.0, c.dim);
+                self.ui.spot(r.inset(-10.0, 1.0), title, 11.0, Act::Desk(Do::Unfold(key.into()))).detail = now.into();
+            }
+        }
+        if !open || !some {
+            return;
+        }
+        let gap = 7.0;
+        let room = self.w - 31.0;
+        let most = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max).ceil() + 24.0;
+        let across = (((room + gap) / (most + gap)).floor().max(1.0) as usize).min(8);
+        let wide = ((room + gap) / across as f32 - gap).min(most.max(104.0));
+        for some in items.chunks(across) {
+            let Some(r) = self.take(32.0 + gap) else { continue };
+            let c = self.ui.c;
+            for (n, (name, on, act)) in some.iter().enumerate() {
+                let b = rect(r.x + 31.0 + n as f32 * (wide + gap), r.y, wide, 32.0);
+                self.ui.p.fill(b, 10.0, if *on { c.accent } else { c.card });
+                self.ui.center(name, b.inset(6.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { c.on_accent } else { c.text });
+                let s = self.ui.spot(b, name, 10.0, act.clone());
+                (s.role, s.detail) = (Role::Radio(*on), title.into());
+            }
+        }
+        self.y += 5.0;
+    }
     /// The row is the button.
     fn whole(&mut self, gl: char, title: &str, act: Act) {
         if let Some(r) = self.row(IconRef::Glyph(gl), title, "", 0.0) {
             self.ui.spot(r.inset(-10.0, 1.0), title, 11.0, act);
         }
     }
-    fn note(&mut self, s: &str) {
+    pub fn note(&mut self, s: &str) {
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(self.w)).1;
         if let Some(r) = self.take(h + 12.0) {
             let c = self.ui.c;
@@ -289,6 +330,7 @@ fn rows(l: &mut List, t: Topic) {
             l.switch(g::STASH, tr("Transparent windows"), "", st.look.transparency, set(Do::Transparency(!st.look.transparency)));
             l.switch(g::BOLT, tr("Animations"), "", st.look.animations, set(Do::Animations(!st.look.animations)));
         }
+        Topic::Display => display::rows(l),
         Topic::System => {
             l.row(gl(super::glyph::LAPTOP), &f.about.name, &f.about.windows, 0.0);
             l.row(gl(g::CPU), tr("Processor"), &f.about.processor, 0.0);
@@ -316,10 +358,6 @@ fn rows(l: &mut List, t: Topic) {
                     tr("On battery")
                 };
                 l.row(gl(g::BATTERY[(b.percent / 10).min(10) as usize]), &percent(b.percent), how, 0.0);
-            }
-            for (n, s) in st.screens.iter().enumerate() {
-                let name = if st.screens.len() > 1 { format!("{} {}", tr("Brightness"), n + 1) } else { tr("Brightness").to_string() };
-                l.slider(g::SUN, &name, s.level, Slide::Brightness(s.monitor));
             }
             if let Some(m) = st.mode {
                 use smooth_platform::power::Mode::*;
@@ -652,4 +690,5 @@ pub fn demo_prefs(st: &mut State) {
         ..Default::default()
     };
     st.cfg.look.glass = Glass::Live;
+    display::demo(st);
 }
