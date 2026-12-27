@@ -30,6 +30,8 @@ pub const SHOW: u32 = WM_APP + 60;
 pub struct Who {
     pub class: PCWSTR,
     pub least: (f32, f32),
+    /// The app that its windows belong to on the taskbar.
+    pub app: &'static str,
     /// Takes care of everything that has happened.
     pub pump: fn(),
 }
@@ -74,7 +76,7 @@ pub struct Map {
     pub here: Option<String>,
 }
 thread_local! {
-    static WHO: Cell<Who> = const { Cell::new(Who { class: CLASS, least: LEAST, pump: || {} }) };
+    static WHO: Cell<Who> = const { Cell::new(Who { class: CLASS, least: LEAST, app: super::APP_ID, pump: || {} }) };
     pub static MAP: RefCell<Map> = RefCell::default();
     static MORE: RefCell<VecDeque<More>> = RefCell::default();
     static SHADE: Cell<(isize, i32)> = const { Cell::new((0, 0)) };
@@ -267,11 +269,8 @@ pub fn register(who: Who, icon: HICON) -> Result<()> {
     }
 }
 
-pub fn folder_icon() -> HICON {
-    let mut i = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
-    let _ = unsafe { SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | SHGSI_LARGEICON, &mut i) };
-    i.hIcon
-}
+/// The folder that stands for the file manager of Windows, in `imageres.dll`.
+pub const FOLDERS: i32 = -5325;
 /// An icon from a program of Windows. A negative number is the name it has in there.
 pub fn icon_from(file: &str, n: i32) -> HICON {
     let mut i = HICON::default();
@@ -306,6 +305,7 @@ pub fn window(title: &str, w: f32, h: f32, size: f32) -> Result<(isize, f32)> {
         let hi = GetModuleHandleW(None)?;
         let win = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, WHO.get().class, &HSTRING::from(title), WS_OVERLAPPEDWINDOW, x, y, w, h, None, None, Some(hi.into()), None)?;
         MAP.with_borrow_mut(|m| m.main = id(win));
+        let _ = smooth_platform::wins::belongs(id(win), WHO.get().app);
         flag(win, DWMWA_USE_HOSTBACKDROPBRUSH, 1);
         // The corners, the line around them and the shadow are ours.
         flag(win, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);

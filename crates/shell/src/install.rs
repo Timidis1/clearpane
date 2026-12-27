@@ -63,7 +63,7 @@ fn beside(name: &str) -> PathBuf {
 /// Name, option, id and icon of every program beside the shell.
 type Beside = (&'static str, &'static str, &'static str, (&'static str, i32));
 const BESIDE: [Beside; 3] = [
-    ("Files", "--files", crate::files::APP_ID, (r"%SystemRoot%\System32\imageres.dll", -3)),
+    ("Files", "--files", crate::files::APP_ID, (r"%SystemRoot%\System32\imageres.dll", crate::files::frame::FOLDERS)),
     ("Task Manager", "--tasks", crate::desk::IDS[0], (r"%SystemRoot%\System32\Taskmgr.exe", 0)),
     ("Settings", "--settings", crate::desk::IDS[1], (r"%SystemRoot%\System32\shell32.dll", -16826)),
 ];

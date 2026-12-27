@@ -25,6 +25,7 @@ pub mod places;
 pub mod power;
 pub mod prefs;
 pub mod privacy;
+pub mod screens;
 pub mod sqlite;
 pub mod stats;
 pub mod taskbar;

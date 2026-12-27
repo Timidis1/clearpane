@@ -118,6 +118,13 @@ fn made_of(path: &std::path::Path, m: &std::fs::Metadata) -> Option<Entry> {
 }
 
 pub(crate) fn item(path: &str) -> Result<IShellItem> {
+    // Somebody whose Videos are a whole disk gets that folder for the disk, unless it is asked for as one.
+    if path.len() == 3 && path.ends_with(":\\") {
+        let disk = HSTRING::from(format!("{}\\{path}", files::PC));
+        if let Ok(i) = unsafe { SHCreateItemFromParsingName(&disk, None::<&IBindCtx>) } {
+            return Ok(i);
+        }
+    }
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(path.replace('/', "\\")), None::<&IBindCtx>) }
 }
 /// What Windows calls a folder in the language of its user.
@@ -342,6 +349,15 @@ pub fn watch(dir: &str, changed: impl Fn() + Send + 'static) -> Option<Watch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_disk_is_called_what_windows_calls_it() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        for d in disks() {
+            let (name, letter) = (title(&d), &d[..2]);
+            assert!(name.len() > 3 && name.contains(letter), "{name}");
+            assert_eq!(unsafe { item(&d).unwrap().GetDisplayName(SIGDN_FILESYSPATH) }.map(take).unwrap(), d);
+        }
+    }
     #[test]
     fn a_folder_and_what_is_below_it() {
         let dir = std::env::temp_dir().join(format!("clearpane-list-{}", std::process::id()));

@@ -14,6 +14,9 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::StructuredStorage;
+#[cfg(test)]
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -96,6 +99,14 @@ fn on_taskbar(h: HWND) -> bool {
     }
 }
 
+/// Say which app a window belongs to. All of ours come from one program, so the taskbar could not tell them apart.
+pub fn belongs(h: isize, app: &str) -> Result<()> {
+    unsafe {
+        let s: IPropertyStore = SHGetPropertyStoreForWindow(hwnd(h))?;
+        s.SetValue(&PKEY_AppUserModel_ID, &StructuredStorage::PROPVARIANT::from(app))?;
+        s.Commit()
+    }
+}
 fn window_aumid(h: HWND) -> Option<String> {
     unsafe {
         let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
@@ -706,6 +717,17 @@ mod tests {
             assert!(icon(id(w)).is_some_and(|p| p.w > 0 && p.bgra.iter().any(|b| *b != 0)));
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
+        }
+    }
+    #[test]
+    fn a_window_says_which_app_it_belongs_to() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("app"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            assert_eq!(window_aumid(w), None);
+            belongs(id(w), "Some.App").unwrap();
+            assert_eq!(owner_of(w).aumid, "Some.App");
+            DestroyWindow(w).unwrap();
         }
     }
     #[test]

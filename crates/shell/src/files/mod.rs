@@ -481,7 +481,7 @@ impl App {
         let pump = || {
             pump();
         };
-        frame::register(frame::Who { class: frame::CLASS, least, pump }, frame::folder_icon())?;
+        frame::register(frame::Who { class: frame::CLASS, least, app: APP_ID, pump }, frame::icon_from(&crate::desk::system32("imageres.dll"), frame::FOLDERS))?;
         let (win, k) = frame::window(smooth_core::APP, manner.width.max(least.0), manner.height.max(least.1), cfg.general.size.factor())?;
         let (tx, rx) = std::sync::mpsc::channel();
         let link = Link::new(tx, win);
