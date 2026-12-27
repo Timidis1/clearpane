@@ -239,6 +239,8 @@ The seasons of the teams somebody follows are read every six hours, and tell whe
 that game is read (about 2 KB), every 30 seconds until it is over, and only while the bar or the panel can be seen (`App::demand`).
 Ranks and records come with the seasons, but only for games that are over. So with every season the next three games of each team are read once for theirs,
 and for soccer the table of each league instead. A result that comes in changes the records of the games to come; a table is read again with the seasons.
+The bar has room for one game (`sports::turns`). A live one has it to itself. Otherwise the games of today take turns with the very next one as soon as
+one of them is over; before that only the next one is there. Several change every 8 seconds, but not while somebody points at them.
 If something does not answer, the wait doubles up to half an hour. The logos are kept in the folder `logos`.
 
 ## Voice channels

@@ -345,17 +345,23 @@ fn to_come(g: &Game, now: i64) -> bool {
     // Of an open one only the day is right.
     g.phase == Phase::Before && if g.open { g.start > now - DAY } else { g.start > now - LATE }
 }
-/// The one game the bar has room for: a live one, or a result that is still news, or the next.
-pub fn main<'a>(games: &'a [Game], teams: &[Team], now: i64) -> Option<&'a Game> {
-    // The teams stand in the order somebody put them, so that decides between two live games.
-    let mine = || teams.iter().flat_map(|t| games.iter().filter(move |g| t.plays(g)));
-    let next = mine().filter(|g| to_come(g, now)).min_by_key(|g| g.start);
-    let news = || mine().filter(|g| g.phase == Phase::Over && (now - LATE..=now).contains(&g.start)).max_by_key(|g| g.start);
-    mine().find(|g| g.phase == Phase::Live).or_else(|| next.filter(|g| g.start < now + 3600)).or_else(news).or(next)
-}
-/// How many are live beside the one on the bar.
-pub fn others_live(games: &[Game], teams: &[Team]) -> usize {
-    games.iter().filter(|g| g.phase == Phase::Live && teams.iter().any(|t| t.plays(g))).count().saturating_sub(1)
+/// The games the bar shows in turn. What is live has it to itself. Otherwise, once a game of today is over, those of today and the
+/// very next one; before that only the next one.
+pub fn turns<'a>(games: &'a [Game], teams: &[Team], now: i64) -> Vec<&'a Game> {
+    let mine = || games.iter().filter(|g| teams.iter().any(|t| t.plays(g)));
+    let today = |g: &Game| Date::of(g.start).days() == Date::of(now).days();
+    let mut v: Vec<_> = mine().filter(|g| g.phase == Phase::Live).collect();
+    if v.is_empty() {
+        let next = mine().filter(|g| to_come(g, now)).min_by_key(|g| g.start);
+        // A game of the evening is still news after midnight.
+        v.extend(mine().filter(|g| g.phase == Phase::Over && (today(g) || (now - LATE..=now).contains(&g.start))));
+        if !v.is_empty() {
+            v.extend(mine().filter(|g| to_come(g, now) && today(g) && next.is_none_or(|n| n.id != g.id || n.league != g.league)));
+        }
+        v.extend(next);
+    }
+    v.sort_by_key(|g| (g.start, g.league.as_str(), g.id.as_str()));
+    v
 }
 /// Everything the panel lists: live games, then for each team the last result of the past days and the next two games.
 pub fn all<'a>(games: &'a [Game], teams: &[Team], now: i64) -> Vec<&'a Game> {
@@ -522,21 +528,34 @@ mod tests {
         assert_eq!(game_url(NHL, "401"), format!("{API}/hockey/nhl/scoreboard/401"));
     }
     #[test]
-    fn a_live_game_comes_first_then_what_is_near() {
+    fn the_bar_takes_turns() {
         let teams = [t("a"), t("b")];
-        let next = g("1", "a", "x", NOW + 5 * DAY, Phase::Before);
-        let soon = g("2", "b", "x", NOW + 1800, Phase::Before);
-        let over = g("3", "a", "x", NOW - 3 * 3600, Phase::Over);
-        let live = g("4", "x", "b", NOW - 3600, Phase::Live);
-        let other = g("5", "x", "y", NOW - 3600, Phase::Live);
-        let id = |v: &[&Game]| main(&v.iter().map(|g| (*g).clone()).collect::<Vec<_>>(), &teams, NOW).map(|g| g.id.clone());
-        assert_eq!(id(&[&next, &soon, &over, &live, &other]).as_deref(), Some("4"));
-        assert_eq!(id(&[&next, &soon, &over]).as_deref(), Some("2"));
-        assert_eq!(id(&[&next, &over]).as_deref(), Some("3"));
-        assert_eq!(id(&[&next]).as_deref(), Some("1"));
-        assert_eq!(id(&[&other]), None);
-        // Yesterday's result is no news any more.
-        assert_eq!(id(&[&g("6", "a", "x", NOW - DAY, Phase::Over)]), None);
+        // Noon, so that a few hours either way are the same day.
+        let noon = Date::of(NOW).at(12 * 60);
+        let h = |id: &str, team: &str, hours: i64, phase| g(id, team, "x", noon + hours * 3600, phase);
+        let ids = |v: &[Game], now: i64| turns(v, &teams, now).iter().map(|g| g.id.clone()).collect::<Vec<_>>().join(" ");
+        let (over, over2) = (h("1", "a", -5, Phase::Over), h("2", "b", -4, Phase::Over));
+        let (live, live2) = (h("3", "a", -1, Phase::Live), h("4", "b", -2, Phase::Live));
+        let (soon, late) = (h("5", "a", 2, Phase::Before), h("6", "b", 5, Phase::Before));
+        let (tomorrow, after) = (h("7", "a", 26, Phase::Before), h("8", "b", 27, Phase::Before));
+        let old = h("0", "a", -30, Phase::Over);
+        let all = |v: &[&Game]| v.iter().map(|g| (*g).clone()).collect::<Vec<_>>();
+        // What is live has the bar to itself, and shares it only with what is live too.
+        assert_eq!(ids(&all(&[&old, &over, &live, &soon, &tomorrow]), noon), "3");
+        assert_eq!(ids(&all(&[&over, &live, &live2, &soon]), noon), "4 3");
+        // Nothing has been played today: only the next one, however many follow.
+        assert_eq!(ids(&all(&[&old, &soon, &late, &tomorrow]), noon), "5");
+        assert_eq!(ids(&all(&[&old, &tomorrow, &after]), noon), "7");
+        // Between two games of a day, and after the last one.
+        assert_eq!(ids(&all(&[&old, &over, &soon, &late, &tomorrow]), noon), "1 5 6");
+        assert_eq!(ids(&all(&[&old, &over, &over2, &tomorrow, &after]), noon), "1 2 7");
+        assert_eq!(ids(&all(&[&over, &over2]), noon), "1 2");
+        // Half an hour after midnight the evening is not forgotten, in the morning it is.
+        let evening = [h("9", "a", 9, Phase::Over), h("10", "b", 30, Phase::Before)];
+        assert_eq!(ids(&evening, noon + 12 * 3600 + 1800), "9 10");
+        assert_eq!(ids(&evening, noon + 20 * 3600), "10");
+        // One that was called off is not played, and those of others do not count.
+        assert_eq!(ids(&[h("11", "a", -2, Phase::Postponed), g("12", "x", "y", noon, Phase::Live)], noon), "");
     }
     #[test]
     fn asks_often_only_during_a_game() {
