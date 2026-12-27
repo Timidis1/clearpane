@@ -422,7 +422,6 @@ For how long = Длительность показа
 Offer login codes = Предлагать коды входа
 A code from a message is one click from the clipboard = Код из сообщения можно скопировать одним нажатием
 Windows shows its own banners too = Windows тоже показывает свои уведомления
-You can switch them off there = Их можно отключить в настройках Windows
 Taken over from Windows = Вместо действий Windows
 Windows key = Клавиша Windows
 Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Пуск, Win+1–9, Win+A, Win+N, Win+B, Win+S

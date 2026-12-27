@@ -219,6 +219,20 @@ pub fn front(h: isize) {
     crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
 }
 
+/// Whether it stays above ordinary windows.
+pub fn on_top(h: isize) -> bool {
+    unsafe { GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+/// Make it an ordinary window again, above the others of its kind.
+pub fn ordinary(h: isize) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+pub fn desktop_in_front() -> bool {
+    matches!(class(hwnd(foreground())).as_str(), "Progman" | "WorkerW")
+}
+
 /// Let whoever wants to come to the front, as far as this is ours to give.
 pub fn let_forward() {
     unsafe {
@@ -533,6 +547,8 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+    /// Windows is about to show a notification.
+    Banner,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
 }
@@ -558,6 +574,11 @@ pub fn watch(post: Post<Change>) {
         if matches!(ev, EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED | EVENT_SYSTEM_MINIMIZEEND) {
             crate::frames::shown(h);
         }
+        match ev {
+            EVENT_OBJECT_UNCLOAKED if class(h) == crate::banners::CLASS && crate::banners::shown(h) => tell(Change::Banner),
+            EVENT_OBJECT_CLOAKED => crate::banners::gone(h),
+            _ => {}
+        }
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
@@ -577,6 +598,11 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     "CabinetWClass" => return crate::cabinet::shown(h),
+                    // Windows shows it again before it says that there is news.
+                    crate::banners::CLASS => {
+                        crate::banners::shown(h);
+                        return;
+                    }
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,
                 }

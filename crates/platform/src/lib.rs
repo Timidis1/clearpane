@@ -5,6 +5,7 @@
 pub mod agents;
 pub mod apps;
 pub mod audio;
+pub mod banners;
 pub mod cabinet;
 pub mod clipboard;
 pub mod desktop;

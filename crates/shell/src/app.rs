@@ -201,6 +201,7 @@ pub struct App {
     pub before: isize,
     /// Whoever knows what other programs have added to the menu that is open.
     pub extras: Option<os::extras::Extras>,
+    marks: smooth_core::marks::Marks,
     /// Somebody has asked for them already.
     want_extras: bool,
     active: bool,
@@ -318,6 +319,7 @@ impl App {
             soft: false,
             before: 0,
             extras: None,
+            marks: Default::default(),
             want_extras: false,
             passing: None,
             active: false,
@@ -1022,6 +1024,8 @@ impl App {
                 // By then Windows has put everything in order, the way it sees it.
                 self.after(Tick::Look, 150);
             }
+            // Ours is to be there as soon as the one of Windows would have been.
+            Msg::Windows(wins::Change::Banner) => self.to.notes(notify::Cmd::Look),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
@@ -1557,6 +1561,14 @@ impl App {
         if self.game {
             return;
         }
+        if !self.run.trial && !self.run.hands_off {
+            let desk = wins::desktop_in_front() || self.desktop_open();
+            // From the lowest up, so that they keep their order.
+            let all: Vec<_> = self.st.wins.iter().rev().map(|w| (w.hwnd, wins::on_top(w.hwnd))).collect();
+            for h in self.marks.look(Instant::now(), desk, &all) {
+                wins::ordinary(h);
+            }
+        }
         for s in &self.screens {
             // A tray app's own popup must be free to appear over Quick settings.
             if win::buried(s.input) && !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
@@ -1620,6 +1632,7 @@ impl App {
         }
         self.aside();
         self.surface();
+        self.banners();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -1917,6 +1930,12 @@ impl App {
             }
         }
     }
+    /// Every notification is shown once: by us where we can, or else by Windows.
+    fn banners(&self) {
+        let a = &self.st.cfg.alerts;
+        let ours = a.in_pill && !a.windows_too && !self.game && !self.st.notes_denied && self.to.notes.is_some();
+        os::banners::hide(ours && !self.run.trial && !self.run.hands_off);
+    }
     fn desktop_open(&self) -> bool {
         matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Desktop(_))))
     }
@@ -1994,6 +2013,10 @@ impl App {
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
+                    if n.waits && !self.st.cfg.alerts.windows_too {
+                        os::banners::need();
+                        continue;
+                    }
                     self.toast(n);
                 }
             }
@@ -2034,7 +2057,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, waits: false };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2120,7 +2143,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, waits: false });
                 }
             }
         }
@@ -2389,6 +2412,7 @@ impl App {
         tray::stop();
         self.screens.clear();
         if !self.run.trial && !self.run.hands_off {
+            os::banners::hide(false);
             os::cabinet::ON.store(false, Relaxed);
             crate::folders::give_back();
             os::frames::set(None);

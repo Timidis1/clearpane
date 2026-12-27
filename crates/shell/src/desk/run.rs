@@ -169,7 +169,7 @@ fn start(r: Room) -> Result<()> {
         let quiet = std::env::var_os("SMOOTH_TEST").is_some();
         let _ = ShowWindow(util::hwnd(h), if quiet { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL });
         if !quiet {
-            util::insist(util::hwnd(h));
+            util::foreground(util::hwnd(h));
         }
         loop {
             let next = pump();
@@ -695,7 +695,7 @@ impl App {
                     if IsIconic(h).as_bool() {
                         let _ = ShowWindow(h, SW_RESTORE);
                     }
-                    util::insist(h);
+                    util::foreground(h);
                 }
                 if let Some(t) = n.checked_sub(1).and_then(|n| Topic::ALL.get(n)) {
                     self.act(Act::Desk(Do::Go(*t)));

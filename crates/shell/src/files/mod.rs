@@ -306,7 +306,7 @@ fn start(path: &str) -> Result<()> {
         let how = if quiet { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL };
         let _ = ShowWindow(util::hwnd(screen), if zoomed { SW_SHOWMAXIMIZED } else { how });
         if !quiet {
-            util::insist(util::hwnd(screen));
+            util::foreground(util::hwnd(screen));
         }
         loop {
             let next = pump();

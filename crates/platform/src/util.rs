@@ -316,30 +316,6 @@ pub fn foreground(w: HWND) {
     }
 }
 
-/// The same for a window that was just asked for. While the keys that asked are still being let go of, Windows may refuse,
-/// and the window would open behind the others.
-pub fn insist(w: HWND) {
-    foreground(w);
-    let w = id(w);
-    thread("front", move || unsafe {
-        for n in 0..8 {
-            std::thread::sleep(std::time::Duration::from_millis(40));
-            if id(GetForegroundWindow()) == w || !IsWindow(Some(hwnd(w))).as_bool() {
-                return;
-            }
-            if n % 2 == 0 {
-                SwitchToThisWindow(hwnd(w), true);
-            } else {
-                foreground(hwnd(w));
-            }
-        }
-        // Seen at least, even if the keyboard stays where it is.
-        for above in [HWND_TOPMOST, HWND_NOTOPMOST] {
-            let _ = SetWindowPos(hwnd(w), Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-    });
-}
-
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

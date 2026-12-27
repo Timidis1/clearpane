@@ -13,6 +13,7 @@ pub mod i18n;
 pub mod ics;
 pub mod layout;
 pub mod looks;
+pub mod marks;
 pub mod procs;
 pub mod quickadd;
 pub mod release;
