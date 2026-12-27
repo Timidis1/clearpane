@@ -183,6 +183,10 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// What comes along behind something on the pointer, close enough to belong to it.
+    pub fn trail(&self) -> Option<Spring> {
+        self.spring(90.0, 1.0)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }

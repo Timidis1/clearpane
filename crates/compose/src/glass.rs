@@ -133,6 +133,7 @@ pub struct Glass {
     pub above: ContainerVisual,
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
+    shade: Cell<f32>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
@@ -209,6 +210,7 @@ impl Glass {
             above,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
+            shade: Cell::new(1.0),
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
@@ -296,6 +298,13 @@ impl Glass {
     /// Without a shadow, for glass that fills its window.
     pub fn bare(&self) -> Result<()> {
         self.shadow.SetIsVisible(false)
+    }
+    /// How dark the shadow is. Where several pieces lie on each other, all of theirs together would be black.
+    pub fn shade(&self, dark: f32, time: Duration) -> Result<()> {
+        if self.shade.replace(dark) == dark {
+            return Ok(());
+        }
+        fade(&self.shadow, None, dark, time, Duration::ZERO)
     }
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };

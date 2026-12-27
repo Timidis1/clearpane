@@ -1,9 +1,9 @@
 //! Where the islands of one screen go.
 use crate::state::State;
 use crate::ui::Ctx;
-use crate::views::bar;
+use crate::views::{bar, cards};
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Corner, Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row_around, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -106,6 +106,34 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// How far the cards stay from the sides of the screen, how much of one behind another looks out, and how much
+/// narrower it is on each side.
+const AWAY: f32 = 12.0;
+const PEEK: f32 = 9.0;
+const NARROW: f32 = 15.0;
+/// The `n` cards at a side of the screen, the front one first. `fan`: next to each other instead of behind it. `bar`: what is at the edge of the bar.
+pub fn cards(st: &State, ctx: Ctx, to: Corner, n: usize, fan: bool, bar: &[Rect]) -> Vec<Rect> {
+    let (w, h) = (cards::SIZE.0.min(ctx.w - 2.0 * AWAY), cards::SIZE.1);
+    let x = (AWAY + (ctx.w - w - 2.0 * AWAY) * to.along()).round();
+    let mut edge = AWAY;
+    if to.top() == (st.cfg.bar.edge == Edge::Top) {
+        // Clear of the bar, and of a panel that has grown out of it, if there is that much room.
+        let reach = |r: &Rect| if to.top() { r.bottom() } else { ctx.h - r.y };
+        let over = bar.iter().filter(|r| r.x < x + w && r.right() > x).map(reach).fold(STRIP, f32::max);
+        let all = h + (n.max(1) - 1) as f32 * (h + GAP);
+        edge = (over + GAP).min(ctx.h - AWAY - all).max(AWAY);
+    }
+    pile(to, (x, if to.top() { edge } else { ctx.h - edge - h }), w, n, fan)
+}
+/// The same, with the front one at a given place.
+pub fn pile(to: Corner, at: (f32, f32), w: f32, n: usize, fan: bool) -> Vec<Rect> {
+    let h = cards::SIZE.1;
+    let place = |i: usize| {
+        let (away, narrow) = if fan { (i as f32 * (h + GAP), 0.0) } else { (i.min(2) as f32 * PEEK, i.min(2) as f32 * NARROW) };
+        rect(at.0 + narrow, at.1 + if to.top() { away } else { -away }, w - 2.0 * narrow, h)
+    };
+    (0..n).map(place).collect()
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -120,6 +148,26 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn cards_stay_on_the_screen_and_clear_of_the_bar() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            let bar = if edge == Edge::Top { rect(600.0, 8.0, 720.0, 46.0) } else { rect(600.0, 1026.0, 720.0, 46.0) };
+            for to in Corner::ALL.iter().copied().skip(1) {
+                for fan in [false, true] {
+                    let all = super::cards(&st, ctx, to, 4, fan, &[bar]);
+                    assert!(all.iter().all(|r| r.x >= 0.0 && r.right() <= ctx.w && r.y >= 0.0 && r.bottom() <= ctx.h));
+                    assert!(all.iter().all(|r| r.bottom() <= bar.y || r.y >= bar.bottom()), "{to:?} {edge:?}");
+                    let (a, b) = (all[0], all[1]);
+                    assert_eq!(b.y > a.y, to.top());
+                    assert_eq!((b.y - a.y).abs() > a.h, fan);
+                }
+            }
+        }
+        let right = super::cards(&st, ctx, Corner::BottomRight, 1, false, &[])[0];
+        assert_eq!((right.right(), right.bottom()), (1908.0, 1068.0));
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

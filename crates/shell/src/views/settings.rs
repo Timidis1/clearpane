@@ -219,6 +219,18 @@ macro_rules! picks {
     };
 }
 
+pub fn corner_name(c: Corner) -> &'static str {
+    match c {
+        Corner::Pill => tr("In the pill"),
+        Corner::TopLeft => tr("Top left"),
+        Corner::Top => tr("Top middle"),
+        Corner::TopRight => tr("Top right"),
+        Corner::BottomLeft => tr("Bottom left"),
+        Corner::Bottom => tr("Bottom middle"),
+        Corner::BottomRight => tr("Bottom right"),
+    }
+}
+
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -365,7 +377,10 @@ fn rows(l: &mut List, p: Page) {
         Page::Alerts => {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle(tr("Show notifications"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle(tr("Show new songs"), "", cfg.alerts.songs, |c| c.alerts.songs ^= true);
+            let widest = Corner::ALL.iter().map(|c| l.ui.p.measure(corner_name(*c), 13.0, 600)).fold(0.0, f32::max);
+            l.select(tr("Where they pop up"), tr("Or drag one to where you want it"), corner_name(cfg.alerts.place), widest, Menu::Corner);
             l.toggle(tr("Windows shows its own banners too"), "", cfg.alerts.windows_too, |c| c.alerts.windows_too ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);

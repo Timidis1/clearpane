@@ -4,6 +4,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::Corner;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -123,6 +124,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
+        Menu::Corner => Corner::ALL
+            .iter()
+            .map(|to| {
+                let to = *to;
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.alerts.place = to));
+                i(if st.cfg.alerts.place == to { g::CHECK } else { NONE }, super::settings::corner_name(to), act)
+            })
+            .collect(),
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),

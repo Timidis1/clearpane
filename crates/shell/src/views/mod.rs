@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod cards;
 pub mod clips;
 pub mod home;
 pub mod menu;
@@ -44,6 +45,8 @@ pub mod topic {
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
     pub const SPORTS: u32 = 1 << 25;
+    /// Where the cards are, but nothing on them.
+    pub const CARDS: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -68,6 +71,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
+        What::Card(k) => st.cards.get(*k).map_or(String::new(), |c| cards::name(st, c.1)),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -102,6 +106,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Card(_) => NOTES | MEDIA | ICONS,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
         What::Desk(_) => ALL,
     }
@@ -142,12 +147,13 @@ pub fn key(st: &State, w: &What) -> Key {
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-                Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+                Pill::Toast | Pill::Song => st.cards.front().map_or(String::new(), |c| card(st, c.key)),
                 p => format!("{p:?}"),
             },
             String::new(),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Card(k) => (card(st, *k), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
@@ -159,6 +165,15 @@ pub fn key(st: &State, w: &What) -> Key {
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
+}
+
+/// What is on a card, or that nothing of it can be seen.
+fn card(st: &State, key: u16) -> String {
+    match cards::seen(st, key) {
+        Some(Popup::Note(t)) => format!("c{key}{}{}", t.note.id, t.note.title),
+        Some(Popup::Song) => format!("n{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+        None => String::new(),
+    }
 }
 
 /// Size in units of the interface, before scaling.
@@ -175,6 +190,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
+        What::Card(_) => cards::SIZE,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
@@ -200,6 +216,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
+        What::Card(_) => h / 2.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
@@ -218,6 +235,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
+        What::Card(k) => cards::draw(ui, *k),
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {

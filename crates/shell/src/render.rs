@@ -183,6 +183,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
         }
+        "card" | "card-song" => {
+            st.cfg.alerts.place = smooth_core::config::Corner::TopRight;
+            let note = st.notes[0].clone();
+            let news = if name == "card" { Popup::Note(Toast { note, to: To::Sender }) } else { Popup::Song };
+            What::Card(st.cards.push(news, Duration::from_secs(60), Instant::now(), |_| false))
+        }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
         "tray-quick" | "tray-pins" | "tray-bar" => {
@@ -275,12 +281,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
-                if mode != "music" {
+                if !matches!(mode, "music" | "song") {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "toast" => {
+                        let note = st.notes[0].clone();
+                        st.cards.push(Popup::Note(Toast { note, to: To::Sender }), Duration::from_secs(60), Instant::now(), |_| false);
+                    }
+                    "song" => {
+                        st.cards.push(Popup::Song, Duration::from_secs(60), Instant::now(), |_| false);
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}

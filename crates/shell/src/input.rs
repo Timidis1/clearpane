@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Corner, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -39,6 +39,8 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// What popped up, held at this point of the front one.
+    Cards(f32, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -113,7 +115,8 @@ impl App {
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let pos = (sx, sy);
-        self.last = pos;
+        // Windows also says so when only something under the pointer has changed.
+        let moved = std::mem::replace(&mut self.last, pos) != pos;
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
             // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
             self.hover = None;
@@ -127,6 +130,11 @@ impl App {
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
+                if moved && self.on_card() && !self.st.cards.held() {
+                    // Whoever goes there wants to read.
+                    self.st.cards.hold(true, Instant::now());
+                    self.dirty |= topic::NOTES;
+                }
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
@@ -150,6 +158,19 @@ impl App {
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
+                    }
+                    (Slot::Card(_), None) if far > ISLAND_DRAG => {
+                        let (slot, place, px, py) = (*slot, *place, *px, *py);
+                        self.lift_cards(n, slot, place, px, py);
+                        self.drag_cards(n, x, y);
+                    }
+                    // What it says can be taken out of the pill.
+                    (Slot::Bar(Island::Pill), None)
+                        if far > ISLAND_DRAG && self.shown.panel.is_none() && self.screens[n].m.id == self.st.main && matches!(self.st.pill(), Pill::Toast | Pill::Song) =>
+                    {
+                        let (slot, place, px, py) = (*slot, *place, *px, *py);
+                        self.lift_cards(n, slot, place, px, py);
+                        self.drag_cards(n, x, y);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
@@ -189,6 +210,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Cards(..) => self.drag_cards(n, x, y),
             Grab::Window => {}
         }
     }
@@ -279,6 +301,7 @@ impl App {
                 }
             }
         }
+        self.unhold();
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
     }
 
@@ -402,7 +425,7 @@ impl App {
                 Grab::Text(*f, slot)
             }
             _ => {
-                if button == Button::Left && matches!(slot, Slot::Bar(_)) {
+                if button == Button::Left && matches!(slot, Slot::Bar(_) | Slot::Card(_)) {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
@@ -427,7 +450,7 @@ impl App {
     /// The glass gives way a little under the finger.
     fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
         let on = if down { self.motion.feedback() } else { self.motion.bounce() };
-        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
+        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps) || matches!(slot, Slot::Card(_));
         // Letting go always counts, whatever the island has become since.
         if !down || island && !self.motion.reduced {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
@@ -492,6 +515,7 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Cards(..) => self.drop_cards(true),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -520,6 +544,7 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Cards(..) => self.drop_cards(false),
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
@@ -614,6 +639,59 @@ impl App {
         order.insert(at, i);
         if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
+        }
+    }
+
+    // What popped up.
+
+    fn on_card(&self) -> bool {
+        matches!(self.hover, Some((_, Slot::Card(k), _)) if self.st.cards.get(k).is_some())
+    }
+    /// Once nobody points at them any more, their time goes on soon.
+    pub fn unhold(&mut self) {
+        if !self.st.fanned() || self.on_card() {
+            self.cancel(Tick::Fold);
+        } else if !self.waiting(Tick::Fold) {
+            self.after(Tick::Fold, 350);
+        }
+    }
+    pub fn fold(&mut self) {
+        // The next one may have come to where the pointer is.
+        if let Some((w, x, y)) = self.pointer {
+            if let Some(n) = self.index(w) {
+                self.point(n, Some((x, y)));
+            }
+        }
+        if self.st.fanned() && !self.on_card() {
+            self.st.cards.hold(false, Instant::now());
+            self.dirty |= topic::NOTES;
+        }
+    }
+    /// The pointer takes them along. It was pressed at `x`, `y`.
+    fn lift_cards(&mut self, n: usize, slot: Slot, place: Place, x: f32, y: f32) {
+        self.hide_tip();
+        self.squeeze(n, slot, false);
+        self.feel(n, slot, place, None);
+        let (w, h) = crate::views::cards::SIZE;
+        // The pill is not as wide as a card, so there it is held at the same part of it.
+        let grip = self.screens[n].surface(slot).map_or((w / 2.0, h / 2.0), |s| ((x - s.rect.x) / s.rect.w * w, (y - s.rect.y).clamp(0.0, h)));
+        self.st.cards.hold(true, Instant::now());
+        self.grab = Grab::Cards(grip.0, grip.1);
+        self.dirty |= topic::NOTES;
+    }
+    fn drag_cards(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Cards(gx, gy) = self.grab else { return };
+        let s = &self.screens[n];
+        let pill = s.island(Island::Pill).filter(|_| s.side.shows(Island::Pill)).is_some_and(|r| r.inset(-24.0, -24.0).contains(x, y));
+        let to = if pill { Corner::Pill } else { Corner::near(x / s.ctx.w, y / s.ctx.h) };
+        self.st.drag = Some(Drag { at: (x - gx, y - gy), to });
+        self.dirty |= topic::CARDS;
+    }
+    fn drop_cards(&mut self, keep: bool) {
+        self.st.cards.hold(false, Instant::now());
+        self.dirty |= topic::NOTES;
+        if let Some(d) = self.st.drag.take().filter(|_| keep) {
+            self.set(|c| c.alerts.place = d.to);
         }
     }
 

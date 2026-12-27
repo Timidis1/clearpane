@@ -50,6 +50,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// The pointer left what popped up.
+    Fold,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -245,6 +247,8 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    heard: smooth_core::cards::Heard,
+    born: Instant,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -357,6 +361,8 @@ impl App {
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            heard: Default::default(),
+            born: Instant::now(),
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -571,11 +577,12 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
-        if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
+        let ends = [self.st.volume_until, self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).chain(self.st.cards.due()).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
+        self.unhold();
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
@@ -636,9 +643,7 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
-                    self.st.toast = None;
-                }
+                self.st.cards.tick(now);
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
                     if self.soft && self.panel() == Some(&What::Code) {
@@ -648,6 +653,7 @@ impl App {
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
             }
+            Tick::Fold => self.fold(),
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
@@ -1021,6 +1027,7 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.song();
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1718,7 +1725,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || cargo || self.st.cards_on(id) && !full || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
             if s.side != side {
@@ -1738,7 +1745,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.in_pill() && !st.cards.is_empty() || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2099,7 +2106,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -2110,16 +2116,43 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.dirty |= topic::NOTES;
+            self.pop_up(Popup::Note(Toast { note: n, to: To::Sender }), 0);
+        }
+    }
+    /// Show something for as long as the settings say, and a few seconds `more`.
+    fn pop_up(&mut self, n: Popup, more: u64) {
+        let time = Duration::from_secs(self.st.cfg.alerts.seconds as u64 + more);
+        let id = n.note().map(|t| t.note.id);
+        // There is one song at a time, and a notification that has changed is still the same one.
+        self.st.cards.push(n, time, Instant::now(), |old| old.note().map(|t| t.note.id) == id && id != Some(0));
+        self.dirty |= topic::NOTES;
+    }
+    /// Something else may be playing than a moment ago.
+    fn song(&mut self) {
+        let Some(t) = &self.st.track else {
+            if self.st.cards.retain(|n| n.note().is_some(), Instant::now()) {
+                self.dirty |= topic::NOTES;
+            }
+            return;
+        };
+        if !t.playing || t.title.is_empty() || !self.heard.is_new(&t.title, &t.artist) {
+            return;
+        }
+        // What was playing already when this started is no news, and Home shows the song anyway.
+        if self.st.cfg.alerts.songs && !self.quiet() && self.born.elapsed() > Duration::from_secs(4) && self.panel() != Some(&What::Home) {
+            self.pop_up(Popup::Song, 0);
         }
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
+        self.say_as(title, body, |_| {}, 0);
+    }
+    fn say_as(&mut self, title: &str, body: &str, dress: impl FnOnce(&mut Toast), more: u64) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, waits: false };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        let mut t = Toast { note: n, to: To::Sender };
+        dress(&mut t);
+        self.pop_up(Popup::Note(t), more);
         crate::uia::announce(self, &format!("{title} {body}"));
-        self.dirty |= topic::NOTES;
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
@@ -2250,10 +2283,7 @@ impl App {
             return;
         }
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-        self.say(&a.title, &body);
-        if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
-        }
+        self.say_as(&a.title, &body, |t| (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id)), 0);
     }
     // New versions.
 
@@ -2288,11 +2318,7 @@ impl App {
     }
     /// A word about a version; a click on it shows more.
     fn say_update(&mut self, title: &str, body: &str) {
-        self.say(title, body);
-        if let Some(t) = &mut self.st.toast {
-            t.to = To::Update;
-            t.until += Duration::from_secs(6);
-        }
+        self.say_as(title, body, |t| t.to = To::Update, 6);
     }
     pub fn look_for_update(&mut self) {
         if !self.st.update.busy() {
@@ -2412,6 +2438,9 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        if was.alerts.place != now.alerts.place && self.st.cards.is_empty() {
+            self.say(tr("Notifications"), tr("They pop up here now"));
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

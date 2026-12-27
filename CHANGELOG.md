@@ -9,6 +9,9 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 ### New
 
+- A new song pops up for a moment, with its cover.
+- Notifications and songs can pop up where you want them: drag one to a corner of the screen, or choose it under *Settings → Notifications*.
+  When there are several they lie on top of each other, and pointing at them spreads them out.
 - The settings have a page for your screens: drag them to where they stand, and change resolution, refresh rate, scale, orientation, HDR and
   brightness. What you change goes back by itself unless you keep it.
 - Keep the apps, or the pill, in the middle of the screen, with the other islands on both sides: *Settings → Bar → In the middle of the screen*.
