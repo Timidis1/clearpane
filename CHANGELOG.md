@@ -5,7 +5,7 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
-## Next
+## 0.4.1
 
 ### New
 
