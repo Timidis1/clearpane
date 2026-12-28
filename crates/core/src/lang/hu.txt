@@ -781,6 +781,5 @@ Deafen = Süketítés
 Undeafen = Hallás
 Stream = Közvetítés
 Leave = Kilépés
-Allow mute, deafen and leave = Némítás, süketítés, kilépés engedélyezése
 Mic on = Mikrofon be
 Mic off = Mikrofon ki

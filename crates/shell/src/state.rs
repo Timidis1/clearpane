@@ -153,7 +153,8 @@ pub struct Discord {
     /// Everybody in it, me first.
     pub people: Vec<smooth_core::discord::Guest>,
     pub voice: smooth_core::discord::Voice,
-    pub may: smooth_core::discord::May,
+    /// The numbers of those who talk right now.
+    pub speaking: Vec<String>,
     pub joined: Option<Joined>,
 }
 

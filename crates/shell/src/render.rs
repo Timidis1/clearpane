@@ -268,14 +268,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Settings(Page::Discord)
         }
-        "discord-panel" | "discord-muted" | "discord-less" => {
-            use smooth_core::discord::{Guest, May, Person, Voice};
+        "discord-panel" | "discord-muted" => {
+            use smooth_core::discord::{Guest, Person, Voice};
             let quiet = name == "discord-muted";
-            let guest = |id: &str, name: &str, mute| Guest { person: Person { id: id.into(), name: name.into(), face: String::new() }, voice: Voice { mute, deaf: false } };
+            let guest = |id: &str, name: &str, mute| Guest { person: Person { id: id.into(), name: name.into(), face: String::new() }, voice: Voice { mute, deaf: mute && id == "4" } };
             st.discord.people = vec![guest("1", "Kai", quiet), guest("2", "Mara", false), guest("3", "Olek", false), guest("4", "Jun", true)];
-            st.discord.voice.mute = quiet;
-            let yes = name != "discord-less";
-            st.discord.may = May { all: yes, mute: yes, stream: yes };
+            st.discord.voice = Voice { mute: quiet, deaf: quiet };
+            st.discord.speaking = vec!["2".into()];
             What::Widget(Island::Discord)
         }
         "sports-none" => {

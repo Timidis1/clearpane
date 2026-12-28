@@ -780,6 +780,5 @@ Deafen = Откл. звук
 Undeafen = Вкл. звук
 Stream = Стрим
 Leave = Выйти
-Allow mute, deafen and leave = Разрешить управление звуком и выход
 Mic on = Микр. вкл.
 Mic off = Микр. выкл.

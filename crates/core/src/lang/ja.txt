@@ -783,6 +783,5 @@ Deafen = スピーカーミュート
 Undeafen = ミュート解除
 Stream = 配信
 Leave = 退出
-Allow mute, deafen and leave = ミュートと退出を許可
 Mic on = マイクオン
 Mic off = マイクオフ

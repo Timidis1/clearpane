@@ -2,10 +2,14 @@
 use super::bar::Flow;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
+use smooth_compose::painter::{Bitmap, Shared};
+use smooth_core::color::Color;
 use smooth_core::config::Joins;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 const PIC: f32 = 22.0;
 pub const H: f32 = 34.0;
@@ -49,6 +53,40 @@ pub fn bubble(st: &State) -> bool {
     st.cfg.discord.joins == Joins::Bubble && st.discord.joined.is_some()
 }
 
+/// What is crossed out. Windows has no such headphones, so both are from Pictogrammers (Apache 2.0, pictogrammers.com).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Off {
+    Mic,
+    Ears,
+}
+fn off(ui: &Ui, what: Off, r: Rect, size: f32, col: Color) {
+    type Made = HashMap<(Off, [u32; 4]), Rc<Bitmap>>;
+    thread_local! {
+        static MADE: RefCell<Made> = RefCell::default();
+    }
+    let tint = [col.r, col.g, col.b, col.a];
+    let b = MADE.with_borrow_mut(|all| {
+        if let Some(b) = all.get(&(what, tint.map(f32::to_bits))) {
+            return Some(b.clone());
+        }
+        let png: &[u8] = match what {
+            Off::Mic => include_bytes!("../../res/mic-off.png"),
+            Off::Ears => include_bytes!("../../res/headphone-off.png"),
+        };
+        let mut p = smooth_platform::image::decode(png, 64).ok()?;
+        for x in p.bgra.as_chunks_mut::<4>().0 {
+            let seen = x[3] as f32 * tint[3];
+            *x = [tint[2] * seen, tint[1] * seen, tint[0] * seen, seen].map(|v| v.round() as u8);
+        }
+        let b = Bitmap::new(p.w, p.h, p.bgra);
+        all.insert((what, tint.map(f32::to_bits)), b.clone());
+        Some(b)
+    });
+    if let Some(b) = b {
+        ui.p.image(&b, r.center(size, size), 0.0, 1.0);
+    }
+}
+
 pub fn picture(ui: &Ui, url: &str, name: &str, r: Rect, round: f32) {
     match Some(url).filter(|u| !u.is_empty()).and_then(|u| ui.st.icon(&format!("{}{u}", crate::icons::LINK))) {
         Some(b) => ui.p.image(&b, r, round, 1.0),
@@ -71,14 +109,14 @@ fn channel(f: &mut Flow, st: &State) {
     f.add(PIC, |ui, a| picture(ui, &r.icon, if r.server.is_empty() { &r.name } else { &r.server }, a.center(PIC, PIC), if r.server.is_empty() { PIC / 2.0 } else { 7.0 }));
     f.gap(8.0);
     if st.discord.voice.silent() {
-        f.icon(g::MIC_OFF, 13.0, c.bad);
+        f.add(14.0, |ui, a| off(ui, Off::Mic, a, 14.0, c.bad));
     } else {
         f.icon(g::VOLUME[2], 13.0, c.dim);
     }
     f.gap(5.0);
     short(f, room(st), 13.0, 600, c.text, 180.0);
 }
-fn short(f: &mut Flow, s: &str, size: f32, weight: u16, col: smooth_core::color::Color, most: f32) {
+fn short(f: &mut Flow, s: &str, size: f32, weight: u16, col: Color, most: f32) {
     let w = f.sh.measure(s, size, weight, None).0.ceil() + 1.0;
     f.add(w.min(most), |ui, r| ui.text(s, r, size, weight, col));
 }
@@ -142,18 +180,11 @@ const HEAD: f32 = 42.0;
 const ROW: f32 = 42.0;
 const KEYS: f32 = 74.0;
 const GAP: f32 = 14.0;
+const EDGE: f32 = 8.0;
 
 pub fn panel_size(st: &State, max: f32) -> (f32, f32) {
-    let rest = 36.0 + HEAD + GAP * 2.0 + keys(st);
+    let rest = 36.0 + HEAD + GAP * 2.0 + KEYS;
     (340.0, (rest + st.discord.people.len() as f32 * ROW).min(max).min(rest + 8.5 * ROW))
-}
-/// Four of them, or the one that asks for them.
-fn keys(st: &State) -> f32 {
-    if st.discord.may.mute {
-        KEYS
-    } else {
-        40.0
-    }
 }
 /// The channel, who is in it, and what to do there.
 pub fn panel(ui: &mut Ui, mut a: Rect) {
@@ -172,23 +203,18 @@ pub fn panel(ui: &mut Ui, mut a: Rect) {
         ui.text(&r.server, rect(head.x, head.cy() + 1.0, head.w, 18.0), 12.5, 400, c.dim);
     }
     a.cut_top(GAP);
-    let keys = a.cut_bottom(keys(st));
+    let keys = a.cut_bottom(KEYS);
     a.cut_bottom(GAP);
-    ui.out.body = Some((a, st.discord.people.len() as f32 * ROW));
+    // A little wider, so that the ring around a picture is not cut off.
+    ui.out.body = Some((a.inset(-EDGE, 0.0), st.discord.people.len() as f32 * ROW));
 
-    let (may, v) = (st.discord.may, st.discord.voice);
-    if !may.mute {
-        ui.button(keys, None, tr("Allow mute, deafen and leave"), Kind::Normal, Act::Discord(true));
-        return;
-    }
-    let mut all = vec![
-        (if v.silent() { g::MIC_OFF } else { g::MIC }, if v.silent() { tr("Unmute") } else { tr("Mute") }, v.silent(), InCall::Mute),
+    let v = st.discord.voice;
+    let all = [
+        (g::MIC, if v.silent() { tr("Unmute") } else { tr("Mute") }, v.silent(), InCall::Mute),
         (g::HEADPHONES, if v.deaf { tr("Undeafen") } else { tr("Deafen") }, v.deaf, InCall::Deafen),
         (g::SCREEN, tr("Stream"), false, InCall::Stream),
+        (g::HANG_UP, tr("Leave"), false, InCall::Leave),
     ];
-    if may.all {
-        all.push((g::HANG_UP, tr("Leave"), false, InCall::Leave));
-    }
     for (r, (glyph, name, on, call)) in keys.columns(all.len(), 0.0).into_iter().zip(all) {
         let b = rect(r.cx() - 25.0, r.y, 50.0, 50.0);
         let (back, front) = match call {
@@ -197,7 +223,11 @@ pub fn panel(ui: &mut Ui, mut a: Rect) {
             _ => (c.track, c.text),
         };
         ui.p.fill(b, 25.0, back);
-        ui.p.icon(glyph, b, 19.0, front);
+        match call {
+            InCall::Mute if on => off(ui, Off::Mic, b, 20.0, front),
+            InCall::Deafen if on => off(ui, Off::Ears, b, 20.0, front),
+            _ => ui.p.icon(glyph, b, 19.0, front),
+        }
         // Some languages need three words for it.
         let short = match call {
             InCall::Mute if ui.p.measure(name, 12.0, 400) > r.w => {
@@ -216,13 +246,23 @@ pub fn panel(ui: &mut Ui, mut a: Rect) {
 /// Who is in the channel.
 pub fn people(ui: &mut Ui) {
     let c = ui.c;
-    let mut a = ui.p.area();
+    let mut a = ui.p.area().inset(EDGE, 0.0);
     for x in &ui.st.discord.people {
         let mut r = a.cut_top(ROW);
-        picture(ui, &x.person.face, &x.person.name, r.cut_left(30.0).center(30.0, 30.0), 15.0);
+        let face = r.cut_left(30.0).center(30.0, 30.0);
+        if ui.st.discord.speaking.contains(&x.person.id) {
+            for (out, wide, seen) in [(19.5, 3.0, 0.16), (18.5, 3.0, 0.3), (17.0, 2.0, 1.0)] {
+                ui.p.ring(face.cx(), face.cy(), out, wide, 1.0, c.good.alpha(seen), c.good.alpha(0.0));
+            }
+        }
+        picture(ui, &x.person.face, &x.person.name, face, 15.0);
         r.cut_left(12.0);
+        // As in Discord: whoever hears nothing says nothing either.
+        if x.voice.deaf {
+            off(ui, Off::Ears, r.cut_right(24.0), 15.0, c.bad);
+        }
         if x.voice.silent() {
-            ui.p.icon(if x.voice.deaf { g::HEADPHONES } else { g::MIC_OFF }, r.cut_right(24.0), 14.0, c.bad);
+            off(ui, Off::Mic, r.cut_right(24.0), 15.0, c.bad);
         }
         ui.text(&x.person.name, r, 13.5, 400, c.text);
     }

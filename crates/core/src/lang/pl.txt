@@ -780,6 +780,5 @@ Deafen = Wycisz dźwięk
 Undeafen = Włącz dźwięk
 Stream = Streamuj
 Leave = Wyjdź
-Allow mute, deafen and leave = Zezwól na wyciszanie i wychodzenie
 Mic on = Mikrofon wł.
 Mic off = Mikrofon wył.

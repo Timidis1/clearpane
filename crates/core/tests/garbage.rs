@@ -97,7 +97,7 @@ fn voice() {
             r#"{"cmd":"GET_GUILD","data":{"id":"7","name":"L","icon_url":"https://cdn.discordapp.com/icons/7/ab.png"}}"#,
         ],
         |t| {
-            let mut s = discord::Session::new("1".into(), Default::default());
+            let mut s = discord::Session::new("1".into());
             for x in [r#"{"cmd":"DISPATCH","evt":"VOICE_CHANNEL_SELECT","data":{"channel_id":"5"}}"#, r#"{"cmd":"GET_SELECTED_VOICE_CHANNEL","data":{"id":"5","guild_id":"7"}}"#, t] {
                 s.hear(x);
             }

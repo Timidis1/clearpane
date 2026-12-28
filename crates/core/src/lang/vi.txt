@@ -784,6 +784,5 @@ Deafen = Tắt nghe
 Undeafen = Bật nghe
 Stream = Phát
 Leave = Rời
-Allow mute, deafen and leave = Cho phép tắt tiếng, tắt nghe và rời
 Mic on = Bật mic
 Mic off = Tắt mic

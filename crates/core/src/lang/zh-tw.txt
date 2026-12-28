@@ -783,6 +783,5 @@ Deafen = 拒聽
 Undeafen = 取消拒聽
 Stream = 直播
 Leave = 離開
-Allow mute, deafen and leave = 允許靜音、拒聽和離開
 Mic on = 開麥
 Mic off = 閉麥

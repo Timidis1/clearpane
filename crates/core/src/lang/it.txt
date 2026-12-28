@@ -780,6 +780,5 @@ Deafen = Cuffie off
 Undeafen = Cuffie on
 Stream = Trasmetti
 Leave = Esci
-Allow mute, deafen and leave = Consenti microfono, audio e uscita
 Mic on = Micro on
 Mic off = Micro off

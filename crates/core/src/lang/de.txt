@@ -781,6 +781,5 @@ Deafen = Taub
 Undeafen = Hören
 Stream = Streamen
 Leave = Verlassen
-Allow mute, deafen and leave = Stumm, taub und verlassen erlauben
 Mic on = Mikro an
 Mic off = Mikro aus

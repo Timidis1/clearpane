@@ -783,6 +783,5 @@ Deafen = Ensordecer
 Undeafen = Oír
 Stream = Transmitir
 Leave = Salir
-Allow mute, deafen and leave = Permitir silenciar, ensordecer y salir
 Mic on = Micro sí
 Mic off = Micro no

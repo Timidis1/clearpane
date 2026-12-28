@@ -782,6 +782,5 @@ Deafen = 헤드셋 끄기
 Undeafen = 헤드셋 켜기
 Stream = 방송
 Leave = 나가기
-Allow mute, deafen and leave = 음소거 및 나가기 허용
 Mic on = 마이크 켜기
 Mic off = 마이크 끄기

@@ -2424,6 +2424,9 @@ impl App {
     pub fn voice(&mut self, ask: bool) {
         self.discord = None;
         self.st.discord = Discord::default();
+        if self.panel() == Some(&What::Widget(Island::Discord)) {
+            self.close(true);
+        }
         self.cancel(Tick::Joined);
         self.forget_joins();
         let app = smooth_core::discord::app(&self.st.cfg.discord.app).to_string();
@@ -2453,9 +2456,7 @@ impl App {
                     self.expect();
                     util::thread("open", move || _ = util::open(&l));
                 }
-                if self.st.discord.may.stream {
-                    self.tell_discord(say::stream());
-                }
+                self.tell_discord(say::stream());
                 self.close(false);
             }
             InCall::Leave => {
@@ -2478,9 +2479,17 @@ impl App {
                 d.window = Some(open);
                 self.dirty |= topic::VIEW;
             }
-            Said::May(m) => d.may = m,
             Said::News(News::Here(all)) => d.people = all,
             Said::News(News::Voice(v)) => d.voice = v,
+            Said::News(News::Speaks(id, on)) => {
+                d.speaking.retain(|x| *x != id);
+                if on {
+                    d.speaking.push(id);
+                }
+                // Several times a second, and only the open panel shows it.
+                self.dirty |= topic::SPEAKING;
+                return;
+            }
             Said::News(News::Refused) => {
                 // There it can be done by hand.
                 let link = d.room.as_ref().map(|r| r.link());
@@ -2503,6 +2512,7 @@ impl App {
                     d.people.clear();
                 }
                 if left {
+                    d.speaking.clear();
                     self.forget_joins();
                 }
                 if over && self.panel() == Some(&What::Widget(Island::Discord)) {

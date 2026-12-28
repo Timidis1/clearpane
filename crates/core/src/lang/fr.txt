@@ -781,6 +781,5 @@ Deafen = Sourdine
 Undeafen = Entendre
 Stream = Diffuser
 Leave = Quitter
-Allow mute, deafen and leave = Autoriser micro, sourdine et quitter
 Mic on = Micro activé
 Mic off = Micro coupé

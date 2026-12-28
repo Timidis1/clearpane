@@ -784,6 +784,5 @@ Deafen = Ensurdecer
 Undeafen = Ouvir
 Stream = Transmitir
 Leave = Sair
-Allow mute, deafen and leave = Permitir silenciar, ensurdecer e sair
 Mic on = Ligar mic.
 Mic off = Desligar mic.

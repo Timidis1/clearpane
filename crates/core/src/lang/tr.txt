@@ -783,6 +783,5 @@ Deafen = Sağırlaştır
 Undeafen = Duy
 Stream = Yayın
 Leave = Ayrıl
-Allow mute, deafen and leave = Susturma, sağırlaştırma ve ayrılmaya izin ver
 Mic on = Mikrofon aç
 Mic off = Mikrofon kıs
