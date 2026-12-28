@@ -1,8 +1,9 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::cards::Stack;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Corner, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -44,6 +45,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// Something that popped up beside the pill.
+    Card(u16),
     /// Who has joined the voice channel.
     Joined,
     Settings(Page),
@@ -73,6 +76,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// Where notifications pop up.
+    Corner,
     Stash(u64),
     /// The desktop, or what is selected on it.
     Desktop(Part),
@@ -248,6 +253,9 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    /// A click on something that popped up, and its cross.
+    Card(u16),
+    CardDismiss(u16),
     NotesClear,
     CopyCode,
     Day(Date),
@@ -330,11 +338,30 @@ impl Timer {
     }
 }
 
-/// Something the pill says for a few seconds.
+/// Something that pops up for a few seconds, in the pill or on its own.
+#[derive(Clone, Debug)]
+pub enum Popup {
+    Note(Toast),
+    /// A new song. What it is called is with the track.
+    Song,
+}
+impl Popup {
+    pub fn note(&self) -> Option<&Toast> {
+        match self {
+            Popup::Note(t) => Some(t),
+            Popup::Song => None,
+        }
+    }
+}
+/// The cards on the pointer: where the front one is, and where they go when they are let go now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drag {
+    pub at: (f32, f32),
+    pub to: Corner,
+}
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub note: os::notify::Note,
-    pub until: Instant,
     /// Where a click leads.
     pub to: To,
 }
@@ -400,6 +427,7 @@ pub enum Pill {
     Agents,
     Volume,
     Toast,
+    Song,
     Shot,
     Code,
     Timer,
@@ -456,7 +484,8 @@ pub struct State {
     pub notes_denied: bool,
     /// Every program that had a notification since the start.
     pub senders: Vec<String>,
-    pub toast: Option<Toast>,
+    pub cards: Stack<Popup>,
+    pub drag: Option<Drag>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -559,7 +588,8 @@ impl State {
             notes: vec![],
             notes_denied: false,
             senders: vec![],
-            toast: None,
+            cards: Stack::default(),
+            drag: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -699,15 +729,19 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let said = self.cards.front().filter(|_| self.in_pill());
+        let until = said.and_then(|_| self.cards.due());
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if shot.is_some() && shot > toast {
+        } else if shot.is_some() && shot > until {
             // Of these two whichever came last.
             Pill::Shot
-        } else if toast.is_some() {
-            Pill::Toast
+        } else if let Some(c) = said {
+            match c.of {
+                Popup::Note(_) => Pill::Toast,
+                Popup::Song => Pill::Song,
+            }
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.timer.is_some() {
@@ -723,6 +757,18 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// What pops up does so in the pill.
+    pub fn in_pill(&self) -> bool {
+        self.cfg.alerts.place == Corner::Pill && self.drag.is_none()
+    }
+    /// Are there cards on this screen?
+    pub fn cards_on(&self, monitor: isize) -> bool {
+        !self.cards.is_empty() && !self.in_pill() && monitor == self.main
+    }
+    /// The cards lie side by side to be read, not on top of each other.
+    pub fn fanned(&self) -> bool {
+        self.cards.held() && self.drag.is_none()
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

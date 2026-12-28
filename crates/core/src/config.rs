@@ -54,6 +54,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// Where notifications and new songs pop up: in the pill, or on their own at one side of the screen.
+    Corner { Pill, TopLeft, Top, TopRight, BottomLeft, Bottom, BottomRight }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -70,6 +74,31 @@ impl Middle {
             Middle::Apps => Some(Island::Apps),
             Middle::Pill => Some(Island::Pill),
         }
+    }
+}
+
+impl Corner {
+    pub fn top(self) -> bool {
+        matches!(self, Corner::TopLeft | Corner::Top | Corner::TopRight)
+    }
+    /// How far to the right: 0 is the left side, 1 the right one.
+    pub fn along(self) -> f32 {
+        match self {
+            Corner::TopLeft | Corner::BottomLeft => 0.0,
+            Corner::Pill | Corner::Top | Corner::Bottom => 0.5,
+            Corner::TopRight | Corner::BottomRight => 1.0,
+        }
+    }
+    /// The one nearest to a point of the screen, whose width and height are 1 here.
+    pub fn near(x: f32, y: f32) -> Corner {
+        let side = if x < 1.0 / 3.0 {
+            0
+        } else if x > 2.0 / 3.0 {
+            2
+        } else {
+            1
+        };
+        Corner::ALL[1 + side + if y < 0.5 { 0 } else { 3 }]
     }
 }
 
@@ -295,6 +324,9 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    /// A new song pops up for a moment.
+    pub songs: bool,
+    pub place: Corner,
     /// Leave the banners of Windows alone.
     pub windows_too: bool,
     /// Programs whose banners Windows still shows, in place of ours.
@@ -456,7 +488,19 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, windows_too: false, by_windows: vec![], codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self {
+            do_not_disturb: false,
+            in_pill: true,
+            songs: true,
+            place: Corner::Pill,
+            windows_too: false,
+            by_windows: vec![],
+            codes: true,
+            seconds: 6,
+            agents: Agents::Off,
+            shots: true,
+            muted: vec![],
+        }
     }
 }
 impl Default for Games {
@@ -589,6 +633,18 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn a_card_goes_to_the_nearest_corner() {
+        assert_eq!(Corner::near(0.9, 0.1), Corner::TopRight);
+        assert_eq!(Corner::near(0.5, 0.2), Corner::Top);
+        assert_eq!(Corner::near(0.1, 0.8), Corner::BottomLeft);
+        for c in Corner::ALL.iter().copied().skip(1) {
+            assert_eq!(Corner::near(c.along(), if c.top() { 0.0 } else { 1.0 }), c);
+        }
+        let c = Config::parse("[alerts]\nseconds = 4\nplace = \"top-right\"");
+        assert_eq!((c.alerts.place, c.alerts.songs, c.alerts.seconds), (Corner::TopRight, true, 4));
     }
 
     #[test]
