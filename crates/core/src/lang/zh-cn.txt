@@ -776,3 +776,4 @@ Turn Windows banners back on for = 为以下应用重新开启 Windows 横幅
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = 这些通知由 Windows 显示，而不是胶囊。应用发送过通知后会出现在这里。
 Card = 卡片
 Where notifications pop up = 在通知弹出的位置
+If Discord does not allow the connection, your channel is read from its window instead. = 如果 Discord 不允许连接，则改为从其窗口读取你的频道。

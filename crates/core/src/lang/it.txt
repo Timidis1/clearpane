@@ -773,3 +773,4 @@ Turn Windows banners back on for = Riattiva i banner di Windows per
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Questi li mostra Windows al posto della pillola. Le app compaiono qui dopo aver inviato una notifica.
 Card = Scheda
 Where notifications pop up = Dove compaiono le notifiche
+If Discord does not allow the connection, your channel is read from its window instead. = Se Discord non consente il collegamento, il tuo canale viene letto dalla sua finestra.

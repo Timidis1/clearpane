@@ -568,27 +568,29 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Sports) } else { c.bar.order.push(Island::Sports) })));
         }
         Page::Discord => {
-            use smooth_core::discord as dc;
             let on = cfg.bar.order.contains(&Island::Discord);
-            let window = dc::app(&cfg.discord.app).is_empty();
+            let d = &st.discord;
+            let window = d.window.is_some();
             l.section(tr("On the bar"));
             l.switch(
                 if window { tr("Show my voice channel (experimental)") } else { tr("Show my voice channel") },
-                if on && window && st.discord.line == Line::Away { tr("Discord is not open") } else { tr("Only while you are in a voice channel") },
+                if d.window == Some(false) { tr("Discord is not open") } else { tr("Only while you are in a voice channel") },
                 on,
-                Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Discord) } else { c.show_discord() })),
+                if on { Act::Set(Rc::new(|c| c.bar.order.retain(|x| *x != Island::Discord))) } else { Act::Discord(true) },
             );
-            if window {
-                l.note(tr("Discord has not approved this. Its terms forbid scraping and do not say whether reading your own window counts, so using it is at your own risk. An update of Discord can break it."));
-            } else {
-                l.section(tr("Connection"));
-                match &st.discord.line {
+            if on {
+                match &d.line {
                     Line::Off => l.button(tr("Not connected"), tr("Discord asks you once for permission"), tr("Connect"), Act::Discord(true)),
                     Line::Away => l.button(tr("Discord is not open"), tr("Connects by itself once it is"), tr("Disconnect"), Act::Discord(false)),
                     Line::Asking => l.button(tr("Say yes in Discord"), tr("It is asking for your permission"), tr("Cancel"), Act::Discord(false)),
                     Line::On => l.button(tr("Connected"), "", tr("Disconnect"), Act::Discord(false)),
-                    Line::Failed(e) => l.button(tr("That did not work"), e, tr("Try again"), Act::Discord(true)),
+                    Line::Failed(e) => l.button(tr("Not connected"), e, tr("Try again"), Act::Discord(true)),
                 }
+            }
+            if window {
+                l.note(tr("Discord has not approved this. Its terms forbid scraping and do not say whether reading your own window counts, so using it is at your own risk. An update of Discord can break it."));
+            } else if d.line != Line::On {
+                l.note(tr("If Discord does not allow the connection, your channel is read from its window instead."));
             }
             l.section(tr("When somebody joins"));
             l.pick(
@@ -615,7 +617,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.note(tr(ESPN));
-            l.note(tr(if smooth_core::discord::app(&cfg.discord.app).is_empty() { WINDOW } else { DISCORD }));
+            l.note(tr(if st.discord.window.is_some() { WINDOW } else { DISCORD }));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

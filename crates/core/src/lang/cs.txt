@@ -774,3 +774,4 @@ Turn Windows banners back on for = Znovu zapnout bannery Windows pro
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Tyto ukazuje Windows místo pilulky. Aplikace se objeví v seznamu, jakmile pošlou oznámení.
 Card = Karta
 Where notifications pop up = Tam, kde vyskakují oznámení
+If Discord does not allow the connection, your channel is read from its window instead. = Pokud Discord připojení nepovolí, tvůj kanál se místo toho čte z jeho okna.

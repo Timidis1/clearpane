@@ -139,6 +139,8 @@ pub struct Joined {
 #[derive(Default)]
 pub struct Discord {
     pub line: Line,
+    /// Its window is read, for want of a connection. Is there one?
+    pub window: Option<bool>,
     pub room: Option<smooth_core::discord::Room>,
     pub joined: Option<Joined>,
 }

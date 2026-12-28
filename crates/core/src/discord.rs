@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-/// Our number at Discord. While there is none, its window is read instead: see `voice`.
-pub const APP: &str = "";
+/// Our number at Discord. It is no secret. Until somebody has connected, or when Discord does not let them, its window is read
+/// instead: see `voice`.
+pub const APP: &str = "1586922347938451609";
 /// The first is needed for the picture of the server, the second for who comes and goes, the last for who we are.
 const SCOPES: [&str; 3] = ["rpc", "rpc.voice.read", "identify"];
 const CDN: &str = "https://cdn.discordapp.com/";

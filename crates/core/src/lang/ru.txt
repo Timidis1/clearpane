@@ -773,3 +773,4 @@ Turn Windows banners back on for = Снова включить баннеры Wi
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Их показывает Windows вместо капсулы. Приложения появляются в списке, когда пришлют уведомление.
 Card = Карточка
 Where notifications pop up = Там, где появляются уведомления
+If Discord does not allow the connection, your channel is read from its window instead. = Если Discord не разрешит подключение, ваш канал читается из его окна.

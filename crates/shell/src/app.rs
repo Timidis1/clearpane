@@ -2441,6 +2441,10 @@ impl App {
                 d.line = l;
                 self.dirty |= topic::VIEW;
             }
+            Said::Window(open) => {
+                d.window = Some(open);
+                self.dirty |= topic::VIEW;
+            }
             Said::News(News::Room(r)) => {
                 if d.room.as_ref().map(|r| &r.id) != r.as_ref().map(|r| &r.id) {
                     d.joined = None;

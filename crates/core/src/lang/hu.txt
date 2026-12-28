@@ -774,3 +774,4 @@ Turn Windows banners back on for = Windows-értesítések visszakapcsolása ezek
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Ezeket a pirula helyett a Windows mutatja. Az alkalmazások azután jelennek meg itt, hogy értesítést küldtek.
 Card = Kártya
 Where notifications pop up = Ott, ahol az értesítések felugranak
+If Discord does not allow the connection, your channel is read from its window instead. = Ha a Discord nem engedi a kapcsolódást, a csatornádat az ablakából olvassuk ki.

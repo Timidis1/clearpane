@@ -253,13 +253,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Joined
         }
-        "discord-on" | "discord-app" | "discord-card" => {
-            st.cfg.show_discord();
+        "discord-on" | "discord-app" | "discord-card" | "discord-off" | "discord-refused" => {
+            if name != "discord-off" {
+                st.cfg.show_discord();
+            }
+            (st.discord.line, st.discord.window) = match name {
+                "discord-app" | "discord-card" => (Line::On, None),
+                "discord-refused" => (Line::Failed("Invalid scope".into()), Some(true)),
+                "discord-off" => (Line::Off, None),
+                _ => (Line::Off, Some(true)),
+            };
             if name == "discord-card" {
                 st.cfg.discord.joins = smooth_core::config::Joins::Card;
-            }
-            if name == "discord-app" {
-                st.cfg.discord.app = "123456789012345678".into();
             }
             What::Settings(Page::Discord)
         }
@@ -817,6 +822,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.cfg.sports.teams = vec![owls, foxes, gulls];
     st.discord = Discord {
         line: Line::On,
+        window: None,
         room: Some(smooth_core::discord::Room { id: "5".into(), guild: "7".into(), name: "Raid night".into(), server: "Lanterns".into(), icon: String::new(), window: 0 }),
         joined: None,
     };

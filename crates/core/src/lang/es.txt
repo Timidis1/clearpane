@@ -776,3 +776,4 @@ Turn Windows banners back on for = Volver a activar los banners de Windows para
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Windows muestra estos en lugar de la píldora. Las aplicaciones aparecen aquí cuando han enviado una notificación.
 Card = Tarjeta
 Where notifications pop up = Donde aparecen las notificaciones
+If Discord does not allow the connection, your channel is read from its window instead. = Si Discord no permite la conexión, tu canal se lee de su ventana.

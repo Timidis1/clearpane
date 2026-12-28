@@ -26,8 +26,8 @@ anything on. The only thing it keeps is the key Discord gives it, encrypted by W
 *Settings → Discord → Disconnect* deletes the key and tells Discord to end it. You can also remove Clearpane in Discord under *User Settings →
 Authorized Apps*.
 
-If you show your voice channel without connecting, Clearpane reads its name and the people in it from the Discord window on your PC. That is not kept
-or sent anywhere.
+If you show your voice channel without connecting, or Discord does not allow the connection, Clearpane reads its name and the people in it from the
+Discord window on your PC. That is not kept or sent anywhere.
 
 ## What goes online
 

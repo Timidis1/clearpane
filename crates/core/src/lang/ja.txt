@@ -776,3 +776,4 @@ Turn Windows banners back on for = Windowsのバナーをオンに戻すアプ�
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = これらはピルの代わりにWindowsが表示します。アプリは通知を送ると一覧に表示されます。
 Card = カード
 Where notifications pop up = 通知が表示される場所
+If Discord does not allow the connection, your channel is read from its window instead. = Discord が接続を許可しない場合は、代わりにそのウィンドウからチャンネルを読み取ります。

@@ -11,6 +11,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 - Somebody joining your Discord voice channel can pop up as a card like notifications and songs do, in the same place:
   *Settings → Discord → Show the name → Card*.
+- Connect Discord the official way: it asks you once, and then tells Clearpane who joins, with their picture. Discord may not allow this for
+  everybody yet. If it does not, your channel is read from its window as before.
 - An icon of its own: four squares of glass.
 
 ## 0.2.1

@@ -1,5 +1,5 @@
-//! Follows the voice channel, on a thread of its own that only runs while somebody wants the island. Without a number at Discord it
-//! looks at Discord's window; with one it has a conversation with the app.
+//! Follows the voice channel, on a thread of its own that only runs while somebody wants the island. It has a conversation with the
+//! app if Discord allows that, and else looks at Discord's window.
 use crate::jobs::{Link, Msg};
 use crate::state::Line;
 use smooth_core::discord::{self as say, Keys, News, Session};
@@ -21,6 +21,8 @@ const AGAIN: Duration = Duration::from_millis(250);
 
 pub enum Said {
     Line(Line),
+    /// The window is read instead. Is there one?
+    Window(bool),
     News(News),
 }
 
@@ -62,7 +64,7 @@ pub fn start(link: &Link, app: String, ask: bool) -> Option<Talk> {
     let turn = TURN.fetch_add(1, SeqCst) + 1;
     let stop = Stop::new().ok()?;
     let me = One { link: link.clone(), app, stop: stop.clone(), turn };
-    util::thread("discord", move || if me.app.is_empty() { me.watch() } else { me.run(ask) });
+    util::thread("discord", move || me.go(ask));
     Some(Talk { stop, turn })
 }
 
@@ -92,37 +94,42 @@ impl One {
     fn over(&self) -> bool {
         self.stop.wait(Duration::ZERO)
     }
+    fn go(&self, ask: bool) {
+        if !self.app.is_empty() && (ask || load(&self.app).is_some()) {
+            self.run(ask);
+        }
+        if !self.over() {
+            self.watch();
+        }
+    }
     fn watch(&self) {
         let Ok(reader) = voice::Reader::new() else { return };
         let mut watch = smooth_core::voice::Watch::default();
-        let mut line = Line::Off;
+        let mut open = None;
         loop {
             let windows = voice::windows();
             let seen = windows.iter().find_map(|w| reader.look(*w));
             if self.over() {
                 return;
             }
-            let now = if windows.is_empty() { Line::Away } else { Line::On };
-            if now != line {
-                line = now.clone();
-                self.tell(Said::Line(now));
+            let now = !windows.is_empty();
+            if open.replace(now) != Some(now) {
+                self.tell(Said::Window(now));
             }
             watch.see(seen).into_iter().for_each(|n| self.tell(Said::News(n)));
-            let pause = match line {
+            let pause = match now {
                 _ if watch.in_doubt() => AGAIN,
-                Line::Away => SHUT,
-                _ => OPEN,
+                false => SHUT,
+                true => OPEN,
             };
             if self.stop.wait(pause) {
                 return;
             }
         }
     }
+    /// Only comes back when the user has to go on from here, or Discord does not let us in.
     fn run(&self, ask: bool) {
         loop {
-            if !ask && load(&self.app).is_none() {
-                return self.tell(Said::Line(Line::Off));
-            }
             let end = Pipe::open(&self.stop).map_or(End::Lost, |p| self.talk(&p, ask).err().unwrap_or(End::Lost));
             if self.over() {
                 return;
