@@ -15,6 +15,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 - A paused song no longer stays in the pill. It still waits in the home panel.
 - Notifications of web apps such as Snapchat show the logo of the app, and those of other sites the one of Edge, instead of a letter.
+- The sports panel lists only results of today and yesterday, no longer those of the day before.
 
 ### Fixed
 

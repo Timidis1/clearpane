@@ -363,13 +363,14 @@ pub fn turns<'a>(games: &'a [Game], teams: &[Team], now: i64) -> Vec<&'a Game> {
     v.sort_by_key(|g| (g.start, g.league.as_str(), g.id.as_str()));
     v
 }
-/// Everything the panel lists: live games, then for each team the last result of the past days and the next two games.
+/// Everything the panel lists: live games, then for each team its last result if that is of today or yesterday, and the next two games.
 pub fn all<'a>(games: &'a [Game], teams: &[Team], now: i64) -> Vec<&'a Game> {
+    let yesterday = Date::of(now).days() - 1;
     let mut v: Vec<&Game> = vec![];
     for t in teams {
         let mine = || games.iter().filter(|g| t.plays(g));
         v.extend(mine().filter(|g| g.phase == Phase::Live));
-        v.extend(mine().filter(|g| g.phase == Phase::Over && g.start > now - 3 * DAY).max_by_key(|g| g.start));
+        v.extend(mine().filter(|g| g.phase == Phase::Over && Date::of(g.start).days() >= yesterday).max_by_key(|g| g.start));
         v.extend(mine().filter(|g| to_come(g, now) || matches!(g.phase, Phase::Postponed | Phase::Cancelled) && g.start > now - DAY / 2).take(2));
     }
     // Two teams somebody follows may play each other.
@@ -581,6 +582,14 @@ mod tests {
         ];
         let ids: Vec<_> = all(&v, &[t("a"), t("b")], NOW).iter().map(|g| g.id.as_str()).collect();
         assert_eq!(ids, ["2", "1", "3", "4", "5"]);
+    }
+    #[test]
+    fn lists_results_until_the_end_of_the_next_day() {
+        let evening = Date::of(NOW).at(20 * 60);
+        let v = [g("1", "a", "x", evening, Phase::Over)];
+        let listed = |now: i64| all(&v, &[t("a")], now).len();
+        let midnight = evening + 4 * 3600;
+        assert_eq!([evening + 3 * 3600, midnight, midnight + DAY - 1, midnight + DAY].map(listed), [1, 1, 1, 0]);
     }
     #[test]
     fn newer_scores_replace_older_ones() {
