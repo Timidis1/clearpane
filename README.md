@@ -1,4 +1,5 @@
-# Smooth Clearpane
+<p align="center"><img src="docs/images/icon.png" width="128" alt="The icon of Smooth Clearpane: four squares of glass"></p>
+<h1 align="center">Smooth Clearpane</h1>
 
 A new look for Windows 11, built on [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors.
 

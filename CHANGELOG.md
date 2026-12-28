@@ -11,6 +11,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 - Somebody joining your Discord voice channel can pop up as a card like notifications and songs do, in the same place:
   *Settings → Discord → Show the name → Card*.
+- An icon of its own: four squares of glass.
 
 ## 0.2.1
 
