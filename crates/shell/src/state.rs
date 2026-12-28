@@ -3,7 +3,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::cards::Stack;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Corner, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Corner, Island, OpensWith};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -167,6 +167,17 @@ pub enum Tab {
     Todo,
     Notes,
 }
+impl Tab {
+    /// The one the pill is to open with, if not the last one.
+    pub fn first(o: OpensWith) -> Option<Tab> {
+        match o {
+            OpensWith::Last => None,
+            OpensWith::Stash => Some(Tab::Stash),
+            OpensWith::Todo => Some(Tab::Todo),
+            OpensWith::Notifications => Some(Tab::Notes),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
@@ -250,6 +261,8 @@ pub enum Act {
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
+    /// What a window has put under its preview: the window, the button, and whether the previews go with it.
+    Thumb(isize, u32, bool),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -323,6 +336,13 @@ pub enum Act {
     /// Look for what other programs have added to the menu, and choose from it.
     Extras,
     Extra(u32),
+}
+
+/// A button under the preview of a window, ready to be painted.
+#[derive(Clone)]
+pub struct ThumbButton {
+    pub of: os::thumbbar::Button,
+    pub image: Option<Rc<Bitmap>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -526,6 +546,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// What programs have put under the previews of their windows.
+    pub thumbs: HashMap<isize, Vec<ThumbButton>>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -629,6 +651,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            thumbs: Default::default(),
             weather: None,
             towns: vec![],
             sports: None,
@@ -778,6 +801,10 @@ impl State {
             v.sort_by_key(|w| self.opened.iter().position(|h| *h == w.hwnd).unwrap_or(usize::MAX));
         }
         v
+    }
+    /// The buttons a window shows under its preview.
+    pub fn thumbs_of(&self, window: isize) -> impl Iterator<Item = &ThumbButton> {
+        self.thumbs.get(&window).into_iter().flatten().filter(|b| !b.of.hidden() && b.image.is_some())
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

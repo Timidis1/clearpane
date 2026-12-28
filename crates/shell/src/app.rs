@@ -527,6 +527,8 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        // Before the pictures have come out, so that there is something in them by then.
+        wins::paint_covered(self.screens.iter().any(|s| s.has_pictures()));
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -717,7 +719,10 @@ impl App {
                 let to = self.wants_spread();
                 if to != self.shown.spread {
                     self.shown.spread = to;
-                    self.dirty |= topic::VIEW;
+                    self.aside();
+                    self.refresh(topic::VIEW);
+                    // Something else may be under the pointer now, without the pointer having moved.
+                    self.point_again();
                 }
             }
             Tick::Reveal => {
@@ -1560,6 +1565,7 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.st.thumbs.clear();
         }
         if on && !self.run.hands_off {
             if self.st.cfg.general.replace_files {
@@ -1983,6 +1989,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                self.st.tab = Tab::first(self.st.cfg.home.opens_with).unwrap_or(self.st.tab);
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -2319,6 +2326,15 @@ impl App {
                 }
                 drop(icons);
                 self.st.tray = v;
+                self.dirty |= topic::TRAY;
+            }
+            tray::Event::Buttons(h, v) => {
+                let ready = |b: os::thumbbar::Button| ThumbButton { image: b.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone())), of: b };
+                if v.is_empty() {
+                    self.st.thumbs.remove(&h);
+                } else {
+                    self.st.thumbs.insert(h, v.into_iter().map(ready).collect());
+                }
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {

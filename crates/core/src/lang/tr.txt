@@ -788,3 +788,5 @@ Stream = Yayın
 Leave = Ayrıl
 Mic on = Mikrofon aç
 Mic off = Mikrofon kıs
+Opens with = Açılış sekmesi
+Last used = Son kullanılan

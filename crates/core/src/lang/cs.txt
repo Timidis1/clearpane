@@ -786,3 +786,5 @@ Stream = Streamovat
 Leave = Odejít
 Mic on = Mikrofon zap.
 Mic off = Mikrofon vyp.
+Opens with = Otevře se s
+Last used = Naposledy použité

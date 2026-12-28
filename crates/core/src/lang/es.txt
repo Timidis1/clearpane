@@ -788,3 +788,5 @@ Stream = Transmitir
 Leave = Salir
 Mic on = Micro sí
 Mic off = Micro no
+Opens with = Se abre con
+Last used = Último usado

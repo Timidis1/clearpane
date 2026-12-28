@@ -786,3 +786,5 @@ Stream = Közvetítés
 Leave = Kilépés
 Mic on = Mikrofon be
 Mic off = Mikrofon ki
+Opens with = Megnyitáskor
+Last used = Utoljára használt

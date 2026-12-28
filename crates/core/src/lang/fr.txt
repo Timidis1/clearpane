@@ -786,3 +786,5 @@ Stream = Diffuser
 Leave = Quitter
 Mic on = Micro activé
 Mic off = Micro coupé
+Opens with = S'ouvre sur
+Last used = Dernier utilisé

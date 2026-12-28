@@ -13,6 +13,8 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+/// The row of buttons an app has put under the preview of its window.
+const BUTTONS: f32 = 36.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -23,8 +25,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
-            let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
+            let (own, keys) = under_previews(st, id, ctx.monitor);
+            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * (176.0 + own) + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -466,20 +468,51 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
 }
 
+/// The room under each preview for the buttons of its window, and under all of them for those of the player. What an app has chosen
+/// for itself comes before our guess at what it needs.
+fn under_previews(st: &State, id: &str, monitor: isize) -> (f32, f32) {
+    if st.windows_on(id, monitor).iter().any(|w| st.thumbs_of(w.hwnd).next().is_some()) {
+        (BUTTONS, 0.0)
+    } else {
+        (0.0, if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 })
+    }
+}
+
+/// What a window has put under its preview.
+fn own_buttons(ui: &mut Ui, w: &Win, row: Rect) {
+    let st = ui.st;
+    let list: Vec<_> = st.thumbs_of(w.hwnd).collect();
+    let mut x = row.cx() - (list.len() as f32 * 31.0 - 4.0) / 2.0;
+    for b in list {
+        let r = rect(x, row.cy() - 13.0, 27.0, 26.0);
+        x += 31.0;
+        if !b.of.bare() {
+            ui.p.fill(r, 8.0, ui.c.track);
+        }
+        if let Some(i) = &b.image {
+            ui.p.image_fit(i, r.center(16.0, 16.0), if b.of.disabled() { 0.35 } else { 1.0 });
+        }
+        if !b.of.disabled() && !b.of.still() {
+            ui.spot(r, &b.of.tip, 8.0, Act::Thumb(w.hwnd, b.of.id, b.of.dismisses()));
+        }
+    }
+}
+
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let list = st.previews_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
     let player = preview_player(st, id);
-    if let Some(p) = player {
+    let (own, keys) = under_previews(st, id, ui.ctx.monitor);
+    if let Some(p) = player.filter(|_| keys > 0.0) {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
         let cmd = |b| Cmd::Preview(p.key, b);
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
     let rows = list.len().div_ceil(4).max(1);
-    let step = ((area.h - 20.0) / rows as f32).min(176.0);
+    let step = ((area.h - 20.0) / rows as f32).min(176.0 + own);
     for (n, w) in list.iter().enumerate() {
         let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
         let on = w.hwnd == st.active;
@@ -487,7 +520,10 @@ fn app_windows(ui: &mut Ui, id: &str) {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
-        preview(ui, w, r, true, player);
+        let mut a = r;
+        let row = a.cut_bottom(own);
+        preview(ui, w, a, true, player);
+        own_buttons(ui, w, row.offset(0.0, -5.0));
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
@@ -604,6 +640,18 @@ mod tests {
         assert!(preview_player(&st, "Player").is_none());
         st.players[0].can_next = true;
         assert!(preview_player(&st, "Player").is_some());
+    }
+
+    #[test]
+    fn what_an_app_has_chosen_comes_before_our_keys() {
+        let mut st = example();
+        assert_eq!(under_previews(&st, "Player", 1), (0.0, TRANSPORT));
+        let button = ThumbButton { of: Default::default(), image: None };
+        st.thumbs.insert(1, vec![button.clone()]);
+        assert_eq!(under_previews(&st, "Player", 1), (0.0, TRANSPORT), "nothing to see on it");
+        let image = Some(smooth_compose::Bitmap::new(1, 1, vec![0; 4]));
+        st.thumbs.insert(1, vec![ThumbButton { image, ..button }]);
+        assert_eq!(under_previews(&st, "Player", 1), (BUTTONS, 0.0));
     }
 
     #[test]

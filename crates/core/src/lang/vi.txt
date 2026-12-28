@@ -789,3 +789,5 @@ Stream = Phát
 Leave = Rời
 Mic on = Bật mic
 Mic off = Tắt mic
+Opens with = Mở với
+Last used = Dùng gần nhất

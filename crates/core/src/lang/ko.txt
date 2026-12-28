@@ -787,3 +787,5 @@ Stream = 방송
 Leave = 나가기
 Mic on = 마이크 켜기
 Mic off = 마이크 끄기
+Opens with = 처음 열 탭
+Last used = 마지막 사용

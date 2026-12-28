@@ -256,6 +256,14 @@ impl App {
         }
     }
 
+    /// What is below the pointer has moved.
+    pub fn point_again(&mut self) {
+        if let (Some((win, x, y)), Grab::None) = (self.pointer, &self.grab) {
+            if let Some(n) = self.index(win) {
+                self.point(n, Some((x, y)));
+            }
+        }
+    }
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
@@ -1221,12 +1229,12 @@ impl App {
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
-                    self.st.tab = Tab::Notes;
                     self.open(What::Home, Some(self.here()), None);
                 } else {
-                    self.st.tab = Tab::Notes;
                     toggle(self, What::Home, false);
                 }
+                // Whatever it opens with otherwise.
+                self.st.tab = Tab::Notes;
             }
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);

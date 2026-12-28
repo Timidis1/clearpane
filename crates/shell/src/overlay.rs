@@ -414,7 +414,7 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    // The apps hang on their left end: a new one on the right must not move those that are there.
+                    // The apps hang on their left end: what is on them would travel with the middle while they grow.
                     let anchor = if *i == Island::Apps { (0.0, edge.1) } else { edge };
                     let s = Surface::new(&cx, &self.style, size, &what, *r, anchor)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
@@ -717,6 +717,10 @@ impl Overlay {
                 self.thumbs_at = Some(at);
             }
         }
+    }
+    /// Whether there are live pictures of windows here, or about to be.
+    pub fn has_pictures(&self) -> bool {
+        [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().any(|s| !s.page.out.thumbs.is_empty())
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
         let k = self.scale;

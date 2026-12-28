@@ -440,9 +440,9 @@ impl Glass {
         self.fade_until.set(Some(Instant::now() + time));
         Ok(())
     }
-    /// How long until its right end has come as far as `x`, if it is on its way there.
-    pub fn reaches(&self, x: f32, now: Instant) -> Duration {
-        (0..100).map(|i| Duration::from_millis(i * 5)).find(|t| self.shape(now + *t).rect.right() >= x).unwrap_or_default()
+    /// How long until it is as wide as `w`, if it is growing to that.
+    pub fn reaches(&self, w: f32, now: Instant) -> Duration {
+        (0..100).map(|i| Duration::from_millis(i * 5)).find(|t| self.shape(now + *t).rect.w >= w).unwrap_or_default()
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {

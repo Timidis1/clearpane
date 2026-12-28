@@ -788,3 +788,5 @@ Stream = 配信
 Leave = 退出
 Mic on = マイクオン
 Mic off = マイクオフ
+Opens with = 最初に開くタブ
+Last used = 前回使用
