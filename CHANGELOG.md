@@ -7,6 +7,10 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 ## Unreleased
 
+### Better
+
+- Notifications of web apps such as Snapchat show the logo of the app, and those of other sites the one of Edge, instead of a letter.
+
 ### Fixed
 
 - Clicking a new song that pops up in the pill brings up the app that plays it, as it does in the other places.

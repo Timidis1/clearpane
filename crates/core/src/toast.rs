@@ -151,9 +151,47 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The site in a text, without the page: browsers name the senders of theirs `Browser!Profile https://site/`.
+pub fn site(s: &str) -> Option<&str> {
+    let rest = &s[s.find("https://")? + 8..];
+    let host = rest.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '-')).next()?;
+    host.contains('.').then_some(host)
+}
+/// The site that an installed web app stands for, from the manifest of its package.
+pub fn web_app(manifest: &str) -> Option<String> {
+    const START: &str = "--app-fallback-url=";
+    if let Some(i) = manifest.find(START) {
+        return site(manifest[i + START.len()..].split([' ', '"']).next()?).map(str::to_string);
+    }
+    // One that was installed from the browser is called `site-1A2B3C4D`.
+    let own = manifest.contains("--app-id=").then(|| &manifest[manifest.find("<Identity").unwrap_or(0)..])?;
+    let name = attr(&own[..own.find('>')?], "Name")?;
+    let (host, code) = name.rsplit_once('-')?;
+    (host.contains('.') && code.len() == 8 && code.chars().all(|c| c.is_ascii_hexdigit())).then(|| host.to_string())
+}
+/// Whether an app that stands for one site is behind what comes from another: `www.a.com` also is for `web.a.com`.
+pub fn same_site(app: &str, from: &str) -> bool {
+    let base = app.strip_prefix("www.").unwrap_or(app);
+    from.strip_suffix(base).is_some_and(|r| r.is_empty() || r.ends_with('.'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_site_finds_its_app() {
+        let edge = "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!";
+        assert_eq!(site(&format!("{edge}CgdEZ_AQ https://web.snapchat.com/")), Some("web.snapchat.com"));
+        assert_eq!(site(&format!("{edge}https://www.snapchat.com/web")), Some("www.snapchat.com"));
+        assert_eq!((site(edge), site("https://"), site("https://x/")), (None, None, None));
+        let store = r#"<Identity Name="Snap.App"/><Application uap10:Parameters="--app-id=ab --app-fallback-url=https://www.snapchat.com/web --display-mode=standalone">"#;
+        assert_eq!(web_app(store).as_deref(), Some("www.snapchat.com"));
+        assert_eq!(web_app(r#"<Identity Name="tv.youtube.com-36716A14" Version="1"/><Application Parameters="--app-id=ab">"#).as_deref(), Some("tv.youtube.com"));
+        assert_eq!(web_app(r#"<Identity Name="tv.youtube.com-36716A14"/>"#), None);
+        assert_eq!(web_app(r#"<Identity Name="Some-App"/> --app-id=ab"#), None);
+        assert!(same_site("www.snapchat.com", "web.snapchat.com") && same_site("www.snapchat.com", "www.snapchat.com") && same_site("a.com", "www.a.com"));
+        assert!(!same_site("tv.youtube.com", "www.youtube.com") && !same_site("www.chat.com", "snapchat.com"));
+    }
     #[test]
     fn a_call_waits_for_an_answer() {
         assert!(waits("<toast launch='x' scenario='incomingCall'><visual/></toast>") && waits(r#"<toast scenario="alarm"/>"#));
