@@ -2450,11 +2450,11 @@ impl App {
                 self.tell_discord(say::set(self.st.discord.voice));
             }
             InCall::Stream => {
-                // Discord does not let others start it, so go to where its own button is.
+                // Discord does not let others start it, so its own button is pressed.
                 if let Some(r) = &self.st.discord.room {
                     let l = r.link();
                     self.expect();
-                    util::thread("open", move || _ = util::open(&l));
+                    util::thread("share", move || _ = os::voice::share(&l));
                 }
                 self.close(false);
             }

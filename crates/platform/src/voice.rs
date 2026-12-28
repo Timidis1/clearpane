@@ -1,6 +1,8 @@
-//! Reads the voice channel from the window of Discord, the way a screen reader does. Nothing is clicked or changed there.
+//! Reads the voice channel from the window of Discord, the way a screen reader does. The only thing pressed there
+//! is the button that shares the screen, when somebody presses ours.
 use crate::util::{hwnd, process_path};
 use smooth_core::voice::{self as say, Part, Seen};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -40,6 +42,28 @@ pub fn windows() -> Vec<isize> {
     all
 }
 
+/// What the button that shares the screen is called, and the same one while it does. In other languages it is not found.
+const SHARE: [&str; 2] = ["Share Your Screen", "Stop Streaming"];
+/// Brings the channel up in Discord and presses its button there. Other programs cannot ask for it over the pipe. Discord then asks
+/// what to share. Without the button the channel is at least in front. Takes seconds, so not for the thread of the interface.
+pub fn share(link: &str) -> bool {
+    crate::util::open(link);
+    let Ok(r) = Reader::new() else { return false };
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        // The channel has to open first, and Discord only describes its window from the first question on.
+        std::thread::sleep(Duration::from_millis(250));
+        if let Some(h) = windows().into_iter().find(|h| r.press(*h, &SHARE).is_ok()) {
+            crate::wins::activate(h);
+            return true;
+        }
+    }
+    if let Some(h) = windows().first() {
+        crate::wins::activate(*h);
+    }
+    false
+}
+
 pub struct Reader {
     ui: IUIAutomation,
     walker: IUIAutomationTreeWalker,
@@ -64,6 +88,20 @@ impl Reader {
             names.AddProperty(UIA_ControlTypePropertyId)?;
             Ok(Reader { walker: ui.RawViewWalker()?, any: ui.CreateTrueCondition()?, title: id(say::TITLE)?, row: id(say::ROW)?, names, ui })
         }
+    }
+    fn press(&self, window: isize, names: &[&str]) -> Result<()> {
+        unsafe {
+            let root = self.ui.ElementFromHandle(hwnd(window))?;
+            let button = self.ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?;
+            let all = root.FindAllBuildCache(TreeScope_Descendants, &button, &self.names)?;
+            for i in 0..all.Length()? {
+                let b = all.GetElement(i)?;
+                if names.contains(&b.CachedName()?.to_string().as_str()) {
+                    return b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke();
+                }
+            }
+        }
+        Err(ERROR_NOT_FOUND.into())
     }
     /// Nothing if nobody is in a voice channel there.
     pub fn look(&self, window: isize) -> Option<Seen> {
@@ -123,6 +161,15 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "presses the real button in Discord, run while in a voice channel"]
+    fn discord_asks_what_to_share() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Reader::new().unwrap();
+        assert!(windows().into_iter().any(|h| r.press(h, &SHARE[..1]).is_ok()));
+    }
     #[test]
     #[ignore = "reads the real window of Discord, run while in a voice channel"]
     fn the_channel_is_read_from_the_window() {

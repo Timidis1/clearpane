@@ -23,6 +23,8 @@ If you connect Discord, it asks you first. After that the Discord app on your PC
 Clearpane uses this only to show it to you. It does not read your messages, does not keep the names or pictures on the disk, and does not pass
 anything on. The only thing it keeps is the key Discord gives it, encrypted by Windows for your user. That key is only ever sent to Discord.
 
+*Stream* looks for the button that shares your screen in the Discord window and presses it. What is shared is up to you and Discord.
+
 *Settings → Discord → Disconnect* deletes the key and tells Discord to end it. You can also remove Clearpane in Discord under *User Settings →
 Authorized Apps*.
 

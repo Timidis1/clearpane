@@ -7,9 +7,6 @@ use smooth_core::color::Color;
 use smooth_core::config::Joins;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
 
 const PIC: f32 = 22.0;
 pub const H: f32 = 34.0;
@@ -54,21 +51,17 @@ pub fn bubble(st: &State) -> bool {
 }
 
 /// What is crossed out. Windows has no such headphones, so both are from Pictogrammers (Apache 2.0, pictogrammers.com).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy)]
 enum Off {
     Mic,
     Ears,
 }
 fn off(ui: &Ui, what: Off, r: Rect, size: f32, col: Color) {
-    type Made = HashMap<(Off, [u32; 4]), Rc<Bitmap>>;
-    thread_local! {
-        static MADE: RefCell<Made> = RefCell::default();
-    }
     let tint = [col.r, col.g, col.b, col.a];
-    let b = MADE.with_borrow_mut(|all| {
-        if let Some(b) = all.get(&(what, tint.map(f32::to_bits))) {
-            return Some(b.clone());
-        }
+    // With the other pictures, which are gone before the graphics are when the program ends.
+    let key = format!("off:{}:{:?}", what as u8, tint.map(|v| (v * 255.0).round() as u8));
+    let mut icons = ui.st.icons.borrow_mut();
+    let b = icons.entry(key).or_insert_with(|| {
         let png: &[u8] = match what {
             Off::Mic => include_bytes!("../../res/mic-off.png"),
             Off::Ears => include_bytes!("../../res/headphone-off.png"),
@@ -78,12 +71,10 @@ fn off(ui: &Ui, what: Off, r: Rect, size: f32, col: Color) {
             let seen = x[3] as f32 * tint[3];
             *x = [tint[2] * seen, tint[1] * seen, tint[0] * seen, seen].map(|v| v.round() as u8);
         }
-        let b = Bitmap::new(p.w, p.h, p.bgra);
-        all.insert((what, tint.map(f32::to_bits)), b.clone());
-        Some(b)
+        Some(Bitmap::new(p.w, p.h, p.bgra))
     });
     if let Some(b) = b {
-        ui.p.image(&b, r.center(size, size), 0.0, 1.0);
+        ui.p.image(b, r.center(size, size), 0.0, 1.0);
     }
 }
 
