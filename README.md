@@ -2,12 +2,48 @@
 
 A new look for Windows 11, built on [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors.
 
-Smooth replaces the taskbar, Start, Alt+Tab and the quick settings. Smooth Clearpane is meant to bring the same glass to the rest of
-Windows: the file manager, Task Manager, settings, title bars and the right-click menu.
-
-> **Early.** The file explorer, Task Manager, settings, title bars and the desktop's right-click menu are here. More screens of Windows are still to come.
+It takes the place of the Windows interface: the taskbar, Start, Alt+Tab and quick settings, and now the file explorer, Task Manager, settings, title
+bars and the right-click menu too. It is all the same glass, and it takes its colours from your wallpaper.
 
 ![The bar, quick settings, home panel and Start](docs/images/dark.jpg)
+
+> **Early.** Version 0.2 is young, so expect rough edges. More screens of Windows are still to come.
+
+## What it does
+
+### File explorer
+
+Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>E</kbd> and the folders you open go there. A right click on the desktop
+brings up a menu that matches.
+
+![The file explorer with pictures and their details, and the right-click menu of the desktop](docs/images/files.jpg)
+
+### Task Manager and settings
+
+- **Task Manager:** what your programs use, with a button to end them.
+- **Themes:** every Windows theme with its picture, any accent colour you like, and light or dark for apps and for Start on their own.
+- **Title bars:** the windows of other apps get matching ones.
+
+![Task Manager, and the page for themes in the settings](docs/images/windows.jpg)
+
+### Pop-ups, sports and screens
+
+- **Notifications and songs** pop up in the pill, or in the corner you drag them to. The banners of Windows can be off for all apps or only some.
+- **Sports:** follow your teams in the NFL, NBA, NHL, MLB, college sports and the big soccer leagues. The bar shows the live score or the next game.
+- **Screens:** drag them to where they stand, and change resolution, refresh rate, scale, HDR and brightness. A change goes back by itself unless you
+  keep it.
+- **The bar:** drag the pill and the other islands where you like, or keep the apps or the pill in the middle of the screen.
+- **Discord, experimental:** your voice channel on the bar, and who joins it. Off until you switch it on. Discord has not approved this.
+
+![Pop-ups in the corner, the page for screens, and sports and Discord on the bar](docs/images/popups.jpg)
+
+### Keep what you like of Windows
+
+The file explorer, Task Manager, settings, title bars and right-click menu each have a switch. Turn one off under *Look* in the settings, and Windows shows
+its own again.
+
+The home panel, clipboard, search and the rest come from Smooth, whose [readme](https://github.com/fursonek/smooth#what-it-does) shows them.
+What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Getting it
 
