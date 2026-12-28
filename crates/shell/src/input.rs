@@ -46,6 +46,8 @@ pub enum Grab {
 }
 
 /// Pointer travel that turns a click into a drag.
+/// How long the pointer lies still on the song before the music opens.
+const SONG: u64 = 400;
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
@@ -260,11 +262,17 @@ impl App {
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
-        self.pointer = at.map(|(x, y)| (win, x, y));
+        let before = std::mem::replace(&mut self.pointer, at.map(|(x, y)| (win, x, y)));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
+            }
+            // On its way across the pill it is not asking for the music.
+            if let (Some((_, Slot::Bar(Island::Pill), _)), Some((_, a, b)), Some((x, y))) = (hit, before, at) {
+                if (x - a).abs().max((y - b).abs()) > 1.5 && self.shown.panel.is_none() && self.waiting(Tick::Tip) && self.st.plays() {
+                    self.later(Tick::Tip, self.rest(SONG));
+                }
             }
             return;
         }
@@ -308,9 +316,7 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
-        // Whoever has just called the bar is still looking for something, not pointing at it.
-        let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
-        let rest = if calling { 1000 } else { 450 };
+        let rest = self.rest(450);
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -335,9 +341,17 @@ impl App {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
         } else if self.shown.panel.is_none() && song {
-            self.after(Tick::Tip, if calling { rest } else { 220 });
+            self.after(Tick::Tip, self.rest(SONG));
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
+        }
+    }
+    /// How long to rest on something. Whoever has just called the bar is still looking for something, not pointing at it.
+    fn rest(&self, ms: u64) -> u64 {
+        if self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s)) {
+            1000
+        } else {
+            ms
         }
     }
     fn hide_tip(&mut self) {
