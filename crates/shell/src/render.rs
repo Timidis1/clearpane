@@ -259,7 +259,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             (st.discord.line, st.discord.window) = match name {
                 "discord-app" | "discord-card" => (Line::On, None),
-                "discord-refused" => (Line::Failed("Invalid scope".into()), Some(true)),
+                "discord-refused" => (Line::Unapproved, Some(true)),
                 "discord-off" => (Line::Off, None),
                 _ => (Line::Off, Some(true)),
             };

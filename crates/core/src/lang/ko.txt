@@ -774,6 +774,7 @@ Turn Windows banners back on for = Windows 배너를 다시 켤 앱
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = 이 앱들은 캡슐 대신 Windows가 표시합니다. 앱은 알림을 보낸 뒤 목록에 나타납니다.
 Card = 카드
 Where notifications pop up = 알림이 표시되는 위치
+Discord has not approved Clearpane yet. Your channel is read from its window instead. = Discord가 아직 Clearpane을 승인하지 않았습니다. 대신 Discord 창에서 채널을 읽습니다.
 If Discord does not allow the connection, your channel is read from its window instead. = Discord가 연결을 허용하지 않으면 대신 Discord 창에서 채널을 읽습니다.
 Only music = 음악만
 Leaves out videos in a browser, such as YouTube, on the bar too = YouTube 같은 브라우저 동영상을 바에서도 제외합니다

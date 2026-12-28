@@ -585,6 +585,7 @@ fn rows(l: &mut List, p: Page) {
                     Line::Away => l.button(tr("Discord is not open"), tr("Connects by itself once it is"), tr("Disconnect"), Act::Discord(false)),
                     Line::Asking => l.button(tr("Say yes in Discord"), tr("It is asking for your permission"), tr("Cancel"), Act::Discord(false)),
                     Line::On => l.button(tr("Connected"), "", tr("Disconnect"), Act::Discord(false)),
+                    Line::Unapproved => l.button(tr("Not connected"), tr("Discord has not approved Clearpane yet. Your channel is read from its window instead."), tr("Try again"), Act::Discord(true)),
                     Line::Failed(e) => l.button(tr("Not connected"), e, tr("Try again"), Act::Discord(true)),
                 }
             }

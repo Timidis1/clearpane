@@ -775,6 +775,7 @@ Turn Windows banners back on for = Windows bildirim başlıklarını yeniden aç
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Bunları kapsül yerine Windows gösterir. Uygulamalar bildirim gönderdikten sonra burada listelenir.
 Card = Kart
 Where notifications pop up = Bildirimlerin göründüğü yerde
+Discord has not approved Clearpane yet. Your channel is read from its window instead. = Discord henüz Clearpane'i onaylamadı. Kanalın bunun yerine penceresinden okunur.
 If Discord does not allow the connection, your channel is read from its window instead. = Discord bağlantıya izin vermezse kanalın bunun yerine penceresinden okunur.
 Only music = Yalnızca müzik
 Leaves out videos in a browser, such as YouTube, on the bar too = YouTube gibi tarayıcıdaki videoları çubukta da göstermez

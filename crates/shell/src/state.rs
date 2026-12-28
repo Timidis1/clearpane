@@ -129,6 +129,8 @@ pub enum Line {
     /// It is asking the user.
     Asking,
     On,
+    /// Discord has not approved us, and this user is not a tester.
+    Unapproved,
     Failed(String),
 }
 /// Whoever came into the channel just now.

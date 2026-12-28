@@ -85,6 +85,10 @@ pub fn ready(text: &str) -> Option<String> {
 pub fn message(v: &Value) -> String {
     ["message", "error_description", "error"].iter().find_map(|k| v[*k].as_str()).unwrap_or("Discord").to_string()
 }
+/// Whether that is what Discord says to an application it has not approved, unless its user is a tester.
+pub fn unapproved(e: &str) -> bool {
+    e.contains("invalid_scope")
+}
 fn word(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
@@ -491,6 +495,7 @@ mod tests {
         assert_eq!(Keys::read(r#"{"error":"invalid_grant"}"#, "12", 0), None);
         let no = r#"{"cmd":"AUTHORIZE","evt":"ERROR","data":{"code":5000,"message":"No"}}"#;
         assert_eq!((answer(no, "AUTHORIZE"), answer(no, "AUTHENTICATE")), (Some(Err("No".into())), None));
+        assert!(unapproved("OAuth2 Error: invalid_scope: The requested scope is invalid, unknown, or malformed.") && !unapproved("No"));
         assert_eq!(ready(r#"{"cmd":"DISPATCH","evt":"READY","data":{"user":{"id":"53"}}}"#).as_deref(), Some("53"));
     }
 }

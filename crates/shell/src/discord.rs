@@ -222,7 +222,7 @@ impl One {
         }
     }
     fn first(&self, p: &Pipe) -> Result<Keys, End> {
-        let failed = |e: String| End::For(Line::Failed(e));
+        let failed = |e: String| End::For(if say::unapproved(&e) { Line::Unapproved } else { Line::Failed(e) });
         self.tell(Said::Line(Line::Asking));
         let (secret, sum) = os::challenge().ok_or(End::Lost)?;
         let v = self.question(p, "AUTHORIZE", &say::authorize(&self.app, &sum))?.map_err(failed)?;

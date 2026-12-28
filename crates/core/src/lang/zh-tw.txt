@@ -775,6 +775,7 @@ Turn Windows banners back on for = 為以下應用程式重新開啟 Windows 橫
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = 這些通知由 Windows 顯示，而不是膠囊列。應用程式傳送過通知後會出現在這裡。
 Card = 卡片
 Where notifications pop up = 在通知彈出的位置
+Discord has not approved Clearpane yet. Your channel is read from its window instead. = Discord 尚未核准 Clearpane。目前改為從其視窗讀取你的頻道。
 If Discord does not allow the connection, your channel is read from its window instead. = 如果 Discord 不允許連線，則改為從其視窗讀取你的頻道。
 Only music = 僅音樂
 Leaves out videos in a browser, such as YouTube, on the bar too = 不顯示瀏覽器中的影片，例如 YouTube，工作列上也一樣

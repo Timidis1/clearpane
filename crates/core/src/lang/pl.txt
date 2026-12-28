@@ -772,6 +772,7 @@ Turn Windows banners back on for = Włącz z powrotem banery Windows dla
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Te pokazuje Windows zamiast pigułki. Aplikacje pojawiają się tu, gdy wyślą powiadomienie.
 Card = Karta
 Where notifications pop up = Jak powiadomienia
+Discord has not approved Clearpane yet. Your channel is read from its window instead. = Discord nie zatwierdził jeszcze Clearpane. Kanał jest odczytywany z okna.
 If Discord does not allow the connection, your channel is read from its window instead. = Jeśli Discord nie pozwoli na połączenie, twój kanał jest odczytywany z jego okna.
 Only music = Tylko muzyka
 Leaves out videos in a browser, such as YouTube, on the bar too = Pomija filmy w przeglądarce, na przykład YouTube, także na pasku

@@ -776,6 +776,7 @@ Turn Windows banners back on for = Bật lại biểu ngữ của Windows cho
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Windows hiện các thông báo này thay cho nút trung tâm. Ứng dụng có trong danh sách sau khi đã gửi thông báo.
 Card = Thẻ
 Where notifications pop up = Nơi thông báo hiện ra
+Discord has not approved Clearpane yet. Your channel is read from its window instead. = Discord chưa phê duyệt Clearpane. Kênh của bạn được đọc từ cửa sổ của nó.
 If Discord does not allow the connection, your channel is read from its window instead. = Nếu Discord không cho phép kết nối, kênh của bạn sẽ được đọc từ cửa sổ của nó.
 Only music = Chỉ âm nhạc
 Leaves out videos in a browser, such as YouTube, on the bar too = Bỏ qua video trong trình duyệt, như YouTube, cả trên thanh
