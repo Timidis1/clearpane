@@ -5,6 +5,12 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
+## Unreleased
+
+### Fixed
+
+- Clicking a new song that pops up in the pill brings up the app that plays it, as it does in the other places.
+
 ## 0.2.0
 
 ### New
