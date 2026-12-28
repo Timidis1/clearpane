@@ -2,13 +2,15 @@
 //! offers other programs. <https://docs.discord.com/developers/topics/rpc>
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
 
 /// Our number at Discord. It is no secret. Until somebody has connected, or when Discord does not let them, its window is read
 /// instead: see `voice`.
 pub const APP: &str = "1586922347938451609";
-/// The first is needed for the picture of the server, the second for who comes and goes, the last for who we are.
-const SCOPES: [&str; 3] = ["rpc", "rpc.voice.read", "identify"];
+/// What to ask for, the most first. `rpc` is for the server, for leaving and, with the one for the screen, for streaming; Discord may
+/// keep it for the testers of an application. `rpc.voice.read` is for who comes and goes, `rpc.voice.write` for muting, and
+/// `identify` for who we are.
+pub const SCOPES: [&[&str]; 3] =
+    [&["rpc", "rpc.voice.read", "rpc.voice.write", "rpc.screenshare.write", "identify"], &["rpc", "rpc.voice.read", "rpc.voice.write", "identify"], &["rpc.voice.read", "rpc.voice.write", "identify"]];
 const CDN: &str = "https://cdn.discordapp.com/";
 
 /// The number to use: ours, or the one from the settings.
@@ -48,11 +50,29 @@ pub fn hello(app: &str) -> String {
     json!({ "v": 1, "client_id": app }).to_string()
 }
 /// Makes Discord ask the user.
-pub fn authorize(app: &str, challenge: &str) -> String {
-    command("AUTHORIZE", json!({ "client_id": app, "scopes": SCOPES, "code_challenge": challenge, "code_challenge_method": "S256" }))
+pub fn authorize(app: &str, scopes: &[&str], challenge: &str) -> String {
+    command("AUTHORIZE", json!({ "client_id": app, "scopes": scopes, "code_challenge": challenge, "code_challenge_method": "S256" }))
 }
 pub fn authenticate(token: &str) -> String {
     command("AUTHENTICATE", json!({ "access_token": token }))
+}
+
+const LEAVE: &str = "SELECT_VOICE_CHANNEL";
+const SET: &str = "SET_VOICE_SETTINGS";
+const STREAM: &str = "TOGGLE_SCREENSHARE";
+pub fn set(v: Voice) -> String {
+    command(SET, json!({ "mute": v.mute, "deaf": v.deaf }))
+}
+/// Ask for it again.
+pub fn voice() -> String {
+    command("GET_VOICE_SETTINGS", json!({}))
+}
+pub fn leave() -> String {
+    command(LEAVE, json!({ "channel_id": null }))
+}
+/// Discord asks what to show, or stops showing it. It is not in its documentation.
+pub fn stream() -> String {
+    command(STREAM, json!({}))
 }
 
 /// The answer to one of our questions, or why there is none; nothing if this is about something else.
@@ -72,6 +92,11 @@ pub fn ready(text: &str) -> Option<String> {
 /// What went wrong, in the words of Discord.
 pub fn message(v: &Value) -> String {
     ["message", "error_description", "error"].iter().find_map(|k| v[*k].as_str()).unwrap_or("Discord").to_string()
+}
+/// Whether it was refused for what we asked for, and not by the user.
+pub fn too_much(why: &str) -> bool {
+    let why = why.to_lowercase();
+    !why.contains("access_denied") && !why.contains("cancel") && ["scope", "tester", "whitelist", "not authorized"].iter().any(|w| why.contains(w))
 }
 fn word(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
@@ -132,6 +157,50 @@ pub struct Person {
     /// The address of their picture, or nothing.
     pub face: String,
 }
+/// Somebody in the channel.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Guest {
+    pub person: Person,
+    pub voice: Voice,
+}
+/// Who does not speak, and who does not listen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Voice {
+    pub mute: bool,
+    pub deaf: bool,
+}
+impl Voice {
+    /// Whoever hears nothing says nothing either.
+    pub fn silent(self) -> bool {
+        self.mute || self.deaf
+    }
+    /// The microphone was pressed. To speak again is to listen again, as in Discord.
+    pub fn speak(self) -> Voice {
+        if self.silent() {
+            Voice::default()
+        } else {
+            Voice { mute: true, deaf: false }
+        }
+    }
+    pub fn listen(self) -> Voice {
+        Voice { deaf: !self.deaf, ..self }
+    }
+}
+/// What Discord lets us do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct May {
+    /// To see the server, and to leave the channel.
+    pub all: bool,
+    pub mute: bool,
+    pub stream: bool,
+}
+impl May {
+    /// From the answer to `AUTHENTICATE`.
+    pub fn read(v: &Value) -> May {
+        let has = |s: &str| v["scopes"].as_array().is_some_and(|a| a.iter().any(|x| x == s));
+        May { all: has("rpc"), mute: has("rpc.voice.write"), stream: has("rpc") && has("rpc.screenshare.write") }
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Room {
     pub id: String,
@@ -163,6 +232,10 @@ fn person(v: &Value) -> Option<Person> {
     let face = hash.map_or(String::new(), |h| format!("{CDN}avatars/{id}/{h}.png?size=128"));
     Some(Person { id, name, face })
 }
+fn guest(v: &Value) -> Option<Guest> {
+    let on = |k: &str| v["voice_state"][k] == true;
+    Some(Guest { person: person(v)?, voice: Voice { mute: on("mute") || on("self_mute"), deaf: on("deaf") || on("self_deaf") } })
+}
 /// Only from where Discord keeps its pictures, and as one we can read.
 fn picture(url: &str) -> String {
     let Some(path) = url.strip_prefix(CDN) else { return String::new() };
@@ -179,6 +252,11 @@ pub enum News {
     /// The channel somebody is in now, if any.
     Room(Option<Room>),
     Joined(Person),
+    /// Everybody in the channel, whoever is signed in first.
+    Here(Vec<Guest>),
+    Voice(Voice),
+    /// It did not do what we asked for.
+    Refused,
 }
 
 /// Follows the channel from what Discord says, and knows what to ask next.
@@ -189,17 +267,26 @@ pub struct Session {
     at: Option<Option<String>>,
     room: Option<Room>,
     /// Whoever is in there already.
-    here: HashSet<String>,
+    here: Vec<Guest>,
+    may: May,
+    /// How the connection to the channel was last.
+    link: String,
 }
 impl Session {
-    pub fn new(me: String) -> Session {
-        Session { me, ..Default::default() }
+    pub fn new(me: String, may: May) -> Session {
+        Session { me, may, ..Default::default() }
     }
     pub fn start(&self) -> Vec<String> {
-        vec![listen("SUBSCRIBE", "VOICE_CHANNEL_SELECT", json!({})), command("GET_SELECTED_VOICE_CHANNEL", json!({}))]
+        // Without the whole of it Discord does not say which channel was chosen, only that a connection came or went.
+        let moves = if self.may.all { "VOICE_CHANNEL_SELECT" } else { "VOICE_CONNECTION_STATUS" };
+        vec![listen("SUBSCRIBE", moves, json!({})), listen("SUBSCRIBE", "VOICE_SETTINGS_UPDATE", json!({})), command("GET_VOICE_SETTINGS", json!({})), command("GET_SELECTED_VOICE_CHANNEL", json!({}))]
     }
-    fn follow(&self, id: &str, on: bool) -> [String; 2] {
-        ["VOICE_STATE_CREATE", "VOICE_STATE_DELETE"].map(|e| listen(if on { "SUBSCRIBE" } else { "UNSUBSCRIBE" }, e, json!({ "channel_id": id })))
+    fn everybody(&mut self) -> News {
+        self.here.sort_by_key(|g| g.person.id != self.me);
+        News::Here(self.here.clone())
+    }
+    fn follow(&self, id: &str, on: bool) -> [String; 3] {
+        ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"].map(|e| listen(if on { "SUBSCRIBE" } else { "UNSUBSCRIBE" }, e, json!({ "channel_id": id })))
     }
     /// What to say to Discord now, and what is new.
     pub fn hear(&mut self, text: &str) -> (Vec<String>, Vec<News>) {
@@ -213,39 +300,67 @@ impl Session {
                     self.go(to, &mut say, &mut news);
                 }
             }
-            ("DISPATCH", "VOICE_STATE_CREATE") if self.room.is_some() => {
-                if let Some(p) = person(d) {
-                    if self.here.insert(p.id.clone()) && p.id != self.me {
-                        news.push(News::Joined(p));
+            ("DISPATCH", "VOICE_CONNECTION_STATUS") => {
+                let link = word(&d["state"]);
+                if link != self.link && matches!(link.as_str(), "VOICE_CONNECTED" | "DISCONNECTED" | "VOICE_DISCONNECTED") {
+                    say.push(command("GET_SELECTED_VOICE_CHANNEL", json!({})));
+                }
+                self.link = link;
+            }
+            ("DISPATCH", e @ ("VOICE_STATE_CREATE" | "VOICE_STATE_UPDATE")) if self.room.is_some() => {
+                if let Some(g) = guest(d) {
+                    match self.here.iter_mut().find(|x| x.person.id == g.person.id) {
+                        Some(x) if *x == g => return (say, news),
+                        Some(x) => *x = g,
+                        // Whoever has left may still be spoken of.
+                        None if e == "VOICE_STATE_UPDATE" => return (say, news),
+                        None => {
+                            if g.person.id != self.me {
+                                news.push(News::Joined(g.person.clone()));
+                            }
+                            self.here.push(g);
+                        }
                     }
+                    news.push(self.everybody());
                 }
             }
-            ("DISPATCH", "VOICE_STATE_DELETE") => {
-                self.here.remove(d["user"]["id"].as_str().unwrap_or_default());
+            ("DISPATCH", "VOICE_STATE_DELETE") if self.room.is_some() => {
+                let n = self.here.len();
+                self.here.retain(|g| d["user"]["id"] != g.person.id.as_str());
+                if self.here.len() != n {
+                    news.push(self.everybody());
+                }
             }
+            ("DISPATCH", "VOICE_SETTINGS_UPDATE") | ("GET_VOICE_SETTINGS" | SET, "") => {
+                if let (Some(mute), Some(deaf)) = (d["mute"].as_bool(), d["deaf"].as_bool()) {
+                    news.push(News::Voice(Voice { mute, deaf }));
+                }
+            }
+            (LEAVE | SET | STREAM, "ERROR") => news.push(News::Refused),
             ("GET_SELECTED_VOICE_CHANNEL", "") => {
                 let id = number(&d["id"]);
                 match &self.at {
                     // The first answer. Whoever comes from now on has to be told apart from who is there, so it is asked again.
                     None => self.go(id, &mut say, &mut news),
+                    Some(at) if *at != id && !self.may.all => self.go(id, &mut say, &mut news),
                     Some(at) if *at == id && id.is_some() => {
-                        let people: Vec<Person> = d["voice_states"].as_array().into_iter().flatten().filter_map(person).collect();
+                        self.here = d["voice_states"].as_array().into_iter().flatten().filter_map(guest).collect();
                         let guild = number(&d["guild_id"]).unwrap_or_default();
                         let mut name = word(&d["name"]).trim().to_string();
                         let mut room = Room { id: id.unwrap_or_default(), ..Default::default() };
                         if guild.is_empty() {
                             // A call is called after who is on the other end.
-                            if let Some(p) = people.iter().find(|p| p.id != self.me) {
+                            if let Some(p) = self.here.iter().map(|g| &g.person).find(|p| p.id != self.me) {
                                 name = if name.is_empty() { p.name.clone() } else { name };
                                 room.icon = p.face.clone();
                             }
-                        } else {
+                        } else if self.may.all {
                             say.push(command("GET_GUILD", json!({ "guild_id": guild })));
                         }
                         (room.name, room.guild) = (name, guild);
-                        self.here = people.into_iter().map(|p| p.id).collect();
                         self.room = Some(room.clone());
                         news.push(News::Room(Some(room)));
+                        news.push(self.everybody());
                     }
                     // About a channel that has been left in the meantime.
                     _ => {}
@@ -295,7 +410,7 @@ mod tests {
     }
     /// In channel 5 with Ola there.
     fn inside() -> Session {
-        let mut s = Session::new("1".into());
+        let mut s = Session::new("1".into(), May { all: true, mute: true, stream: true });
         s.hear(&event("VOICE_CHANNEL_SELECT", json!({ "channel_id": "5", "guild_id": "7" })));
         s.hear(&selected("5", &[state("1", "Me"), state("2", "Ola")]));
         s
@@ -303,46 +418,96 @@ mod tests {
 
     #[test]
     fn joining_a_channel_shows_it_with_its_server() {
-        let mut s = Session::new("1".into());
-        assert_eq!(s.start().len(), 2);
+        let mut s = Session::new("1".into(), May { all: true, mute: true, stream: true });
+        assert_eq!(s.start().len(), 4);
         let (say, news) = s.hear(&selected("5", &[state("1", "Me")]));
-        assert!(news.is_empty() && say.len() == 3 && say[0].contains("VOICE_STATE_CREATE") && say[2].contains("GET_SELECTED"));
+        assert!(news.is_empty() && say.len() == 4 && say[0].contains("VOICE_STATE_CREATE") && say[3].contains("GET_SELECTED"));
         let (say, news) = s.hear(&selected("5", &[state("1", "Me")]));
         assert!(say[0].contains("GET_GUILD") && matches!(&news[0], News::Room(Some(r)) if r.name == "Raid night" && r.icon.is_empty()));
         let (_, news) = s.hear(r#"{"cmd":"GET_GUILD","data":{"id":"7","name":"Lanterns","icon_url":"https://cdn.discordapp.com/icons/7/ab.webp?size=32"}}"#);
         let News::Room(Some(r)) = &news[0] else { panic!() };
         assert_eq!((r.server.as_str(), r.icon.as_str(), r.link().as_str()), ("Lanterns", "https://cdn.discordapp.com/icons/7/ab.png?size=128", "discord://-/channels/7/5"));
         let (say, news) = s.hear(&event("VOICE_CHANNEL_SELECT", json!({ "channel_id": null })));
-        assert_eq!((say.len(), news), (2, vec![News::Room(None)]));
+        assert_eq!((say.len(), news), (3, vec![News::Room(None)]));
     }
     #[test]
     fn only_who_comes_later_is_announced_and_by_nickname() {
         let mut s = inside();
-        let mut comes = |id: &str, nick: &str| s.hear(&event("VOICE_STATE_CREATE", state(id, nick))).1;
+        let joined = |n: Vec<News>| n.into_iter().filter(|n| matches!(n, News::Joined(_))).collect::<Vec<_>>();
+        let mut comes = |id: &str, nick: &str| joined(s.hear(&event("VOICE_STATE_CREATE", state(id, nick))).1);
         assert!(comes("1", "Me").is_empty() && comes("2", "Ola").is_empty());
         assert_eq!(comes("3", "Mara"), [News::Joined(Person { id: "3".into(), name: "Mara".into(), face: "https://cdn.discordapp.com/avatars/3/a_b1.png?size=128".into() })]);
         assert!(comes("3", "Mara").is_empty());
         assert!(matches!(&comes("4", "")[0], News::Joined(p) if p.name == "user4"));
         s.hear(&event("VOICE_STATE_DELETE", state("3", "Mara")));
-        assert_eq!(s.hear(&event("VOICE_STATE_CREATE", state("3", "Mara"))).1.len(), 1);
+        assert_eq!(joined(s.hear(&event("VOICE_STATE_CREATE", state("3", "Mara"))).1).len(), 1);
     }
     #[test]
     fn moving_on_forgets_the_old_channel() {
         let mut s = inside();
         let (say, news) = s.hear(&event("VOICE_CHANNEL_SELECT", json!({ "channel_id": "6" })));
-        assert!(say.len() == 5 && say[0].contains("UNSUBSCRIBE") && news.is_empty());
+        assert!(say.len() == 7 && say[0].contains("UNSUBSCRIBE") && news.is_empty());
         // What is still said about the old one.
         assert!(s.hear(&event("VOICE_STATE_CREATE", state("9", "Late"))).1.is_empty());
         assert!(s.hear(&selected("5", &[])).1.is_empty());
-        assert_eq!(s.hear(&selected("6", &[state("9", "Late")])).1.len(), 1);
+        assert_eq!(s.hear(&selected("6", &[state("9", "Late")])).1.len(), 2);
     }
     #[test]
     fn a_call_is_called_after_the_other_one() {
-        let mut s = Session::new("1".into());
+        let mut s = Session::new("1".into(), May { all: true, mute: true, stream: true });
         s.hear(&event("VOICE_CHANNEL_SELECT", json!({ "channel_id": "5" })));
         let call = json!({ "cmd": "GET_SELECTED_VOICE_CHANNEL", "data": { "id": "5", "guild_id": null, "name": "", "voice_states": [state("1", "Me"), state("2", "Ola")] } });
         let (say, news) = s.hear(&call.to_string());
         assert!(say.is_empty() && matches!(&news[0], News::Room(Some(r)) if r.name == "Ola" && r.link().contains("@me/5") && !r.icon.is_empty()));
+    }
+    #[test]
+    fn everybody_in_the_channel_and_who_is_muted() {
+        let mut s = inside();
+        let quiet = |id: &str, nick: &str, k: &str| {
+            let mut v = state(id, nick);
+            v["voice_state"] = json!({ k: true });
+            v
+        };
+        let names = |n: &[News]| match n.last() {
+            Some(News::Here(all)) => all.iter().map(|g| format!("{}{}", g.person.name, if g.voice.silent() { " -" } else { "" })).collect::<Vec<_>>().join(", "),
+            _ => String::new(),
+        };
+        assert_eq!(names(&s.hear(&event("VOICE_STATE_CREATE", state("3", "Mara"))).1), "Me, Ola, Mara");
+        assert_eq!(names(&s.hear(&event("VOICE_STATE_UPDATE", quiet("2", "Ola", "self_mute"))).1), "Me, Ola -, Mara");
+        assert!(s.hear(&event("VOICE_STATE_UPDATE", quiet("2", "Ola", "self_mute"))).1.is_empty());
+        assert_eq!(names(&s.hear(&event("VOICE_STATE_DELETE", state("2", "Ola"))).1), "Me, Mara");
+        assert!(s.hear(&event("VOICE_STATE_UPDATE", state("2", "Ola"))).1.is_empty());
+        // Whoever is signed in stays on top, also when they come last.
+        assert_eq!(names(&s.hear(&selected("5", &[state("3", "Mara"), quiet("1", "Me", "deaf")])).1), "Me -, Mara");
+    }
+    #[test]
+    fn muting_goes_as_in_discord() {
+        let v = |mute, deaf| Voice { mute, deaf };
+        assert_eq!((v(false, false).speak(), v(true, false).speak(), v(false, true).speak()), (v(true, false), v(false, false), v(false, false)));
+        assert_eq!((v(false, false).listen(), v(true, true).listen()), (v(false, true), v(true, false)));
+        let mut s = inside();
+        assert_eq!(s.hear(r#"{"cmd":"SET_VOICE_SETTINGS","evt":null,"data":{"mute":true,"deaf":false}}"#).1, [News::Voice(v(true, false))]);
+        for cmd in [set(v(true, false)), leave(), stream()] {
+            let mut no: Value = serde_json::from_str(&cmd).unwrap();
+            (no["evt"], no["data"]) = ("ERROR".into(), json!({ "code": 4006, "message": "No" }));
+            assert_eq!(s.hear(&no.to_string()).1, [News::Refused]);
+        }
+    }
+    #[test]
+    fn with_less_allowed_it_still_follows() {
+        let may = May::read(&json!({ "scopes": ["rpc.voice.read", "rpc.voice.write", "identify"] }));
+        assert_eq!(may, May { all: false, mute: true, stream: false });
+        let mut s = Session::new("1".into(), may);
+        assert!(s.start()[0].contains("VOICE_CONNECTION_STATUS"));
+        assert!(s.hear(r#"{"cmd":"GET_SELECTED_VOICE_CHANNEL","evt":null,"data":null}"#).0.is_empty());
+        let link = |x: &str| event("VOICE_CONNECTION_STATUS", json!({ "state": x }));
+        assert_eq!(s.hear(&link("VOICE_CONNECTED")).0.len(), 1);
+        assert!(s.hear(&link("VOICE_CONNECTED")).0.is_empty());
+        assert_eq!(s.hear(&selected("5", &[state("1", "Me")])).0.len(), 4);
+        let (say, news) = s.hear(&selected("5", &[state("1", "Me")]));
+        assert!(say.is_empty() && matches!(&news[0], News::Room(Some(r)) if r.name == "Raid night"));
+        s.hear(&link("DISCONNECTED"));
+        assert_eq!(s.hear(r#"{"cmd":"GET_SELECTED_VOICE_CHANNEL","evt":null,"data":null}"#).1, [News::Room(None)]);
     }
     #[test]
     fn pictures_only_come_from_discord() {
@@ -371,6 +536,7 @@ mod tests {
         assert_eq!(Keys::read(r#"{"error":"invalid_grant"}"#, "12", 0), None);
         let no = r#"{"cmd":"AUTHORIZE","evt":"ERROR","data":{"code":5000,"message":"No"}}"#;
         assert_eq!((answer(no, "AUTHORIZE"), answer(no, "AUTHENTICATE")), (Some(Err("No".into())), None));
+        assert!(too_much("OAuth2 Error: invalid_scope: The requested scope is invalid") && !too_much("OAuth2 Error: access_denied: The resource owner denied the request"));
         assert_eq!(ready(r#"{"cmd":"DISPATCH","evt":"READY","data":{"user":{"id":"53"}}}"#).as_deref(), Some("53"));
     }
 }

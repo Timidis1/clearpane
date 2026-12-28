@@ -2,11 +2,12 @@
 //! app if Discord allows that, and else looks at Discord's window.
 use crate::jobs::{Link, Msg};
 use crate::state::Line;
-use smooth_core::discord::{self as say, Keys, News, Session};
-use smooth_platform::discord::{self as os, Pipe, Stop};
+use smooth_core::discord::{self as say, Keys, May, News, Session};
+use smooth_platform::discord::{self as os, Mouth, Pipe, Stop};
 use smooth_platform::{util, voice, web};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// How often to see whether Discord is running. It tells nobody when it starts, and looking takes a few microseconds.
@@ -23,14 +24,25 @@ pub enum Said {
     Line(Line),
     /// The window is read instead. Is there one?
     Window(bool),
+    /// It has let us in. What may we do?
+    May(May),
     News(News),
 }
 
 /// Goes on until it is dropped.
 pub struct Talk {
     stop: Stop,
+    mouth: Arc<Mutex<Option<Mouth>>>,
     /// What an earlier one still says is not listened to.
     pub turn: u64,
+}
+impl Talk {
+    /// Say something in between.
+    pub fn say(&self, text: String) {
+        if let Some(m) = self.mouth.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            util::thread("discord-say", move || drop(m.send(say::FRAME, &text)));
+        }
+    }
 }
 impl Drop for Talk {
     fn drop(&mut self) {
@@ -63,9 +75,10 @@ pub fn start(link: &Link, app: String, ask: bool) -> Option<Talk> {
     static TURN: AtomicU64 = AtomicU64::new(0);
     let turn = TURN.fetch_add(1, SeqCst) + 1;
     let stop = Stop::new().ok()?;
-    let me = One { link: link.clone(), app, stop: stop.clone(), turn };
+    let mouth = Arc::new(Mutex::new(None));
+    let me = One { link: link.clone(), app, stop: stop.clone(), mouth: mouth.clone(), turn };
     util::thread("discord", move || me.go(ask));
-    Some(Talk { stop, turn })
+    Some(Talk { stop, mouth, turn })
 }
 
 /// Why a conversation is over.
@@ -85,6 +98,7 @@ struct One {
     link: Link,
     app: String,
     stop: Stop,
+    mouth: Arc<Mutex<Option<Mouth>>>,
     turn: u64,
 }
 impl One {
@@ -97,6 +111,10 @@ impl One {
     fn go(&self, ask: bool) {
         if !self.app.is_empty() && (ask || load(&self.app).is_some()) {
             self.run(ask);
+            // Whoever does not want to allow more keeps what was allowed before.
+            if ask && !self.over() && load(&self.app).is_some() {
+                self.run(false);
+            }
         }
         if !self.over() {
             self.watch();
@@ -128,9 +146,10 @@ impl One {
         }
     }
     /// Only comes back when the user has to go on from here, or Discord does not let us in.
-    fn run(&self, ask: bool) {
+    fn run(&self, mut ask: bool) {
         loop {
-            let end = Pipe::open(&self.stop).map_or(End::Lost, |p| self.talk(&p, ask).err().unwrap_or(End::Lost));
+            let end = Pipe::open(&self.stop).map_or(End::Lost, |p| self.talk(&p, std::mem::take(&mut ask)).err().unwrap_or(End::Lost));
+            *self.mouth.lock().unwrap_or_else(PoisonError::into_inner) = None;
             if self.over() {
                 return;
             }
@@ -171,20 +190,24 @@ impl One {
             }
         };
         let mut keys = match load(&self.app) {
+            // Asked to ask: there may be more to allow than last time.
+            _ if ask => self.first(p)?,
             Some(k) if k.old(util::now()) => self.renew(k)?,
             Some(k) => k,
-            None if ask => self.first(p)?,
             None => return Err(End::For(Line::Off)),
         };
-        if self.question(p, "AUTHENTICATE", &say::authenticate(&keys.access))?.is_err() {
-            // It may have been ended from the other side. Once more with a new one, then it is up to the user.
-            keys = self.renew(keys)?;
-            if let Err(e) = self.question(p, "AUTHENTICATE", &say::authenticate(&keys.access))? {
-                return Err(End::For(Line::Failed(e)));
+        let may = match self.question(p, "AUTHENTICATE", &say::authenticate(&keys.access))? {
+            Ok(v) => May::read(&v),
+            Err(_) => {
+                // It may have been ended from the other side. Once more with a new one, then it is up to the user.
+                keys = self.renew(keys)?;
+                May::read(&self.question(p, "AUTHENTICATE", &say::authenticate(&keys.access))?.map_err(|e| End::For(Line::Failed(e)))?)
             }
-        }
+        };
+        *self.mouth.lock().unwrap_or_else(PoisonError::into_inner) = Some(p.mouth.clone());
+        self.tell(Said::May(may));
         self.tell(Said::Line(Line::On));
-        let mut s = Session::new(me);
+        let mut s = Session::new(me, may);
         let mut out = s.start();
         loop {
             for t in &out {
@@ -199,7 +222,15 @@ impl One {
         let failed = |e: String| End::For(Line::Failed(e));
         self.tell(Said::Line(Line::Asking));
         let (secret, sum) = os::challenge().ok_or(End::Lost)?;
-        let v = self.question(p, "AUTHORIZE", &say::authorize(&self.app, &sum))?.map_err(failed)?;
+        let mut asked = Err(String::new());
+        for scopes in say::SCOPES {
+            asked = self.question(p, "AUTHORIZE", &say::authorize(&self.app, scopes, &sum))?;
+            // A no of the user is a no. Only when Discord does not offer that much, ask for less.
+            if !asked.as_ref().is_err_and(|e| say::too_much(e)) {
+                break;
+            }
+        }
+        let v = asked.map_err(failed)?;
         let form = Keys::first(&self.app, v["code"].as_str().unwrap_or_default(), &secret);
         let text = web::post(Keys::TOKEN, &form).map_err(|e| failed(e.message()))?;
         self.keep(&text).ok_or_else(|| failed("Discord".into()))

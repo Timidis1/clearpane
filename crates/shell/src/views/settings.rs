@@ -574,7 +574,7 @@ fn rows(l: &mut List, p: Page) {
             let window = d.window.is_some();
             l.section(tr("On the bar"));
             l.switch(
-                if window { tr("Show my voice channel (experimental)") } else { tr("Show my voice channel") },
+                tr("Show my voice channel"),
                 if d.window == Some(false) { tr("Discord is not open") } else { tr("Only while you are in a voice channel") },
                 on,
                 if on { Act::Set(Rc::new(|c| c.bar.order.retain(|x| *x != Island::Discord))) } else { Act::Discord(true) },

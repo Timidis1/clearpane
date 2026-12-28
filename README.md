@@ -34,8 +34,8 @@ brings up a menu that matches.
 - **Screens:** drag them to where they stand, and change resolution, refresh rate, scale, HDR and brightness. A change goes back by itself unless you
   keep it.
 - **The bar:** drag the pill and the other islands where you like, or keep the apps or the pill in the middle of the screen.
-- **Discord, experimental:** your voice channel on the bar, and who joins it. Off until you switch it on, and Discord asks you first. If Discord does not
-  allow the connection yet, the names are read from its window, without pictures.
+- **Discord:** your voice channel on the bar, and who joins it. Click it to see who is there, and to mute, deafen, stream or leave. Off until you switch
+  it on, and Discord asks you first. If Discord does not allow the connection yet, the names are read from its window, without pictures or controls.
 
 ![Pop-ups in the corner, the page for screens, and sports and Discord on the bar](docs/images/popups.jpg)
 

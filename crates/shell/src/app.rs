@@ -2432,6 +2432,39 @@ impl App {
         }
         self.dirty |= topic::DISCORD | topic::VIEW;
     }
+    fn tell_discord(&self, text: String) {
+        if let Some(t) = &self.discord {
+            t.say(text);
+        }
+    }
+    pub fn call(&mut self, c: InCall) {
+        use smooth_core::discord as say;
+        let v = self.st.discord.voice;
+        match c {
+            InCall::Mute | InCall::Deafen => {
+                // At once, and not only when Discord has answered.
+                self.st.discord.voice = if c == InCall::Mute { v.speak() } else { v.listen() };
+                self.tell_discord(say::set(self.st.discord.voice));
+            }
+            InCall::Stream => {
+                // It asks in its own window what to show, so that has to be in front.
+                if let Some(r) = &self.st.discord.room {
+                    let l = r.link();
+                    self.expect();
+                    util::thread("open", move || _ = util::open(&l));
+                }
+                if self.st.discord.may.stream {
+                    self.tell_discord(say::stream());
+                }
+                self.close(false);
+            }
+            InCall::Leave => {
+                self.tell_discord(say::leave());
+                self.close(true);
+            }
+        }
+        self.dirty |= topic::DISCORD;
+    }
     fn heard(&mut self, s: crate::discord::Said) {
         use crate::discord::Said;
         use smooth_core::{config::Joins, discord::News};
@@ -2445,6 +2478,18 @@ impl App {
                 d.window = Some(open);
                 self.dirty |= topic::VIEW;
             }
+            Said::May(m) => d.may = m,
+            Said::News(News::Here(all)) => d.people = all,
+            Said::News(News::Voice(v)) => d.voice = v,
+            Said::News(News::Refused) => {
+                // There it can be done by hand.
+                let link = d.room.as_ref().map(|r| r.link());
+                self.tell_discord(smooth_core::discord::voice());
+                if let Some(l) = link {
+                    self.expect();
+                    util::thread("open", move || _ = util::open(&l));
+                }
+            }
             Said::News(News::Room(r)) => {
                 if d.room.as_ref().map(|r| &r.id) != r.as_ref().map(|r| &r.id) {
                     d.joined = None;
@@ -2453,8 +2498,15 @@ impl App {
                 }
                 let left = d.room.as_ref().map(|r| &r.id) != r.as_ref().map(|r| &r.id);
                 d.room = r;
+                let over = d.room.is_none();
+                if over {
+                    d.people.clear();
+                }
                 if left {
                     self.forget_joins();
+                }
+                if over && self.panel() == Some(&What::Widget(Island::Discord)) {
+                    self.close(true);
                 }
             }
             Said::News(News::Joined(p)) => {

@@ -136,12 +136,24 @@ pub struct Joined {
     /// The last one last.
     pub people: Vec<smooth_core::discord::Person>,
 }
+/// What to do in the voice channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InCall {
+    Mute,
+    Deafen,
+    Stream,
+    Leave,
+}
 #[derive(Default)]
 pub struct Discord {
     pub line: Line,
     /// Its window is read, for want of a connection. Is there one?
     pub window: Option<bool>,
     pub room: Option<smooth_core::discord::Room>,
+    /// Everybody in it, me first.
+    pub people: Vec<smooth_core::discord::Guest>,
+    pub voice: smooth_core::discord::Voice,
+    pub may: smooth_core::discord::May,
     pub joined: Option<Joined>,
 }
 
@@ -291,6 +303,7 @@ pub enum Act {
     Follow(Team),
     /// Connect, or let go again.
     Discord(bool),
+    Call(InCall),
     Set(Change),
     Autostart(bool),
     Claude(Claude),

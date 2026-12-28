@@ -13,17 +13,19 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
   *Settings → Discord → Show the name → Card*.
 - Connect Discord the official way: it asks you once, and then tells Clearpane who joins, with their picture. Discord may not allow this for
   everybody yet. If it does not, your channel is read from its window as before.
-- An icon of its own: four squares of glass.
-
-## 0.2.1
-
-### New
-
+- Click your Discord channel on the bar to see who is there and who is muted, and to mute, deafen, stream or leave. If you connected Discord
+  before, it asks you once more.
 - *Settings → Home panel → Only music* leaves out videos in a browser, such as YouTube and YouTube TV.
+- An icon of its own: four squares of glass.
 
 ### Better
 
 - A paused song no longer stays in the pill. It still waits in the home panel.
+
+## 0.2.1
+
+### Better
+
 - Notifications of web apps such as Snapchat show the logo of the app, and those of other sites the one of Edge, instead of a letter.
 
 ### Fixed

@@ -436,6 +436,7 @@ impl App {
                 crate::discord::forget(smooth_core::discord::app(&self.st.cfg.discord.app));
                 self.voice(false);
             }
+            Act::Call(c) => self.call(c),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {

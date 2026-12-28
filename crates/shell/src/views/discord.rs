@@ -27,7 +27,10 @@ pub fn detail(st: &State) -> String {
 }
 pub fn open(st: &State) -> Option<Act> {
     let r = st.discord.room.as_ref()?;
-    Some(if r.window == 0 { Act::Url(r.link()) } else { Act::Window(r.window) })
+    Some(match r.window {
+        0 => Act::Toggle(What::Widget(smooth_core::config::Island::Discord)),
+        w => Act::Window(w),
+    })
 }
 /// Whoever came last, and how many came just before.
 fn who(st: &State) -> Option<String> {
@@ -67,7 +70,11 @@ fn channel(f: &mut Flow, st: &State) {
     let c = f.c;
     f.add(PIC, |ui, a| picture(ui, &r.icon, if r.server.is_empty() { &r.name } else { &r.server }, a.center(PIC, PIC), if r.server.is_empty() { PIC / 2.0 } else { 7.0 }));
     f.gap(8.0);
-    f.icon(g::VOLUME[2], 13.0, c.dim);
+    if st.discord.voice.silent() {
+        f.icon(g::MIC_OFF, 13.0, c.bad);
+    } else {
+        f.icon(g::VOLUME[2], 13.0, c.dim);
+    }
     f.gap(5.0);
     short(f, room(st), 13.0, 600, c.text, 180.0);
 }
@@ -129,4 +136,94 @@ pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let (st, c, sh) = (ui.st, ui.c, ui.p.shared());
     above(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: H }, st);
+}
+
+const HEAD: f32 = 42.0;
+const ROW: f32 = 42.0;
+const KEYS: f32 = 74.0;
+const GAP: f32 = 14.0;
+
+pub fn panel_size(st: &State, max: f32) -> (f32, f32) {
+    let rest = 36.0 + HEAD + GAP * 2.0 + keys(st);
+    (340.0, (rest + st.discord.people.len() as f32 * ROW).min(max).min(rest + 8.5 * ROW))
+}
+/// Four of them, or the one that asks for them.
+fn keys(st: &State) -> f32 {
+    if st.discord.may.mute {
+        KEYS
+    } else {
+        40.0
+    }
+}
+/// The channel, who is in it, and what to do there.
+pub fn panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(r) = &st.discord.room else { return };
+    let mut head = a.cut_top(HEAD);
+    let call = r.guild.is_empty();
+    ui.spot(head.inset(-6.0, -4.0), tr("Open Discord"), 14.0, Act::Url(r.link()));
+    let name = if r.server.is_empty() { room(st) } else { &r.server };
+    picture(ui, &r.icon, name, head.cut_left(40.0).center(40.0, 40.0), if call { 20.0 } else { 12.0 });
+    head.cut_left(12.0);
+    if r.server.is_empty() {
+        ui.text(room(st), head, 15.0, 600, c.text);
+    } else {
+        ui.text(room(st), rect(head.x, head.cy() - 20.0, head.w, 20.0), 15.0, 600, c.text);
+        ui.text(&r.server, rect(head.x, head.cy() + 1.0, head.w, 18.0), 12.5, 400, c.dim);
+    }
+    a.cut_top(GAP);
+    let keys = a.cut_bottom(keys(st));
+    a.cut_bottom(GAP);
+    ui.out.body = Some((a, st.discord.people.len() as f32 * ROW));
+
+    let (may, v) = (st.discord.may, st.discord.voice);
+    if !may.mute {
+        ui.button(keys, None, tr("Allow mute, deafen and leave"), Kind::Normal, Act::Discord(true));
+        return;
+    }
+    let mut all = vec![
+        (if v.silent() { g::MIC_OFF } else { g::MIC }, if v.silent() { tr("Unmute") } else { tr("Mute") }, v.silent(), InCall::Mute),
+        (g::HEADPHONES, if v.deaf { tr("Undeafen") } else { tr("Deafen") }, v.deaf, InCall::Deafen),
+        (g::SCREEN, tr("Stream"), false, InCall::Stream),
+    ];
+    if may.all {
+        all.push((g::HANG_UP, tr("Leave"), false, InCall::Leave));
+    }
+    for (r, (glyph, name, on, call)) in keys.columns(all.len(), 0.0).into_iter().zip(all) {
+        let b = rect(r.cx() - 25.0, r.y, 50.0, 50.0);
+        let (back, front) = match call {
+            InCall::Leave => (c.bad, c.on_accent),
+            _ if on => (c.text, c.on_accent),
+            _ => (c.track, c.text),
+        };
+        ui.p.fill(b, 25.0, back);
+        ui.p.icon(glyph, b, 19.0, front);
+        // Some languages need three words for it.
+        let short = match call {
+            InCall::Mute if ui.p.measure(name, 12.0, 400) > r.w => {
+                if on {
+                    tr("Mic on")
+                } else {
+                    tr("Mic off")
+                }
+            }
+            _ => name,
+        };
+        ui.center(short, rect(r.x, b.bottom() + 6.0, r.w, 16.0), 12.0, 400, c.dim);
+        ui.spot(b, name, 25.0, Act::Call(call));
+    }
+}
+/// Who is in the channel.
+pub fn people(ui: &mut Ui) {
+    let c = ui.c;
+    let mut a = ui.p.area();
+    for x in &ui.st.discord.people {
+        let mut r = a.cut_top(ROW);
+        picture(ui, &x.person.face, &x.person.name, r.cut_left(30.0).center(30.0, 30.0), 15.0);
+        r.cut_left(12.0);
+        if x.voice.silent() {
+            ui.p.icon(if x.voice.deaf { g::HEADPHONES } else { g::MIC_OFF }, r.cut_right(24.0), 14.0, c.bad);
+        }
+        ui.text(&x.person.name, r, 13.5, 400, c.text);
+    }
 }
