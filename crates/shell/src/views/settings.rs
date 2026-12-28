@@ -369,17 +369,40 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.toggle(tr("Windows shows its own banners too"), "", cfg.alerts.windows_too, |c| c.alerts.windows_too ^= true);
+            // Without the pill they are all there is.
+            if cfg.alerts.in_pill {
+                l.toggle(tr("Turn off Windows banners"), tr("For every app; the pill shows them instead"), !cfg.alerts.windows_too, |c| c.alerts.windows_too ^= true);
+            }
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            if cfg.alerts.in_pill && !cfg.alerts.windows_too {
+                l.section(tr("Turn Windows banners back on for"));
+                l.note(tr("Windows shows these in place of the pill. Apps are listed once they have sent a notification."));
+                let mut apps: Vec<_> = st.senders.iter().chain(cfg.alerts.by_windows.iter().filter(|x| !st.senders.contains(x))).map(|id| (st.app_name(id), id)).collect();
+                apps.sort_by_key(|(name, id)| (name.to_lowercase(), *id));
+                for (name, id) in apps {
+                    let (on, k) = (cfg.alerts.by_windows.contains(id), id.clone());
+                    let flip = move |c: &mut Config| {
+                        let v = &mut c.alerts.by_windows;
+                        if v.contains(&k) {
+                            v.retain(|x| *x != k);
+                        } else {
+                            v.push(k.clone());
+                        }
+                    };
+                    l.switch(&name, "", on, Act::Set(Rc::new(flip)));
+                }
+            }
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),
                 if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
                 picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
             );
-            l.section(tr("From other programs"));
+            if st.notes_denied || !cfg.alerts.muted.is_empty() {
+                l.section(tr("From other programs"));
+            }
             for id in &cfg.alerts.muted {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));

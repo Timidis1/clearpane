@@ -454,6 +454,8 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    /// Every program that had a notification since the start.
+    pub senders: Vec<String>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -556,6 +558,7 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            senders: vec![],
             toast: None,
             code: None,
             shot: None,
@@ -642,6 +645,23 @@ impl State {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+    }
+    /// Remember who sends notifications, and what they are called.
+    pub fn meet_senders(&mut self) {
+        for n in self.notes.iter().filter(|n| !n.aumid.is_empty()) {
+            if !self.senders.contains(&n.aumid) {
+                self.senders.push(n.aumid.clone());
+            }
+            if !n.app.is_empty() {
+                self.names.entry(n.aumid.clone()).or_insert_with(|| n.app.clone());
+            }
+        }
+        // Picked earlier, and silent since.
+        for id in &self.cfg.alerts.by_windows {
+            if !self.names.contains_key(id) {
+                self.names.insert(id.clone(), Some(os::apps::sender_name(id)).filter(|n| !n.is_empty()).unwrap_or_else(|| os::util::file_stem(id)));
+            }
+        }
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {

@@ -23,6 +23,11 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
   to it, or in a bubble above. Switch it on in *Settings → Discord*; there is nothing to sign in to. Joins are only noticed while Discord shows the
   server of your channel.
 
+### Better
+
+- *Settings → Notifications → Turn off Windows banners* does so for every app at once, and below it single apps can have theirs back, in place of
+  the pill. It now also works while you only try the program beside the taskbar.
+
 ## 0.1.0
 
 ### New

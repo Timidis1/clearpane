@@ -36,7 +36,7 @@ const HELP: &str = "clearpane [option]
   --files [folder]  open the file manager
   --tasks       open the Task Manager
   --settings [page]  open the settings of Windows
-  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --try         start beside the Windows taskbar, which stays: no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
