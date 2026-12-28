@@ -13,6 +13,7 @@ use smooth_core::sports::{Game, Team};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
+use smooth_core::toast;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -674,7 +675,13 @@ impl State {
         let (id, name) = (&n.aumid, &n.app);
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
-        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).or_else(|| self.web_sender(id)).map_or(id, |a| &a.id).clone()
+    }
+    /// A site sends under the name of the browser. Better its own app, if there is one.
+    fn web_sender(&self, id: &str) -> Option<&os::apps::App> {
+        let site = toast::site(id)?;
+        let own = self.apps.iter().filter(|a| !a.site.is_empty() && toast::same_site(&a.site, site)).max_by_key(|a| (a.site == site, a.site.len()));
+        own.or_else(|| self.apps.iter().find(|a| a.id == "MSEdge" && id.starts_with("Microsoft.MicrosoftEdge.")))
     }
     /// Remember who sends notifications, and what they are called.
     pub fn meet_senders(&mut self) {
@@ -696,6 +703,9 @@ impl State {
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
+        }
+        if let Some(site) = toast::site(id) {
+            return self.web_sender(id).filter(|a| !a.site.is_empty()).map_or_else(|| site.trim_start_matches("www.").to_string(), |a| a.name.clone());
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
     }
@@ -816,6 +826,16 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_site_goes_by_its_app_or_else_the_browser() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let app = |id: &str, name: &str, site: &str| os::apps::App { id: id.into(), name: name.into(), site: site.into(), ..Default::default() };
+        st.apps = vec![app("MSEdge", "Microsoft Edge", ""), app("Snap!App", "Snapchat", "www.snapchat.com")];
+        let from = |site: &str| format!("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!Cgd_AQ https://{site}/");
+        let note = |site: &str| os::notify::Note { id: 1, app: String::new(), aumid: from(site), title: "x".into(), body: String::new(), at: 0, face: None, link: None, waits: false };
+        assert_eq!((st.sender(&note("web.snapchat.com")), st.app_name(&from("web.snapchat.com"))), ("Snap!App".into(), "Snapchat".into()));
+        assert_eq!((st.sender(&note("www.example.com")), st.app_name(&from("www.example.com"))), ("MSEdge".into(), "example.com".into()));
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

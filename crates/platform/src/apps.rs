@@ -27,6 +27,8 @@ pub struct App {
     pub target: String,
     /// The folder of a package or a game.
     pub place: String,
+    /// For a web app: the site it stands for.
+    pub site: String,
     pub remove: Remove,
 }
 
@@ -78,6 +80,7 @@ pub fn installed() -> Vec<App> {
                 let mut a = App { id: take(id), name: take(name), target: get(&PKEY_Link_TargetParsingPath), ..Default::default() };
                 if a.id.contains('!') {
                     a.place = get(&PACKAGE_PLACE);
+                    a.site = std::fs::read_to_string(Path::new(&a.place).join("AppxManifest.xml")).ok().and_then(|m| smooth_core::toast::web_app(&m)).unwrap_or_default();
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
                 out.push((a, !get(&PKEY_Link_Arguments).is_empty()));
