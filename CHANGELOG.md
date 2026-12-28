@@ -13,6 +13,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - *Settings → Bar → Keep window previews in place* shows the windows of an app in the order they were opened, so they no longer swap places
   as you use them.
 - Pointing at the preview of a window shows the window itself for as long as you stay there, as the Windows taskbar does.
+- Where the apps do not all fit, as on an upright screen, pointing at them gives them the whole bar. The rest comes back when you leave.
 
 ### Better
 
@@ -25,6 +26,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - Clicking a new song that pops up in the pill brings up the app that plays it, as it does in the other places.
 - The bar no longer stays on top of a Remote Desktop, or anything else in full screen, that stretches over several screens.
 - Notifications show on top of a Remote Desktop in full screen.
+- The bar comes back over a Remote Desktop in full screen while you use something on another screen, and leaves when you click into it again.
 
 ## 0.2.0
 

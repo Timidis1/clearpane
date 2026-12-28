@@ -116,6 +116,8 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    /// The screen where the apps have the bar to themselves, because they are pointed at and did not all fit.
+    pub spread: Option<isize>,
     pub cargo: Option<Cargo>,
 }
 
@@ -176,6 +178,8 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
+    /// The apps have the bar to themselves.
+    spread: bool,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
@@ -245,6 +249,7 @@ impl Overlay {
             held: None,
             region: vec![],
             side: Side::Here,
+            spread: false,
             alone: false,
             unseen: false,
             kept_off: false,
@@ -348,6 +353,9 @@ impl Overlay {
                 });
             }
         }
+        let alone = (grown.is_none() && shown.spread == Some(self.m.id) && self.side == Side::Here).then(|| layout::apps_alone(st, &sh, &mut self.ctx, &places)).flatten();
+        let turned = std::mem::replace(&mut self.spread, alone.is_some()) != alone.is_some();
+        places = alone.unwrap_or(places);
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
@@ -365,6 +373,15 @@ impl Overlay {
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
 
+        // When the apps take the whole bar or give it back, the others ride along with the end they are next to.
+        let ends = places.iter().find(|p| p.0 == Island::Apps).filter(|_| turned && !first).and_then(|p| {
+            let s = self.surface(Slot::Bar(Island::Apps))?;
+            Some((px(s.rect, self.scale), s.glass.shape(Instant::now()).rect, px(p.1, self.scale)))
+        });
+        // Those at an end that stays where it is still step aside a little.
+        let step = 28.0 * self.scale;
+        let beside = |r: Rect, small: Rect, wide: Rect| if px(r, self.scale).cx() < small.cx() { (wide.x - small.x).min(-step) } else { (wide.right() - small.right()).max(step) };
+
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
@@ -376,7 +393,7 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
-                        None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
+                        None if r.w <= s.rect.w && r.h <= s.rect.h || shown.spread == Some(self.m.id) => motion.retreat(),
                         _ => motion.panel(),
                     };
                     s.update(&cx, &what, *r, dirty, spring)?;
@@ -388,18 +405,27 @@ impl Overlay {
                             self.bars.Children()?.InsertAtTop(&c.visual)?;
                         }
                     }
+                    if *i == Island::Apps && turned && self.spread {
+                        s.page.unfold(&cx, &s.glass)?;
+                    }
                     if *i == Island::Apps {
                         s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                     }
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    // The apps hang on their left end: a new one on the right must not move those that are there.
+                    let anchor = if *i == Island::Apps { (0.0, edge.1) } else { edge };
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, anchor)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
                         c.stow()?;
                         s.glass.show()?;
+                    } else if let Some((_, now, to)) = ends {
+                        c.stow()?;
+                        s.glass.show()?;
+                        c.enter(Away { x: beside(*r, to, now), y: 0.0, scale: 1.0 }, motion.retreat(), Duration::ZERO, motion.popover())?;
                     } else {
                         s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
                     }
@@ -409,8 +435,15 @@ impl Overlay {
             }
         }
         for (i, s) in old {
-            s.glass.pop_out(motion.popover())?;
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
+            if let (Some(c), Some((was, _, to))) = (&c, ends) {
+                // Slowly enough to be seen going.
+                let time = motion.popover() * 2;
+                s.glass.go_along(time)?;
+                c.leave(Away { x: beside(s.rect, was, to), y: 0.0, scale: 1.0 }, motion.retreat(), Duration::ZERO, time)?;
+            } else {
+                s.glass.pop_out(motion.popover())?;
+            }
             self.leaving.push((s, c));
         }
 

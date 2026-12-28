@@ -266,6 +266,7 @@ impl App {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
+            self.think_of_spreading();
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
@@ -303,6 +304,33 @@ impl App {
         }
         self.unhold();
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+        self.think_of_spreading();
+    }
+
+    /// The screen where the apps should have the bar to themselves: they are pointed at, and some did not fit.
+    pub fn wants_spread(&self) -> Option<isize> {
+        let now = self.shown.spread;
+        // Nothing moves while a button is held, or under what has been opened from there.
+        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
+            return now;
+        }
+        match self.panel() {
+            Some(What::Windows(_) | What::Widget(Island::Apps)) => return now,
+            Some(w) if !crate::overlay::in_the_middle(w) => return None,
+            _ => {}
+        }
+        let (win, Slot::Bar(Island::Apps), _) = self.hover? else { return None };
+        let s = &self.screens[self.index(win)?];
+        (now == Some(s.m.id) || s.ctx.apps < self.st.tasks_on(s.m.id).len()).then_some(s.m.id)
+    }
+    /// Not for a pointer that only passes by, and it may slip off for a moment.
+    pub fn think_of_spreading(&mut self) {
+        let to = self.wants_spread();
+        if to == self.shown.spread {
+            self.cancel(Tick::Spread);
+        } else if !self.waiting(Tick::Spread) {
+            self.after(Tick::Spread, if to.is_some() { 140 } else { 260 });
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.

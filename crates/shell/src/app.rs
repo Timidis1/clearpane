@@ -50,6 +50,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// The pointer rests on apps that do not all fit, or has left them.
+    Spread,
     /// It rests on the preview of a window, or has left it: show the window itself, or no longer.
     Peek,
     /// The pointer left what popped up.
@@ -546,6 +548,7 @@ impl App {
             }
         }
         self.check_focus();
+        self.think_of_spreading();
         self.demand();
         crate::uia::publish(self);
     }
@@ -708,6 +711,13 @@ impl App {
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
+                }
+            }
+            Tick::Spread => {
+                let to = self.wants_spread();
+                if to != self.shown.spread {
+                    self.shown.spread = to;
+                    self.dirty |= topic::VIEW;
                 }
             }
             Tick::Reveal => {
@@ -1706,8 +1716,12 @@ impl App {
             // A window over several screens counts to one of them, but is in front on all.
             let top = self.st.wins.iter().find(|w| !w.minimized && (w.monitor == s.m.id || wins::covers(w.hwnd, s.m.id))).map(|w| w.hwnd);
             if let Some(h) = [Some(front), top].into_iter().flatten().find(|h| wins::covers(*h, s.m.id)) {
+                let desk = self.st.wins.iter().find(|w| w.hwnd == h && remote_desktop(&w.exe));
+                if desk.is_some_and(|w| !works_in(w.pid, wins::pid(util::hwnd(front)))) {
+                    continue;
+                }
                 covered.push(s.m.id);
-                if self.st.wins.iter().any(|w| w.hwnd == h && remote_desktop(&w.exe)) {
+                if desk.is_some() {
                     remote.push(s.m.id);
                 }
             }
@@ -1881,6 +1895,14 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        // What belongs to another island needs that one back first, and what was clicked may move with it.
+        let of_apps = matches!(what, What::Windows(_) | What::Widget(Island::Apps)) || in_the_middle(&what);
+        let from = if !of_apps && self.shown.spread.take().is_some() {
+            self.refresh(topic::VIEW);
+            None
+        } else {
+            from
+        };
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
@@ -2672,6 +2694,11 @@ fn remote_desktop(exe: &str) -> bool {
     let name = util::file_stem(exe);
     ["mstsc", "msrdc"].iter().any(|r| name.eq_ignore_ascii_case(r))
 }
+/// Is a remote desktop what somebody works in? Whoever does something on another screen wants the bar back on all of them.
+/// Its own bar at the top and its questions are other windows of the same program. Between two windows nobody is in front.
+fn works_in(remote: u32, front: u32) -> bool {
+    front == remote || front == 0
+}
 /// Whether Smooth should step aside for a game.
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
@@ -2704,6 +2731,11 @@ mod tests {
     fn knows_a_remote_desktop() {
         assert!(remote_desktop(r"C:\Windows\System32\mstsc.exe") && remote_desktop(r"C:\Program Files\Remote Desktop\MSRDC.EXE"));
         assert!(!remote_desktop("") && !remote_desktop(r"C:\mstsc\chrome.exe"));
+    }
+    #[test]
+    fn the_bar_comes_back_when_the_remote_desktop_is_left() {
+        assert!(works_in(7, 7) && works_in(7, 0));
+        assert!(!works_in(7, 8));
     }
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
