@@ -237,6 +237,33 @@ pub fn peek(h: Option<isize>, over: isize) -> bool {
         f(h.is_some().into(), hwnd(h.unwrap_or(0)), hwnd(over), WINDOW, std::ptr::null()).is_ok()
     }
 }
+/// Have browsers paint the windows that nobody can see, for as long as their pictures are on show.
+/// Chrome, and whatever is made with it, stops painting a window that others cover, and its picture turns blank after a while. It paints
+/// all of them while the taskbar of Windows shows its previews, and knows that by a window of this class. So we show one too, which cannot be seen.
+pub fn paint_covered(on: bool) {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    const CLASS: PCWSTR = w!("TaskListThumbnailWnd");
+    unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+    thread_local!(static SIGN: Cell<(isize, bool)> = const { Cell::new((0, false)) });
+    let (mut h, was) = SIGN.get();
+    if on == was {
+        return;
+    }
+    unsafe {
+        if h == 0 {
+            let Ok(hi) = GetModuleHandleW(None) else { return };
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: hi.into(), lpszClassName: CLASS, ..Default::default() });
+            let look = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            let Ok(new) = CreateWindowExW(look, CLASS, w!(""), WS_POPUP, 0, 0, 1, 1, None, None, Some(hi.into()), None) else { return };
+            let _ = SetLayeredWindowAttributes(new, COLORREF(0), 0, LWA_ALPHA);
+            h = id(new);
+        }
+        let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    }
+    SIGN.set((h, on));
+}
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.

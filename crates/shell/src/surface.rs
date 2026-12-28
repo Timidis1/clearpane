@@ -575,12 +575,11 @@ impl Page {
         }
         Ok(())
     }
-    /// The glass is growing to the right: what stands there comes up as soon as there is glass under it.
+    /// The glass is growing, and takes along what stands on it: what stands there comes up as soon as there is glass under it.
     pub fn unfold(&self, cx: &Cx, glass: &Glass) -> Result<()> {
         let now = Instant::now();
-        let left = glass.target().rect.x;
         for l in self.sprites.values() {
-            let after = glass.reaches(left + px(l.sprite.r, cx.scale).right(), now);
+            let after = glass.reaches(px(l.sprite.r, cx.scale).right(), now);
             if after.is_zero() {
                 continue;
             }

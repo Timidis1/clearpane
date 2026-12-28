@@ -788,3 +788,5 @@ Stream = 直播
 Leave = 離開
 Mic on = 開麥
 Mic off = 閉麥
+Opens with = 預設開啟
+Last used = 上次使用

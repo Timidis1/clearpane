@@ -5,6 +5,23 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
+## Next
+
+### New
+
+- *Settings → Home panel → Opens with* chooses the list you see first: stash, to do, notifications, or the last one you used.
+- Previews show the buttons an app has made for the Windows taskbar, such as shuffle, repeat and favourite in Cider.
+
+### Better
+
+- When the apps take the whole bar on an upright screen, they stand in the middle of it.
+- Clicking an app with several windows shows their previews, so you choose which one to open. Clicking it again closes them. An app with one
+  window opens as before, and Win with a number still goes through the windows.
+
+### Fixed
+
+- Previews of Chrome, Edge and other browser windows are no longer blank when another window has covered them for a while.
+
 ## 0.4.0
 
 ### New

@@ -785,3 +785,5 @@ Stream = Стрим
 Leave = Выйти
 Mic on = Микр. вкл.
 Mic off = Микр. выкл.
+Opens with = Открывать с
+Last used = Последнее

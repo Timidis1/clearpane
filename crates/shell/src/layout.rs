@@ -79,14 +79,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
-/// The apps without their neighbours, if some of them had to be left out of the `row`. They stay where they are as far as
-/// they can, so that the one under the pointer does not run away from it. Fills in `ctx.apps`.
+/// The apps without their neighbours, if some of them had to be left out of the `row`: in the middle of the screen,
+/// but always over the place they had, or the pointer that asked for it would no longer be on them. Fills in `ctx.apps`.
 pub fn apps_alone(st: &State, sh: &Shared, ctx: &mut Ctx, row: &[(Island, Rect)]) -> Option<Vec<(Island, Rect)>> {
     let n = st.tasks_on(ctx.monitor).len();
     let r = row.iter().find(|i| i.0 == Island::Apps).filter(|_| ctx.apps < n)?.1;
     ctx.apps = fit_apps(n, bar::SLOT, 10.0 + bar::SLOT, ctx.w - MARGIN * 2.0);
     let w = bar::size(st, sh, *ctx, Island::Apps).0;
-    Some(vec![(Island::Apps, rect(r.x.min(ctx.w - MARGIN - w).max(MARGIN), r.y, w, r.h))])
+    let x = ((ctx.w - w) / 2.0).round().max(r.right() - w).min(r.x).min(ctx.w - MARGIN - w).max(MARGIN);
+    Some(vec![(Island::Apps, rect(x, r.y, w, r.h))])
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -361,7 +362,16 @@ mod tests {
             // The pointer that asked for it is still on it.
             assert!(r.x <= before.x && r.right() >= before.right() && r.y == before.y);
             assert_eq!(ctx.apps < count, count == 60);
+            // In the middle, unless that would leave the pointer behind.
+            let off = r.cx() - w / 2.0;
+            assert!(off.abs() <= 1.0 || off < 0.0 && r.x == before.x || off > 0.0 && r.right() == before.right(), "{r:?} on {w}");
         }
+        // Little more than what was there, and far from the middle.
+        let (mut ctx, mut st) = screen(1080.0, 1920.0);
+        st.tasks = (0..8).map(|i| smooth_core::tasks::Task { id: format!("app{i}"), windows: vec![], pinned: true }).collect();
+        ctx.apps = 7;
+        let before = rect(MARGIN, 0.0, 330.0, 44.0);
+        assert_eq!(apps_alone(&st, &sh, &mut ctx, &[(Island::Apps, before)]).unwrap()[0].1.x, MARGIN);
     }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {

@@ -181,8 +181,9 @@ reaches it), whether the pointer called it back, whether something of it is open
   (`row_around` in `core/layout.rs`); if one side is too long for that, the row moves over. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - If some apps do not fit, pointing at them gives them the whole bar (`apps_alone` in `shell/layout.rs`), until the pointer has left them and what was
-  opened from there. Their left end stays where it is if there is room, so nothing moves from under the pointer. For the same reason their glass is anchored
-  at its left end and not in the middle: what is on it would travel with the middle while it grows. The others ride
+  opened from there. They stand in the middle of the screen then, or as near to it as they can while they still cover the place they had: with the
+  pointer no longer on them they would go back at once. The icons move, so what the pointer is on is looked up again. Their glass is anchored at its
+  left end and not in the middle, as what is on it would otherwise travel with the middle while it grows. The others ride
   along with the end they are next to, on the same spring, and each app comes up as soon as there is glass under it.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
@@ -207,6 +208,20 @@ corrected for the scale of the other screen, and its invisible edges do not coun
 Windows keeps it on its screen otherwise. Everything is posted, never sent, so a program that hangs cannot take the bar with it.
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
+
+## Buttons under previews
+
+Programs hand the taskbar up to seven buttons for the preview of a window, through `ITaskbarList3`. That sends undocumented messages to the window
+that `Shell_TrayWnd` names in its property `TaskbandHWND`. On our `Shell_TrayWnd` this is `thumbbar.rs`, which reads the buttons and passes everything on
+to Explorer's; what comes in shared memory is shared again, as that is made for one process. A program keeps the window it has found, so those that
+run already are sent `TaskbarButtonCreated`, upon which they start over. When ours is gone they find Explorer's by themselves.
+Where there are such buttons, they replace our own keys for the player.
+
+## Windows that have stopped painting
+
+Chrome, and whatever is made with it, stops painting a window that others cover, and after a while its picture is blank. It paints all of them
+while the taskbar of Windows shows its previews, which it notices by a window of class `TaskListThumbnailWnd` being shown. `wins::paint_covered`
+shows an invisible one of that name while there are live pictures, also in the switcher. A minimised window has no picture; its icon stands there.
 
 ## Peeking at a window
 
