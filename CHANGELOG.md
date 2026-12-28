@@ -5,6 +5,12 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
+## Unreleased
+
+### New
+
+- Point at the song in the pill to pause it, skip it or go to another part of it. A click still opens the home panel.
+
 ## 0.3.0
 
 ### New

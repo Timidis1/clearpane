@@ -583,7 +583,7 @@ impl App {
             self.cancel(Tick::Turn);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = matches!(self.panel(), Some(What::Home | What::Player));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -638,7 +638,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if matches!(self.panel(), Some(What::Home | What::Player)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -1055,6 +1055,9 @@ impl App {
                 st.track = t;
                 self.dirty |= topic::MEDIA;
                 self.song();
+                if self.st.track.is_none() && self.panel() == Some(&What::Player) {
+                    self.close(false);
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1749,8 +1752,8 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // A screenshot preview can float above the pill while the other islands stay hidden.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            // A screenshot preview or the music can float above the pill while the other islands stay hidden.
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Player));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -2185,7 +2188,7 @@ impl App {
             return;
         }
         // What was playing already when this started is no news, and Home shows the song anyway.
-        if self.st.cfg.alerts.songs && !self.quiet() && self.born.elapsed() > Duration::from_secs(4) && self.panel() != Some(&What::Home) {
+        if self.st.cfg.alerts.songs && !self.quiet() && self.born.elapsed() > Duration::from_secs(4) && !matches!(self.panel(), Some(What::Home | What::Player)) {
             self.pop_up(Popup::Song, 0);
         }
     }

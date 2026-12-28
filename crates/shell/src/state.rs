@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    /// Only the music of it, for as long as the song in the pill is pointed at.
+    Player,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -798,6 +800,10 @@ impl State {
             Pill::Idle
         }
     }
+    /// The pill shows a song that can be controlled.
+    pub fn plays(&self) -> bool {
+        self.cfg.home.media && self.track.is_some() && matches!(self.pill(), Pill::Media | Pill::Song)
+    }
     /// What pops up does so in the pill.
     pub fn in_pill(&self) -> bool {
         self.cfg.alerts.place == Corner::Pill && self.drag.is_none()
@@ -882,6 +888,10 @@ mod tests {
         };
         st.track = Some(track(true));
         assert!(matches!(st.pill(), Pill::Media));
+        assert!(st.plays());
+        st.cfg.home.media = false;
+        assert!(!st.plays());
+        st.cfg.home.media = true;
         st.track = Some(track(false));
         assert!(matches!(st.pill(), Pill::Idle));
     }

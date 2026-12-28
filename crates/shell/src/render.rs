@@ -114,6 +114,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "home" => What::Home,
+        "player" => What::Player,
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
