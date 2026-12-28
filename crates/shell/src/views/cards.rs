@@ -1,4 +1,4 @@
-//! What pops up on its own instead of in the pill: a notification or a new song.
+//! What pops up on its own instead of in the pill: a notification, a new song or somebody who has joined the voice channel.
 use super::bar::music_color;
 use super::home::player_target;
 use crate::state::*;
@@ -15,6 +15,10 @@ pub fn name(st: &State, n: &Popup) -> String {
     match n {
         Popup::Note(t) => format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
         Popup::Song => st.track.as_ref().map_or(String::new(), |t| format!("{} – {}", t.title, t.artist)),
+        Popup::Join(p) => {
+            let (who, place) = super::discord::words(st, p);
+            format!("{who}. {place}")
+        }
     }
 }
 /// Behind another one there is nothing to read.
@@ -82,6 +86,11 @@ pub fn draw(ui: &mut Ui, key: u16) {
             a.cut_right(12.0);
             ui.out.wave = Some((wave.center(26.0, 20.0), music_color(st)));
             lines(ui, a, &t.title, &t.artist, true);
+        }
+        Popup::Join(p) => {
+            super::discord::picture(ui, &p.face, &p.name, picture, 21.0);
+            let (who, place) = super::discord::words(st, p);
+            lines(ui, a, &who, &place, false);
         }
     }
     ui.icon_button(cross, g::CLOSE, tr("Dismiss"), Act::CardDismiss(key));

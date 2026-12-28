@@ -38,7 +38,7 @@ fn who(st: &State) -> Option<String> {
 /// What the island shows changes with this.
 pub fn key(st: &State) -> String {
     match st.cfg.discord.joins {
-        Joins::Bubble => String::new(),
+        Joins::Bubble | Joins::Card => String::new(),
         _ => who(st).unwrap_or_default(),
     }
 }
@@ -46,7 +46,7 @@ pub fn bubble(st: &State) -> bool {
     st.cfg.discord.joins == Joins::Bubble && st.discord.joined.is_some()
 }
 
-fn picture(ui: &Ui, url: &str, name: &str, r: Rect, round: f32) {
+pub fn picture(ui: &Ui, url: &str, name: &str, r: Rect, round: f32) {
     match Some(url).filter(|u| !u.is_empty()).and_then(|u| ui.st.icon(&format!("{}{u}", crate::icons::LINK))) {
         Some(b) => ui.p.image(&b, r, round, 1.0),
         None => {
@@ -55,6 +55,11 @@ fn picture(ui: &Ui, url: &str, name: &str, r: Rect, round: f32) {
             ui.center(&l, r, r.h * 0.5, 600, ui.c.dim);
         }
     }
+}
+
+/// What a card says of somebody who has joined: who, and where.
+pub fn words(st: &State, p: &smooth_core::discord::Person) -> (String, String) {
+    (tr("{} joined").replace("{}", &p.name), detail(st))
 }
 
 fn channel(f: &mut Flow, st: &State) {

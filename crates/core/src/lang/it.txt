@@ -771,3 +771,5 @@ Turn off Windows banners = Disattiva i banner di Windows
 For every app; the pill shows them instead = Per tutte le app; li mostra la pillola
 Turn Windows banners back on for = Riattiva i banner di Windows per
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Questi li mostra Windows al posto della pillola. Le app compaiono qui dopo aver inviato una notifica.
+Card = Scheda
+Where notifications pop up = Dove compaiono le notifiche

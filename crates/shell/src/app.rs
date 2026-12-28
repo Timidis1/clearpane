@@ -2160,16 +2160,23 @@ impl App {
     }
     /// Show something for as long as the settings say, and a few seconds `more`.
     fn pop_up(&mut self, n: Popup, more: u64) {
-        let time = Duration::from_secs(self.st.cfg.alerts.seconds as u64 + more);
-        let id = n.note().map(|t| t.note.id);
-        // There is one song at a time, and a notification that has changed is still the same one.
-        self.st.cards.push(n, time, Instant::now(), |old| old.note().map(|t| t.note.id) == id && id != Some(0));
+        self.pop_up_for(n, self.st.cfg.alerts.seconds as u64 + more);
+    }
+    fn pop_up_for(&mut self, n: Popup, seconds: u64) {
+        let same = n.clone();
+        self.st.cards.push(n, Duration::from_secs(seconds), Instant::now(), |old| same.replaces(old));
         self.dirty |= topic::NOTES;
+    }
+    /// Nobody needs to hear who joined a channel that has been left.
+    fn forget_joins(&mut self) {
+        if self.st.cards.retain(|n| !matches!(n, Popup::Join(_)), Instant::now()) {
+            self.dirty |= topic::NOTES;
+        }
     }
     /// Something else may be playing than a moment ago.
     fn song(&mut self) {
         let Some(t) = &self.st.track else {
-            if self.st.cards.retain(|n| n.note().is_some(), Instant::now()) {
+            if self.st.cards.retain(|n| !matches!(n, Popup::Song), Instant::now()) {
                 self.dirty |= topic::NOTES;
             }
             return;
@@ -2418,6 +2425,7 @@ impl App {
         self.discord = None;
         self.st.discord = Discord::default();
         self.cancel(Tick::Joined);
+        self.forget_joins();
         let app = smooth_core::discord::app(&self.st.cfg.discord.app).to_string();
         if self.st.cfg.bar.order.contains(&Island::Discord) {
             self.discord = crate::discord::start(&self.link, app, ask);
@@ -2426,7 +2434,7 @@ impl App {
     }
     fn heard(&mut self, s: crate::discord::Said) {
         use crate::discord::Said;
-        use smooth_core::discord::News;
+        use smooth_core::{config::Joins, discord::News};
         let d = &mut self.st.discord;
         match s {
             Said::Line(l) => {
@@ -2439,11 +2447,18 @@ impl App {
                     // A picture may have failed only because there was no network.
                     self.st.icons.borrow_mut().retain(|k, p| p.is_some() || !k.starts_with(crate::icons::LINK));
                 }
+                let left = d.room.as_ref().map(|r| &r.id) != r.as_ref().map(|r| &r.id);
                 d.room = r;
+                if left {
+                    self.forget_joins();
+                }
             }
             Said::News(News::Joined(p)) => {
                 if self.st.cfg.alerts.do_not_disturb {
                     return;
+                }
+                if self.st.cfg.discord.joins == Joins::Card {
+                    return self.pop_up_for(Popup::Join(p), self.st.cfg.discord.seconds as u64);
                 }
                 let until = Instant::now() + Duration::from_secs(self.st.cfg.discord.seconds as u64);
                 let mut people = d.joined.take().map_or(vec![], |j| j.people);

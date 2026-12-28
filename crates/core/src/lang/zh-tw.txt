@@ -774,3 +774,5 @@ Turn off Windows banners = 關閉 Windows 橫幅
 For every app; the pill shows them instead = 適用於所有應用程式，改由膠囊列顯示
 Turn Windows banners back on for = 為以下應用程式重新開啟 Windows 橫幅
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = 這些通知由 Windows 顯示，而不是膠囊列。應用程式傳送過通知後會出現在這裡。
+Card = 卡片
+Where notifications pop up = 在通知彈出的位置

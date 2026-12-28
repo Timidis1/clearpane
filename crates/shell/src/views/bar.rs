@@ -62,7 +62,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast | Pill::Song => super::cards::SIZE.1,
+        Pill::Toast | Pill::Song | Pill::Join => super::cards::SIZE.1,
         _ => PILL_H,
     }
 }
@@ -113,7 +113,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
-            Pill::Toast | Pill::Song => {
+            Pill::Toast | Pill::Song | Pill::Join => {
                 let c = st.cards.front()?;
                 (super::cards::name(st, &c.of), Act::Card(c.key))
             }
@@ -722,6 +722,20 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(18.0);
         }
+        Pill::Join => {
+            let Some((key, p)) = st.cards.front().and_then(|c| if let Popup::Join(p) = &c.of { Some((c.key, p)) } else { None }) else { return };
+            f.gap(10.0);
+            f.add(42.0, |ui, r| super::discord::picture(ui, &p.face, &p.name, r.center(42.0, 42.0), 21.0));
+            f.gap(12.0);
+            let (title, sub) = super::discord::words(st, p);
+            let w = f.sh.measure(&title, 13.5, 600, None).0.max(f.sh.measure(&sub, 12.5, 400, None).0).clamp(120.0, 330.0).ceil() + 2.0;
+            f.add(w, |ui, r| super::cards::lines(ui, r, &title, &sub, false));
+            f.gap(8.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::CardDismiss(key));
+            });
+            f.gap(12.0);
+        }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
@@ -838,6 +852,20 @@ mod tests {
         st.cards.push(Popup::Song, std::time::Duration::from_secs(5), std::time::Instant::now(), |_| false);
         let key = st.cards.front().unwrap().key;
         assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Card(k))) if k == key));
+    }
+
+    #[test]
+    fn somebody_who_joins_does_not_push_out_a_song() {
+        use super::*;
+        let person = |id: &str| Popup::Join(smooth_core::discord::Person { id: id.into(), name: "Mara".into(), ..Default::default() });
+        assert!(person("1").replaces(&person("1")) && !person("1").replaces(&person("2")));
+        assert!(!person("1").replaces(&Popup::Song) && !Popup::Song.replaces(&person("1")) && Popup::Song.replaces(&Popup::Song));
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cards.push(person("1"), std::time::Duration::from_secs(5), std::time::Instant::now(), |_| false);
+        let key = st.cards.front().unwrap().key;
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Card(k))) if k == key));
+        assert_eq!((st.pill(), pill_height(&st)), (Pill::Join, crate::views::cards::SIZE.1));
     }
 
     #[test]

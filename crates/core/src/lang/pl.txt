@@ -771,3 +771,5 @@ Turn off Windows banners = Wyłącz banery Windows
 For every app; the pill shows them instead = Dla wszystkich aplikacji; zamiast nich pokazuje je pigułka
 Turn Windows banners back on for = Włącz z powrotem banery Windows dla
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Te pokazuje Windows zamiast pigułki. Aplikacje pojawiają się tu, gdy wyślą powiadomienie.
+Card = Karta
+Where notifications pop up = Jak powiadomienia

@@ -249,6 +249,11 @@ impl App {
                     Act::App(id) | Act::Launch(id) => self.show(&id),
                     other => self.act(other, at),
                 },
+                Some(Popup::Join(_)) => {
+                    if let Some(a) = crate::views::discord::open(&self.st) {
+                        self.act(a, at);
+                    }
+                }
                 None => {}
             },
             Act::CardDismiss(key) => drop(self.put_away(key)),

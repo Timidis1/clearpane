@@ -772,3 +772,5 @@ Turn off Windows banners = A Windows értesítéseinek kikapcsolása
 For every app; the pill shows them instead = Minden alkalmazásnál; helyettük a pirula mutatja
 Turn Windows banners back on for = Windows-értesítések visszakapcsolása ezeknél
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Ezeket a pirula helyett a Windows mutatja. Az alkalmazások azután jelennek meg itt, hogy értesítést küldtek.
+Card = Kártya
+Where notifications pop up = Ott, ahol az értesítések felugranak

@@ -773,3 +773,5 @@ Turn off Windows banners = Windows 배너 끄기
 For every app; the pill shows them instead = 모든 앱에 적용되며 대신 캡슐에 표시됩니다
 Turn Windows banners back on for = Windows 배너를 다시 켤 앱
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = 이 앱들은 캡슐 대신 Windows가 표시합니다. 앱은 알림을 보낸 뒤 목록에 나타납니다.
+Card = 카드
+Where notifications pop up = 알림이 표시되는 위치

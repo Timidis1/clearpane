@@ -185,10 +185,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
         }
-        "card" | "card-song" => {
+        "card" | "card-song" | "card-join" => {
             st.cfg.alerts.place = smooth_core::config::Corner::TopRight;
             let note = st.notes[0].clone();
-            let news = if name == "card" { Popup::Note(Toast { note, to: To::Sender }) } else { Popup::Song };
+            let news = match name {
+                "card" => Popup::Note(Toast { note, to: To::Sender }),
+                "card-song" => Popup::Song,
+                _ => mara(),
+            };
             What::Card(st.cards.push(news, Duration::from_secs(60), Instant::now(), |_| false))
         }
         "carried" => What::Carried(61),
@@ -249,8 +253,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Joined
         }
-        "discord-on" | "discord-app" => {
+        "discord-on" | "discord-app" | "discord-card" => {
             st.cfg.show_discord();
+            if name == "discord-card" {
+                st.cfg.discord.joins = smooth_core::config::Joins::Card;
+            }
             if name == "discord-app" {
                 st.cfg.discord.app = "123456789012345678".into();
             }
@@ -319,6 +326,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "song" => {
                         st.cards.push(Popup::Song, Duration::from_secs(60), Instant::now(), |_| false);
                     }
+                    "join" => {
+                        st.cards.push(mara(), Duration::from_secs(60), Instant::now(), |_| false);
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
@@ -338,6 +348,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+fn mara() -> Popup {
+    Popup::Join(smooth_core::discord::Person { id: "2".into(), name: "Mara".into(), face: String::new() })
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

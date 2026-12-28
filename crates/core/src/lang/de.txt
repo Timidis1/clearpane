@@ -772,3 +772,5 @@ Turn off Windows banners = Windows-Banner ausschalten
 For every app; the pill shows them instead = Für alle Apps; stattdessen zeigt sie die Pille
 Turn Windows banners back on for = Windows-Banner wieder einschalten für
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Diese zeigt Windows anstelle der Pille. Apps stehen hier, sobald sie eine Benachrichtigung geschickt haben.
+Card = Karte
+Where notifications pop up = Wie Benachrichtigungen

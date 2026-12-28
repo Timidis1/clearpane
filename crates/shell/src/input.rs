@@ -166,7 +166,7 @@ impl App {
                     }
                     // What it says can be taken out of the pill.
                     (Slot::Bar(Island::Pill), None)
-                        if far > ISLAND_DRAG && self.shown.panel.is_none() && self.screens[n].m.id == self.st.main && matches!(self.st.pill(), Pill::Toast | Pill::Song) =>
+                        if far > ISLAND_DRAG && self.shown.panel.is_none() && self.screens[n].m.id == self.st.main && matches!(self.st.pill(), Pill::Toast | Pill::Song | Pill::Join) =>
                     {
                         let (slot, place, px, py) = (*slot, *place, *px, *py);
                         self.lift_cards(n, slot, place, px, py);

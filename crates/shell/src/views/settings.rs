@@ -597,8 +597,9 @@ fn rows(l: &mut List, p: Page) {
                     Joins::Swap => tr("In place of the channel"),
                     Joins::Slide => tr("Next to the channel"),
                     Joins::Bubble => tr("In a bubble above the island"),
+                    Joins::Card => tr("Where notifications pop up"),
                 },
-                picks!(cfg.discord.joins, discord.joins; tr("Swap") => Joins::Swap, tr("Slide out") => Joins::Slide, tr("Pop up") => Joins::Bubble),
+                picks!(cfg.discord.joins, discord.joins; tr("Swap") => Joins::Swap, tr("Slide out") => Joins::Slide, tr("Pop up") => Joins::Bubble, tr("Card") => Joins::Card),
             );
             l.pick(tr("For how long"), "", picks!(cfg.discord.seconds, discord.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10));
             if window {

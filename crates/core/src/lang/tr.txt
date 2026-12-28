@@ -774,3 +774,5 @@ Turn off Windows banners = Windows bildirim başlıklarını kapat
 For every app; the pill shows them instead = Tüm uygulamalar için; yerine kapsül gösterir
 Turn Windows banners back on for = Windows bildirim başlıklarını yeniden aç
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Bunları kapsül yerine Windows gösterir. Uygulamalar bildirim gönderdikten sonra burada listelenir.
+Card = Kart
+Where notifications pop up = Bildirimlerin göründüğü yerde

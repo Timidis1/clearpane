@@ -151,7 +151,7 @@ pub fn key(st: &State, w: &What) -> Key {
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-                Pill::Toast | Pill::Song => st.cards.front().map_or(String::new(), |c| card(st, c.key)),
+                Pill::Toast | Pill::Song | Pill::Join => st.cards.front().map_or(String::new(), |c| card(st, c.key)),
                 p => format!("{p:?}"),
             },
             String::new(),
@@ -179,6 +179,7 @@ fn card(st: &State, key: u16) -> String {
     match cards::seen(st, key) {
         Some(Popup::Note(t)) => format!("c{key}{}{}", t.note.id, t.note.title),
         Some(Popup::Song) => format!("n{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+        Some(Popup::Join(p)) => format!("j{key}{}{}", p.id, p.name),
         None => String::new(),
     }
 }

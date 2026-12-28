@@ -771,3 +771,5 @@ Turn off Windows banners = Отключить баннеры Windows
 For every app; the pill shows them instead = Для всех приложений; вместо них показывает капсула
 Turn Windows banners back on for = Снова включить баннеры Windows для
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Их показывает Windows вместо капсулы. Приложения появляются в списке, когда пришлют уведомление.
+Card = Карточка
+Where notifications pop up = Там, где появляются уведомления

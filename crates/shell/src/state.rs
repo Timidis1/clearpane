@@ -345,12 +345,24 @@ pub enum Popup {
     Note(Toast),
     /// A new song. What it is called is with the track.
     Song,
+    /// Somebody has come into the voice channel.
+    Join(smooth_core::discord::Person),
 }
 impl Popup {
     pub fn note(&self) -> Option<&Toast> {
         match self {
             Popup::Note(t) => Some(t),
-            Popup::Song => None,
+            Popup::Song | Popup::Join(_) => None,
+        }
+    }
+    /// Is this news about what `old` told? There is one song at a time, a notification that has changed is still the same one,
+    /// and somebody who comes back is the same person.
+    pub fn replaces(&self, old: &Popup) -> bool {
+        match (self, old) {
+            (Popup::Note(a), Popup::Note(b)) => a.note.id == b.note.id && a.note.id != 0,
+            (Popup::Song, Popup::Song) => true,
+            (Popup::Join(a), Popup::Join(b)) => a.id == b.id,
+            _ => false,
         }
     }
 }
@@ -429,6 +441,7 @@ pub enum Pill {
     Volume,
     Toast,
     Song,
+    Join,
     Shot,
     Code,
     Timer,
@@ -751,6 +764,7 @@ impl State {
             match c.of {
                 Popup::Note(_) => Pill::Toast,
                 Popup::Song => Pill::Song,
+                Popup::Join(_) => Pill::Join,
             }
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
