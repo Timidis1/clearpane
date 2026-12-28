@@ -5,10 +5,18 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
-## Unreleased
+## 0.2.0
 
 ### New
 
+- A file explorer of its own, in place of the Windows one: tabs, pinned folders, previews, archives and several views. Win+E and opened folders
+  go there.
+- A Task Manager and settings of their own.
+- A new right-click menu on the desktop, and title bars that match in the windows of other apps.
+- Each of these can be switched off on its own, and then Windows shows its own again: open *Look* in the new settings.
+- A new song pops up for a moment, with its cover.
+- Notifications and songs can pop up where you want them: drag one to a corner of the screen, or choose it under *Settings → Notifications*.
+  When there are several they lie on top of each other, and pointing at them spreads them out.
 - The settings have a page for your screens: drag them to where they stand, and change resolution, refresh rate, scale, orientation, HDR and
   brightness. What you change goes back by itself unless you keep it.
 - The settings have a page for themes: every Windows theme with its picture, any accent colour you like, and light or dark for apps and for
@@ -27,6 +35,11 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 - *Settings → Notifications → Turn off Windows banners* does so for every app at once, and below it single apps can have theirs back, in place of
   the pill. It now also works while you only try the program beside the taskbar.
+
+### Fixed
+
+- Notifications no longer show twice.
+- New windows open in front.
 
 ## 0.1.0
 

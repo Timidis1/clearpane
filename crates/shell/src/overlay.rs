@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Corner, Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -125,6 +125,8 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    /// Something that popped up, by its key.
+    Card(u16),
     Bar(Island),
 }
 
@@ -152,6 +154,10 @@ pub struct Overlay {
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
+    /// What popped up, the front one first.
+    cards: Vec<(u16, Surface)>,
+    /// Where they would go if they were let go now, in pixels.
+    aim: Option<Rect>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
@@ -222,6 +228,8 @@ impl Overlay {
             strip_at: None,
             bar: vec![],
             carriers: vec![],
+            cards: vec![],
+            aim: None,
             pop: None,
             sheet: None,
             menu: None,
@@ -276,7 +284,8 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
+        let own = self.bar.iter_mut().map(|b| &mut b.1).chain(self.cards.iter_mut().map(|c| &mut c.1));
+        for s in own.chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -461,12 +470,89 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.pile(st, motion, dirty, &places.iter().map(|p| p.1).collect::<Vec<_>>())?;
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
         Ok(())
+    }
+
+    /// What popped up, the newest on top. `bar`: what is at the edge.
+    fn pile(&mut self, st: &State, motion: Motion, dirty: u32, bar: &[Rect]) -> Result<()> {
+        // What is full screen is left alone.
+        let keys: Vec<u16> = if st.cards_on(self.m.id) && !self.kept_off { st.cards.iter().map(|c| c.key).collect() } else { vec![] };
+        self.aim = None;
+        if keys.is_empty() && self.cards.is_empty() {
+            return Ok(());
+        }
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let to = st.drag.map_or(st.cfg.alerts.place, |d| d.to);
+        let there = layout::cards(st, self.ctx, to, keys.len(), st.fanned(), bar);
+        let places = match st.drag {
+            Some(d) => {
+                let pill = self.bar.iter().find(|b| b.0 == Island::Pill && self.side.shows(b.0)).map(|b| b.1.rect);
+                self.aim = if to == Corner::Pill { pill } else { there.first().copied() }.map(|r| px(r, self.scale));
+                layout::pile(to, d.at, there.first().map_or(0.0, |r| r.w), keys.len(), false)
+            }
+            None => there,
+        };
+        let top = to.top();
+        let anchor = (0.5, if top { 0.0 } else { 1.0 });
+        let size = (self.m.w as f32, self.m.h as f32);
+        let mut old = std::mem::take(&mut self.cards);
+        let mut before: Vec<u16> = old.iter().map(|c| c.0).filter(|k| keys.contains(k)).collect();
+        for (i, (key, r)) in keys.iter().zip(places).enumerate() {
+            let what = What::Card(*key);
+            let s = match old.iter().position(|c| c.0 == *key) {
+                Some(k) => {
+                    let mut s = old.remove(k).1;
+                    s.glass.set_anchor(anchor.0, anchor.1)?;
+                    // The front one hangs on the pointer, the others come after it.
+                    let spring = match st.drag {
+                        Some(_) if i == 0 => None,
+                        Some(_) => motion.trail(),
+                        None => motion.panel(),
+                    };
+                    s.update(&cx, &what, r, dirty, spring)?;
+                    s
+                }
+                None => {
+                    // From the edge it is next to. One that comes out of the pill is already on the pointer.
+                    let from = if st.drag.is_some() { r } else { r.offset(0.0, if top { -34.0 } else { 34.0 }) };
+                    let mut s = Surface::new(&cx, &self.style, size, &what, from, anchor)?;
+                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    s.glass.pop_in(px(r, self.scale).center_point(), motion.popover())?;
+                    s.update(&cx, &what, r, 0, motion.panel())?;
+                    before.insert(0, *key);
+                    s
+                }
+            };
+            let dark = match keys.len() {
+                1 => 1.0,
+                _ if st.fanned() => 0.55,
+                _ if i == 0 => 0.32,
+                _ => 0.22,
+            };
+            s.glass.shade(dark, motion.popover())?;
+            self.cards.push((*key, s));
+        }
+        if before != keys {
+            // One from further back is in front now.
+            for (_, s) in self.cards.iter().rev() {
+                self.panels.Children()?.Remove(&s.glass.root)?;
+                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+            }
+        }
+        for (_, s) in old {
+            s.glass.pop_out(motion.popover())?;
+            self.leaving.push((s, None));
+        }
+        Ok(())
+    }
+    pub fn cards(&self) -> impl Iterator<Item = u16> + '_ {
+        self.cards.iter().map(|c| c.0)
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -482,7 +568,7 @@ impl Overlay {
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
+        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() && self.aim.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -514,9 +600,11 @@ impl Overlay {
         }
 
         let k = self.scale;
-        let to = cargo.and_then(|c| c.to).filter(|l| l.monitor == self.m.id).map(|l| l.seen.offset(-self.m.x as f32, -self.m.y as f32).inset(3.0 * k, 3.0 * k));
+        let to = cargo.and_then(|c| c.to).filter(|l| l.monitor == self.m.id).map(|l| l.seen.offset(-self.m.x as f32, -self.m.y as f32).inset(3.0 * k, 3.0 * k)).map(|r| (r, 11.0 * k));
+        let to = to.or(self.aim.map(|r| (r, r.h / 2.0)));
+        let from = card.map(|c| (px(c.1, k), 15.0 * k)).or_else(|| self.cards.first().map(|c| (px(c.1.rect, k), c.1.rect.h * k / 2.0)));
         match (to, &self.target) {
-            (Some(to), t) => {
+            (Some((to, round)), t) => {
                 if t.is_none() {
                     let accent = st.pal.accent;
                     let f = [Frame::new(&self.gfx, size, (2.0 * k).round(), accent)?, Frame::new(&self.gfx, size, 0.0, accent.alpha(0.12))?];
@@ -526,11 +614,11 @@ impl Overlay {
                     self.target = Some(f);
                 }
                 for f in self.target.iter().flatten() {
-                    // It opens out of the picture.
-                    if let (None, Some((_, r))) = (f.at(), &card) {
-                        f.go(px(*r, k), 15.0 * k, None, motion.popover())?;
+                    // It opens out of what is on the pointer.
+                    if let (None, Some((r, round))) = (f.at(), from) {
+                        f.go(r, round, None, motion.popover())?;
                     }
-                    f.go(to, 11.0 * k, motion.follow(), motion.popover())?;
+                    f.go(to, round, motion.follow(), motion.popover())?;
                 }
             }
             (None, Some(t)) => {
@@ -614,7 +702,7 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain(self.cards.iter().map(|c| &c.1)).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -649,6 +737,9 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
+        for (_, s) in &mut self.cards {
+            s.swapped = false;
+        }
         for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
@@ -666,6 +757,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Card(k) => self.cards.iter().find(|c| c.0 == k).map(|c| &c.1),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -676,13 +768,16 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Card(k) => self.cards.iter_mut().find(|c| c.0 == k).map(|c| &mut c.1),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let mut slots = vec![Slot::Menu];
+        slots.extend(self.cards().map(Slot::Card));
+        slots.extend([Slot::Sheet, Slot::Pop]);
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -721,12 +816,12 @@ impl Overlay {
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
-        for (_, s) in &self.bar {
+        for s in self.bar.iter().map(|b| &b.1).chain(self.cards.iter().map(|c| &c.1)) {
             s.page.levels(v, time);
         }
     }
     pub fn has_wave(&self) -> bool {
-        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
+        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave()) || self.cards.iter().any(|c| c.1.page.has_wave())
     }
 
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
@@ -894,7 +989,8 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
+        let own = self.bar.iter_mut().map(|b| &mut b.1).chain(self.cards.iter_mut().map(|c| &mut c.1));
+        for s in own.chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

@@ -224,8 +224,7 @@ impl App {
                 self.todos_changed();
             }
             Act::Agent(id) => {
-                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
+                if self.st.cards.retain(|n| n.note().is_none_or(|t| t.to != To::Thread(id.clone())), Instant::now()) {
                     self.dirty |= topic::NOTES;
                 }
                 if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
@@ -233,19 +232,30 @@ impl App {
                 }
             }
             Act::NoteOpen(id) => {
-                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                let note = self.st.notes.iter().find(|n| n.id == id).cloned();
                 self.dismiss(id);
-                match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
-                    _ => {}
+                if let Some(n) = note {
+                    self.answer(n, at);
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::Card(key) => match self.put_away(key) {
+                Some(Popup::Note(t)) => match t.to {
+                    To::Sender => self.answer(t.note, at),
+                    To::Thread(id) => self.act(Act::Agent(id), at),
+                    To::Update => self.act(Act::Open(What::Update), at),
+                },
+                Some(Popup::Song) => match crate::views::cards::player(&self.st) {
+                    Act::App(id) => self.show(&id),
+                    other => self.act(other, at),
+                },
+                None => {}
+            },
+            Act::CardDismiss(key) => drop(self.put_away(key)),
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
-                self.st.toast = None;
+                self.st.cards.retain(|n| n.note().is_none(), Instant::now());
                 self.dirty |= topic::NOTES;
             }
             Act::CopyCode => {
@@ -537,13 +547,25 @@ impl App {
             self.close(true);
         }
     }
+    /// Go where a notification leads.
+    fn answer(&mut self, n: notify::Note, at: At) {
+        if let Some(l) = n.link {
+            self.act(Act::Url(l), at);
+        } else if !n.aumid.is_empty() {
+            self.show(&self.st.sender(&n));
+        }
+    }
+    /// Take away something that popped up.
+    fn put_away(&mut self, key: u16) -> Option<Popup> {
+        let n = self.st.cards.take(key, Instant::now())?;
+        self.dismiss(n.note().map_or(0, |t| t.note.id));
+        Some(n)
+    }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
-        }
-        if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-            self.st.toast = None;
+            self.st.cards.retain(|n| n.note().is_none_or(|t| t.note.id != id), Instant::now());
         }
         self.dirty |= topic::NOTES;
     }

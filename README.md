@@ -5,7 +5,7 @@ A new look for Windows 11, built on [Smooth](https://github.com/fursonek/smooth)
 Smooth replaces the taskbar, Start, Alt+Tab and the quick settings. Smooth Clearpane is meant to bring the same glass to the rest of
 Windows: the file manager, Task Manager, settings, title bars and the right-click menu.
 
-> **Early.** Version 0.1.0 is Smooth 0.6.0 with its own name and its own updates. The new screens are still to come.
+> **Early.** The file explorer, Task Manager, settings, title bars and the desktop's right-click menu are here. More screens of Windows are still to come.
 
 ![The bar, quick settings, home panel and Start](docs/images/dark.jpg)
 
