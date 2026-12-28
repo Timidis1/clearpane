@@ -178,6 +178,8 @@ pub enum Slide {
     IconSize,
     /// How fast the pointer is.
     Mouse,
+    /// Hue, saturation or brightness of a colour.
+    Mix(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

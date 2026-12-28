@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const THEMES: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
 /// Tell every program that the colours are different now.
-fn announce() {
+pub(crate) fn announce() {
     unsafe {
         let what: Vec<u16> = "ImmersiveColorSet\0".encode_utf16().collect();
         SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(what.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None);
@@ -33,6 +33,12 @@ pub fn set_dark(on: bool) -> bool {
         return true;
     }
     let done = ["AppsUseLightTheme", "SystemUsesLightTheme"].iter().all(|k| reg_set_u32(HKEY_CURRENT_USER, THEMES, k, light).is_ok());
+    announce();
+    done
+}
+/// Only one of the two: programs, or Windows itself with Start and the taskbar.
+pub fn set_dark_for(apps: bool, on: bool) -> bool {
+    let done = reg_set_u32(HKEY_CURRENT_USER, THEMES, if apps { "AppsUseLightTheme" } else { "SystemUsesLightTheme" }, !on as u32).is_ok();
     announce();
     done
 }

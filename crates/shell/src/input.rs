@@ -556,7 +556,7 @@ impl App {
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
-            Slide::Mouse => {}
+            Slide::Mouse | Slide::Mix(_) => {}
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());

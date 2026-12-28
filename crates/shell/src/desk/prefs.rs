@@ -16,6 +16,7 @@ const BUTTON: f32 = 32.0;
 fn topic(t: Topic) -> (char, &'static str) {
     match t {
         Topic::Look => (g::BRUSH, tr("Look")),
+        Topic::Themes => ('\u{E790}', tr("Themes")),
         Topic::Display => (g::SCREEN, tr("Display")),
         Topic::System => (super::glyph::LAPTOP, tr("System")),
         Topic::Bluetooth => (g::BLUETOOTH, "Bluetooth"),
@@ -29,13 +30,8 @@ fn topic(t: Topic) -> (char, &'static str) {
 /// The pages that only Windows has.
 fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
     match t {
-        Topic::Look => vec![
-            (g::BRUSH, tr("Colours"), "ms-settings:personalization-colors"),
-            (g::PICTURE, tr("Themes"), "ms-settings:themes"),
-            (g::LOCK, tr("Lock screen"), "ms-settings:lockscreen"),
-            (g::TEXT, tr("Fonts"), "ms-settings:fonts"),
-            (g::APPS, tr("Taskbar"), "ms-settings:taskbar"),
-        ],
+        Topic::Look => vec![(g::LOCK, tr("Lock screen"), "ms-settings:lockscreen"), (g::TEXT, tr("Fonts"), "ms-settings:fonts"), (g::APPS, tr("Taskbar"), "ms-settings:taskbar")],
+        Topic::Themes => vec![(super::glyph::POINTER, tr("Pointers and sounds"), "ms-settings:themes"), (g::ACCESS, tr("Contrast themes"), "ms-settings:easeofaccess-highcontrast")],
         Topic::Display => vec![
             (g::NIGHT, tr("Night light"), "ms-settings:nightlight"),
             (g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics"),
@@ -96,6 +92,7 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
 fn here(t: Topic) -> Vec<&'static str> {
     match t {
         Topic::Look => vec![tr("Light"), tr("Dark"), tr("Follow the sun"), tr("Wallpaper"), tr("Transparent windows"), tr("Animations"), tr("File manager"), tr("Title bars"), tr("Task Manager")],
+        Topic::Themes => vec![tr("Colours"), tr("Accent"), tr("Your own colour"), tr("Light or dark"), tr("Start and taskbar")],
         Topic::Display => vec![tr("Brightness"), tr("Resolution"), tr("Refresh rate"), tr("Scale"), tr("Orientation"), tr("Main screen"), tr("Several screens"), "HDR"],
         Topic::System => vec![tr("Power"), tr("Screen off after"), tr("Sleep after"), tr("Disks"), tr("Memory"), tr("Processor")],
         Topic::Bluetooth => vec!["Bluetooth", tr("Mouse speed"), tr("Swap the mouse buttons"), tr("Lines per notch of the wheel")],
@@ -203,7 +200,7 @@ impl List<'_, '_, '_> {
             self.ui.toggle(r.inset(-10.0, 1.0), 10.0, 11.0, on, title, act);
         }
     }
-    fn pick(&mut self, gl: char, title: &str, items: &[Pick]) {
+    pub fn pick(&mut self, gl: char, title: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 22.0;
         // The choices may have what the name leaves.
         let left = self.w - self.ui.p.measure(title, 13.0, 600) - 52.0;
@@ -330,6 +327,7 @@ fn rows(l: &mut List, t: Topic) {
             l.switch(g::STASH, tr("Transparent windows"), "", st.look.transparency, set(Do::Transparency(!st.look.transparency)));
             l.switch(g::BOLT, tr("Animations"), "", st.look.animations, set(Do::Animations(!st.look.animations)));
         }
+        Topic::Themes => themes::rows(l),
         Topic::Display => display::rows(l),
         Topic::System => {
             l.row(gl(super::glyph::LAPTOP), &f.about.name, &f.about.windows, 0.0);
@@ -691,4 +689,5 @@ pub fn demo_prefs(st: &mut State) {
     };
     st.cfg.look.glass = Glass::Live;
     display::demo(st);
+    themes::demo(st);
 }

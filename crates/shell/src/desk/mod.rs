@@ -4,6 +4,7 @@ mod display;
 mod prefs;
 mod run;
 mod tasks;
+mod themes;
 
 pub use prefs::demo_prefs;
 pub use run::{run, IDS};
@@ -17,7 +18,7 @@ use smooth_core::config::{Config, Theme};
 use smooth_core::i18n::tr;
 use smooth_core::procs::{By, Group};
 use smooth_core::{rect, Rect};
-use smooth_platform::{prefs as win_prefs, screens as win_screens, tasks as win_tasks};
+use smooth_platform::{prefs as win_prefs, screens as win_screens, tasks as win_tasks, themes as win_themes};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use windows::core::{w, PCWSTR};
@@ -36,6 +37,7 @@ pub enum Room {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Topic {
     Look,
+    Themes,
     Display,
     System,
     Bluetooth,
@@ -46,10 +48,11 @@ pub enum Topic {
     Access,
 }
 impl Topic {
-    pub const ALL: [Topic; 9] = [Topic::Look, Topic::Display, Topic::System, Topic::Bluetooth, Topic::Internet, Topic::Sound, Topic::Apps, Topic::Account, Topic::Access];
+    pub const ALL: [Topic; 10] = [Topic::Look, Topic::Themes, Topic::Display, Topic::System, Topic::Bluetooth, Topic::Internet, Topic::Sound, Topic::Apps, Topic::Account, Topic::Access];
     pub fn word(self) -> &'static str {
         match self {
             Topic::Look => "look",
+            Topic::Themes => "themes",
             Topic::Display => "display",
             Topic::System => "system",
             Topic::Bluetooth => "bluetooth",
@@ -77,9 +80,11 @@ pub enum Part {
     /// 0 light, 1 dark, 2 with the sun.
     Theme,
     Menu,
+    /// 0 from the wallpaper, 1 the one of Windows.
+    Accent,
 }
 impl Part {
-    pub const ALL: [Part; 8] = [Part::Taskbar, Part::Files, Part::Tasks, Part::Prefs, Part::TitleBars, Part::Notifications, Part::Theme, Part::Menu];
+    pub const ALL: [Part; 9] = [Part::Taskbar, Part::Files, Part::Tasks, Part::Prefs, Part::TitleBars, Part::Notifications, Part::Theme, Part::Menu, Part::Accent];
     pub fn number(self) -> usize {
         Part::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
@@ -93,6 +98,7 @@ impl Part {
             Part::Notifications => c.home.notifications,
             Part::Theme => c.look.sun,
             Part::Menu => c.general.replace_menu,
+            Part::Accent => c.look.accent == "windows",
         }
     }
     pub fn apply(self, c: &mut Config, v: u8) {
@@ -105,6 +111,7 @@ impl Part {
             Part::TitleBars => c.general.title_bars = on,
             Part::Notifications => c.home.notifications = on,
             Part::Menu => c.general.replace_menu = on,
+            Part::Accent => c.look.accent = if on { "windows".into() } else { String::new() },
             // The shell goes along with whatever Windows does.
             Part::Theme => (c.look.sun, c.look.theme) = (v == 2, Theme::Auto),
         }
@@ -150,6 +157,14 @@ pub enum Do {
     Together(win_screens::Together),
     Keep,
     Undo,
+    /// One of the themes, by its place in the list.
+    Theme(usize),
+    Accent(u32),
+    AutoAccent,
+    /// On title bars rather than Start and the taskbar.
+    ShowAccent(bool, bool),
+    /// Apps rather than Windows itself.
+    Dark(bool, bool),
 }
 
 /// What is known about Windows' settings.
@@ -177,6 +192,8 @@ pub enum News {
     Ended(String, win_tasks::End),
     Facts(Box<Facts>),
     Screens(win_screens::All),
+    /// With the number of changes made when they were asked for.
+    Colours(u32, Box<win_themes::Colours>),
     /// A change to a screen that waits for a yes.
     Trying,
     /// Something was not allowed.
@@ -217,6 +234,10 @@ pub struct Desk {
     pub carry: Option<(usize, f32, f32)>,
     /// Seconds until a change is taken back.
     pub trial: Option<u32>,
+
+    pub colours: win_themes::Colours,
+    /// Hue, saturation and brightness while a colour is being mixed.
+    pub mix: Option<(f32, f32, f32)>,
 }
 
 pub mod glyph {
@@ -335,6 +356,7 @@ pub fn instead(c: &Config, url: &str) -> Option<Room> {
     // Only those of which everything is here too.
     let t = match page {
         "" | "personalization-background" => Topic::Look,
+        "personalization-colors" | "colors" => Topic::Themes,
         "display" => Topic::Display,
         "sound" => Topic::Sound,
         "bluetooth" => Topic::Bluetooth,
@@ -373,6 +395,7 @@ mod tests {
         assert_eq!(instead(&c, "taskmgr.exe"), Some(Room::Tasks));
         assert_eq!(instead(&c, "ms-settings:"), Some(Room::Prefs(Topic::Look)));
         assert_eq!(instead(&c, "ms-settings:sound"), Some(Room::Prefs(Topic::Sound)));
+        assert_eq!((instead(&c, "ms-settings:colors"), instead(&c, "ms-settings:themes")), (Some(Room::Prefs(Topic::Themes)), None));
         assert_eq!((instead(&c, "ms-settings:display"), instead(&c, "ms-settings:display-advanced")), (Some(Room::Prefs(Topic::Display)), None));
         assert_eq!((instead(&c, "ms-settings:windowsupdate"), instead(&c, "https://a.b")), (None, None));
         let apps = ["windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", r"C:\Windows\System32\Taskmgr.exe", "Notes"];
