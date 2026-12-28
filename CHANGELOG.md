@@ -20,6 +20,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 ### Fixed
 
 - Clicking a new song that pops up in the pill brings up the app that plays it, as it does in the other places.
+- The bar no longer stays on top of a Remote Desktop, or anything else in full screen, that stretches over several screens.
+- Notifications show on top of a Remote Desktop in full screen.
 
 ## 0.2.0
 

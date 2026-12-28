@@ -182,6 +182,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// What pops up stays away as well.
+    hushed: bool,
     hide_at: Option<Instant>,
 }
 
@@ -246,6 +248,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            hushed: false,
             hide_at: None,
         };
         win::visible(show, true);
@@ -481,8 +484,8 @@ impl Overlay {
 
     /// What popped up, the newest on top. `bar`: what is at the edge.
     fn pile(&mut self, st: &State, motion: Motion, dirty: u32, bar: &[Rect]) -> Result<()> {
-        // What is full screen is left alone.
-        let keys: Vec<u16> = if st.cards_on(self.m.id) && !self.kept_off { st.cards.iter().map(|c| c.key).collect() } else { vec![] };
+        // A video or a game in full screen is left alone.
+        let keys: Vec<u16> = if st.cards_on(self.m.id) && !self.hushed { st.cards.iter().map(|c| c.key).collect() } else { vec![] };
         self.aim = None;
         if keys.is_empty() && self.cards.is_empty() {
             return Ok(());
@@ -887,7 +890,8 @@ impl Overlay {
         win::raise(self.input);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
-    pub fn keep_off(&mut self, st: &State, on: bool) {
+    pub fn keep_off(&mut self, st: &State, on: bool, hush: bool) {
+        self.hushed = hush;
         if std::mem::replace(&mut self.kept_off, on) != on {
             self.mask(st);
         }

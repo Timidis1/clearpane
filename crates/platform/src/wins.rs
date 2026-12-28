@@ -421,31 +421,37 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
-/// The monitor a window covers completely, taskbar area included.
+/// The monitor a window covers completely, taskbar area included. Of several it is the one Windows counts it to.
 pub fn fullscreen(h: isize) -> Option<isize> {
+    let m = unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONULL) }.0 as isize;
+    covers(h, m).then_some(m)
+}
+/// Does a window cover this monitor completely? One window can do that to several, such as a remote desktop that uses all screens.
+pub fn covers(h: isize, monitor: isize) -> bool {
     unsafe {
         let w = hwnd(h);
         if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
-            return None;
+            return false;
         }
         let mut pid = 0;
         GetWindowThreadProcessId(w, Some(&mut pid));
         if pid == GetCurrentProcessId() {
-            return None;
+            return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
         if overlay_style(ex) {
-            return None;
+            return false;
         }
         let mut r = RECT::default();
-        GetWindowRect(w, &mut r).ok()?;
-        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
+        if GetWindowRect(w, &mut r).is_err() {
+            return false;
+        }
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(m, &mut i).as_bool() {
-            return None;
+        if !GetMonitorInfoW(HMONITOR(monitor as _), &mut i).as_bool() {
+            return false;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?

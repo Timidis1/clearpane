@@ -240,6 +240,8 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
+    /// Those of the covered screens that show a remote desktop. Only the bar leaves it alone: people work there, and want to be told things.
+    remote: Vec<isize>,
     reached: Vec<isize>,
     /// What the title bars of other programs were told last.
     framed: Option<os::frames::Look>,
@@ -359,6 +361,7 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            remote: vec![],
             reached: vec![],
             framed: None,
             revealed: None,
@@ -1681,6 +1684,7 @@ impl App {
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
+        let mut remote: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
@@ -1688,9 +1692,13 @@ impl App {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
-            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            // A window over several screens counts to one of them, but is in front on all.
+            let top = self.st.wins.iter().find(|w| !w.minimized && (w.monitor == s.m.id || wins::covers(w.hwnd, s.m.id))).map(|w| w.hwnd);
+            if let Some(h) = [Some(front), top].into_iter().flatten().find(|h| wins::covers(*h, s.m.id)) {
                 covered.push(s.m.id);
+                if self.st.wins.iter().any(|w| w.hwnd == h && remote_desktop(&w.exe)) {
+                    remote.push(s.m.id);
+                }
             }
         }
         let front_is_game = !covered.is_empty() && {
@@ -1724,8 +1732,9 @@ impl App {
             }
         }
         self.covered = covered;
+        self.remote = remote;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::covers(front, p.monitor)) {
             self.close(false);
         }
         self.aside();
@@ -1737,7 +1746,8 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
-            self.screens[n].keep_off(&self.st, full);
+            let hush = full && !self.remote.contains(&id);
+            self.screens[n].keep_off(&self.st, full, hush);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1757,8 +1767,8 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.st.cards_on(id) && !full || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                middle: panel == Some(true) || cargo || self.st.cards_on(id) && !hush || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                news: pointed || shot || self.news(hush),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1771,13 +1781,13 @@ impl App {
         }
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
-    fn news(&self, full: bool) -> bool {
+    fn news(&self, hush: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.in_pill() && !st.cards.is_empty() || code)
+        st.volume_until.is_some_and(|t| t > now) || !hush && (shot || st.in_pill() && !st.cards.is_empty() || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2643,6 +2653,11 @@ impl App {
     }
 }
 
+/// Remote Desktop, and what the Windows App and Azure open their desktops with.
+fn remote_desktop(exe: &str) -> bool {
+    let name = util::file_stem(exe);
+    ["mstsc", "msrdc"].iter().any(|r| name.eq_ignore_ascii_case(r))
+}
 /// Whether Smooth should step aside for a game.
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
@@ -2671,6 +2686,11 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn knows_a_remote_desktop() {
+        assert!(remote_desktop(r"C:\Windows\System32\mstsc.exe") && remote_desktop(r"C:\Program Files\Remote Desktop\MSRDC.EXE"));
+        assert!(!remote_desktop("") && !remote_desktop(r"C:\mstsc\chrome.exe"));
+    }
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
         // Enter game mode when a fullscreen game covers a screen.
