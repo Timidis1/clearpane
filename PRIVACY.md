@@ -1,0 +1,50 @@
+# Privacy
+
+Last changed: December 27, 2026
+
+Smooth Clearpane runs on your PC. It has no account, no ads and no tracking, and there is no server of ours. Nothing you do in it is sent to the
+people who make it.
+
+## What stays on your PC
+
+Your settings, to-do list, events, what you copied, screen time and similar things are kept in `%LOCALAPPDATA%\Clearpane`. You can open that folder
+under *Settings → Privacy*, and delete anything in it. *Remember what I copy* can be switched off there too.
+
+## Discord
+
+This part is off until you switch it on.
+
+If you connect Discord, it asks you first. After that the Discord app on your PC tells Clearpane:
+
+- which voice channel you are in, with the name and picture of its server
+- who is in it and who joins or leaves, with their names and pictures
+- your own Discord ID, to tell you apart from the others
+
+Clearpane uses this only to show it to you. It does not read your messages, does not keep the names or pictures on the disk, and does not pass
+anything on. The only thing it keeps is the key Discord gives it, encrypted by Windows for your user. That key is only ever sent to Discord.
+
+*Settings → Discord → Disconnect* deletes the key and tells Discord to end it. You can also remove Clearpane in Discord under *User Settings →
+Authorized Apps*.
+
+If you show your voice channel without connecting, Clearpane reads its name and the people in it from the Discord window on your PC. That is not kept
+or sent anywhere.
+
+## What goes online
+
+Like any program that asks a website for something, Clearpane shows that website your IP address. It asks:
+
+| Who | What for | When |
+|---|---|---|
+| GitHub | new versions | a few times a day, unless you switch it off |
+| GitHub | public contributions | if you enter a name |
+| Discord | signing in, pictures | if you connect it |
+| Open-Meteo | weather for the town you chose | if you choose one |
+| ESPN | scores, schedules and logos | if you look for or follow a team |
+| Addresses you enter yourself | calendars, plan limits | if you add them |
+
+A web search opens in your browser. Each of these services has its own privacy policy.
+
+## Changes and questions
+
+If this changes, the new text is on this page, and [its history](https://github.com/Timidis1/clearpane/commits/main/PRIVACY.md) shows what changed.
+Questions are welcome under [Issues](https://github.com/Timidis1/clearpane/issues). Please leave out anything private, because everybody can read them.
