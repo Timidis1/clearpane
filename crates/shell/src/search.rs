@@ -112,7 +112,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
-    for a in &st.apps {
+    // The one with our own name is among the commands.
+    for a in st.apps.iter().filter(|a| a.name != smooth_core::APP && !crate::desk::doubled(&st.cfg, a)) {
         if let Some(s) = search::score(q, &a.name) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
@@ -139,13 +140,20 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if name == "Weather" && st.weather.is_none() || name == "Sports" && !crate::views::sports::wanted(st) {
             continue;
         }
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+        // The Task Manager is among the apps already.
+        if name == "Task Manager" && v.iter().any(|h| h.title == tr(name)) {
+            continue;
+        }
+        // Only our own options; the settings of Windows are an app.
+        let (title, sub) = if name == "Settings" { (smooth_core::APP, tr(name)) } else { (tr(name), smooth_core::APP) };
+        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)).max(search::score(q, title)) {
+            v.push(hit(title, sub, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
     for (name, url, glyph) in PAGES {
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
+            let sub = if crate::desk::instead(&st.cfg, url).is_some() { tr("Settings") } else { tr("Windows settings") };
+            v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
         }
     }
     for w in &st.wins {

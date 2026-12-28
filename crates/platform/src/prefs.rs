@@ -87,6 +87,59 @@ pub fn swap_buttons(on: bool) -> bool {
     put(SPI_SETMOUSEBUTTONSWAP, on as u32, None)
 }
 
+/// Slow movements go a shorter way than fast ones.
+pub fn precise() -> bool {
+    let mut v = [0i32; 3];
+    get(SPI_GETMOUSE, 0, &mut v) && v[2] != 0
+}
+pub fn set_precise(on: bool) -> bool {
+    let mut v = if on { [6, 10, 1] } else { [0i32; 3] };
+    put(SPI_SETMOUSE, 0, Some(v.as_mut_ptr() as _))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Keyboard {
+    /// 0 for the shortest wait until a held key repeats, 3 for the longest.
+    pub delay: u32,
+    /// 0–31.
+    pub speed: u32,
+}
+pub const REPEATS: u32 = 31;
+pub fn keyboard() -> Keyboard {
+    let mut k = Keyboard { delay: 1, speed: REPEATS };
+    get(SPI_GETKEYBOARDDELAY, 0, &mut k.delay);
+    get(SPI_GETKEYBOARDSPEED, 0, &mut k.speed);
+    k
+}
+pub fn set_keyboard(k: Keyboard) -> bool {
+    put(SPI_SETKEYBOARDDELAY, k.delay.min(3), None) && put(SPI_SETKEYBOARDSPEED, k.speed.min(REPEATS), None)
+}
+
+/// How large the pointer is: 1 is as usual, 15 the largest that Windows has.
+pub const POINTERS: u32 = 15;
+pub fn pointer() -> u32 {
+    reg_u32(HKEY_CURRENT_USER, r"Control Panel\Cursors", "CursorBaseSize").map_or(1, |v| (v / 16).saturating_sub(1).clamp(1, POINTERS))
+}
+pub fn set_pointer(size: u32) -> bool {
+    // There is no name for this one; it is what Windows' own settings use.
+    const SET_CURSOR_SIZE: SYSTEM_PARAMETERS_INFO_ACTION = SYSTEM_PARAMETERS_INFO_ACTION(0x2029);
+    put(SET_CURSOR_SIZE, 0, as_pointer((size.clamp(1, POINTERS) as usize + 1) * 16))
+}
+
+/// Few colours that stand out from one another.
+pub fn contrast() -> bool {
+    let mut h = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    get(SPI_GETHIGHCONTRAST, h.cbSize, &mut h) && h.dwFlags.contains(HCF_HIGHCONTRASTON)
+}
+pub fn set_contrast(on: bool) -> bool {
+    let mut h = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    if !get(SPI_GETHIGHCONTRAST, h.cbSize, &mut h) {
+        return false;
+    }
+    h.dwFlags = if on { h.dwFlags | HCF_HIGHCONTRASTON } else { HIGHCONTRASTW_FLAGS(h.dwFlags.0 & !HCF_HIGHCONTRASTON.0) };
+    put(SPI_SETHIGHCONTRAST, h.cbSize, Some(&mut h as *mut _ as _))
+}
+
 /// Help with the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aid {
@@ -236,18 +289,21 @@ pub fn starters() -> Vec<Starter> {
     out.sort_by_key(|s| s.name.to_lowercase());
     out
 }
-/// Only for those of this account alone.
+/// Those for everybody only an administrator can change.
 pub fn let_start(s: &Starter, on: bool) -> bool {
-    if s.shared {
-        return false;
-    }
     let mut b = [0u8; 12];
     b[0] = if on { 2 } else { 3 };
     if !on {
         // Since when.
         b[4..].copy_from_slice(&(((crate::util::now() + 11_644_473_600) * 10_000_000) as u64).to_le_bytes());
     }
-    reg_set_bytes(HKEY_CURRENT_USER, &format!(r"{APPROVED}\{}", s.list), &s.value, &b).is_ok()
+    reg_set_bytes(if s.shared { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER }, &format!(r"{APPROVED}\{}", s.list), &s.value, &b).is_ok()
+}
+impl Starter {
+    /// Names it in letters and digits only, so that it can be passed on.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.list, self.value).bytes().map(|b| format!("{b:02x}")).collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]

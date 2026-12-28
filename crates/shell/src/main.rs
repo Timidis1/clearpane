@@ -87,6 +87,12 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         smooth_platform::extras::OPTION => smooth_platform::extras::run(),
+        smooth_platform::admin::OPTION => {
+            use windows::Win32::System::Com::*;
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let done = smooth_platform::admin::Task::read(arg(1), arg(2)).is_some_and(|t| t.work());
+            std::process::exit(!done as i32);
+        }
         "--files" => files::run(arg(1)),
         "--tasks" => desk::run(desk::Room::Tasks),
         "--settings" => desk::run(desk::Room::Prefs(desk::Topic::from_word(arg(1)).unwrap_or(desk::Topic::Look))),

@@ -1,6 +1,7 @@
 //! The Task Manager and the settings of Windows, as windows of their own. Both are programs beside the shell: they
 //! draw with its views and its surface, and end when their window is closed.
 mod display;
+mod pages;
 mod prefs;
 mod run;
 mod tasks;
@@ -16,8 +17,17 @@ use crate::ui::*;
 
 use smooth_core::config::{Config, Theme};
 use smooth_core::i18n::tr;
+use smooth_core::night::Night;
 use smooth_core::procs::{By, Group};
 use smooth_core::{rect, Rect};
+use smooth_platform::admin::Task;
+use smooth_platform::audio::Mics;
+use smooth_platform::clock::Clock;
+use smooth_platform::knobs::{Consent, Knob, Right};
+use smooth_platform::pair::Heard;
+use smooth_platform::printers::Printer;
+use smooth_platform::space::Space;
+use smooth_platform::updates::Updates;
 use smooth_platform::{prefs as win_prefs, screens as win_screens, tasks as win_tasks, themes as win_themes};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -40,21 +50,47 @@ pub enum Topic {
     Themes,
     Display,
     System,
+    Updates,
+    Storage,
     Bluetooth,
     Internet,
     Sound,
     Apps,
     Account,
+    Privacy,
+    Time,
+    Gaming,
     Access,
 }
 impl Topic {
-    pub const ALL: [Topic; 10] = [Topic::Look, Topic::Themes, Topic::Display, Topic::System, Topic::Bluetooth, Topic::Internet, Topic::Sound, Topic::Apps, Topic::Account, Topic::Access];
+    pub const ALL: [Topic; 15] = [
+        Topic::Look,
+        Topic::Themes,
+        Topic::Display,
+        Topic::System,
+        Topic::Updates,
+        Topic::Storage,
+        Topic::Bluetooth,
+        Topic::Internet,
+        Topic::Sound,
+        Topic::Apps,
+        Topic::Account,
+        Topic::Privacy,
+        Topic::Time,
+        Topic::Gaming,
+        Topic::Access,
+    ];
     pub fn word(self) -> &'static str {
         match self {
             Topic::Look => "look",
             Topic::Themes => "themes",
             Topic::Display => "display",
             Topic::System => "system",
+            Topic::Updates => "updates",
+            Topic::Storage => "storage",
+            Topic::Privacy => "privacy",
+            Topic::Time => "time",
+            Topic::Gaming => "gaming",
             Topic::Bluetooth => "bluetooth",
             Topic::Internet => "internet",
             Topic::Sound => "sound",
@@ -165,6 +201,46 @@ pub enum Do {
     ShowAccent(bool, bool),
     /// Apps rather than Windows itself.
     Dark(bool, bool),
+
+    Knob(Knob, bool),
+    Night(bool),
+    NightPlan(Night),
+    /// What apps may use, for all of them or only one.
+    Right(Right, Option<String>, bool),
+    /// In days.
+    SenseEvery(u32),
+    SenseBin(u32),
+    CleanTemp,
+    EmptyBin,
+    Folder(String),
+    LookForUpdates,
+    /// Windows asks first whether it may.
+    Admin(Task),
+    Restart,
+    Zone(String),
+    /// A window of the old control panel or another program of Windows, with what it is told.
+    Panel(&'static str),
+    Precise(bool),
+    Keyboard(win_prefs::Keyboard),
+    Pointer(u32),
+    Contrast(bool),
+    /// Look for Bluetooth devices, or stop.
+    Nearby(bool),
+    /// Id and name.
+    Join(String, String),
+    /// Whether the numbers on both devices are the same.
+    Same(bool),
+    Forget(String),
+    Printer(String),
+    Queue(String),
+    AddPrinter,
+    Hotspot(bool),
+    Flight(bool),
+    Mic(String),
+    MuteMic(bool),
+    LockPaper,
+    /// Begin to change a text.
+    Write(Field),
 }
 
 /// What is known about Windows' settings.
@@ -181,6 +257,26 @@ pub struct Facts {
     pub face: Option<String>,
     pub dark: bool,
     pub paper: Option<String>,
+
+    /// Those that are on.
+    pub knobs: HashSet<Knob>,
+    pub night: Option<(bool, Night)>,
+    pub rights: Vec<(Right, Consent)>,
+    /// How often Windows cleans up, and when the recycle bin is emptied, in days.
+    pub sense: (u32, u32),
+    pub clock: Clock,
+    pub proxy: String,
+    pub touchpad: bool,
+    pub precise: bool,
+    pub keyboard: win_prefs::Keyboard,
+    pub pointer: u32,
+    pub contrast: bool,
+}
+/// What Windows Update is doing for us.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Busy {
+    Look,
+    Install,
 }
 
 /// Comes from other threads.
@@ -198,6 +294,16 @@ pub enum News {
     Trying,
     /// Something was not allowed.
     Refused,
+    Space(Box<Space>),
+    /// Nothing if Windows Update did not answer.
+    Updates(Option<Box<Updates>>),
+    Zones(Vec<(String, String)>),
+    Printers(Vec<Printer>),
+    Mics(Mics),
+    Hotspot(Option<(bool, String, String)>),
+    Pair(Heard),
+    /// What an administrator was asked for is done, or not.
+    Worked(Task, bool),
 }
 
 pub const HISTORY: usize = 60;
@@ -238,6 +344,20 @@ pub struct Desk {
     pub colours: win_themes::Colours,
     /// Hue, saturation and brightness while a colour is being mixed.
     pub mix: Option<(f32, f32, f32)>,
+
+    pub space: Option<Space>,
+    pub updates: Option<Updates>,
+    pub busy: Option<Busy>,
+    pub zones: Vec<(String, String)>,
+    pub printers: Vec<Printer>,
+    pub mics: Mics,
+    pub hotspot: Option<(bool, String, String)>,
+    /// Bluetooth devices around here, once somebody has looked: id and name.
+    pub nearby: Option<Vec<(String, String)>>,
+    pub seeking: bool,
+    pub joining: Option<String>,
+    /// A number for joining, and whether to ask if it is the right one.
+    pub pin: Option<(String, bool)>,
 }
 
 pub mod glyph {
@@ -251,6 +371,7 @@ pub mod glyph {
     pub const SWAP: char = '\u{E8AB}';
     pub const TITLE_BAR: char = '\u{E737}';
     pub const POINTER: char = '\u{E8B0}';
+    pub const GAME: char = '\u{E7FC}';
 }
 
 pub fn title(r: Room) -> &'static str {
@@ -263,7 +384,7 @@ pub fn title(r: Room) -> &'static str {
 pub fn size(r: Room) -> (f32, f32) {
     match r {
         Room::Tasks => (780.0, 600.0),
-        Room::Prefs(_) => (820.0, 640.0),
+        Room::Prefs(_) => (860.0, 700.0),
     }
 }
 pub fn radius(st: &State) -> f32 {
@@ -353,16 +474,23 @@ pub fn instead(c: &Config, url: &str) -> Option<Room> {
         return c.general.replace_tasks.then_some(Room::Tasks);
     }
     let page = url.strip_prefix("ms-settings:").filter(|_| c.general.replace_settings)?;
-    // Only those of which everything is here too.
+    // Not those that are about something else, or one thing in particular.
     let t = match page {
-        "" | "personalization-background" => Topic::Look,
-        "personalization-colors" | "colors" => Topic::Themes,
-        "display" => Topic::Display,
-        "sound" => Topic::Sound,
-        "bluetooth" => Topic::Bluetooth,
-        "network" | "network-wifi" => Topic::Internet,
-        "appsfeatures" => Topic::Apps,
-        "powersleep" | "about" => Topic::System,
+        "" | "personalization" | "personalization-background" => Topic::Look,
+        "personalization-colors" | "colors" | "themes" => Topic::Themes,
+        "display" | "display-advanced" | "nightlight" | "screenrotation" => Topic::Display,
+        "sound" | "apps-volume" | "sound-devices" => Topic::Sound,
+        "bluetooth" | "connecteddevices" | "devices" | "printers" | "mousetouchpad" | "devices-touchpad" => Topic::Bluetooth,
+        "network" | "network-wifi" | "network-status" | "network-ethernet" | "network-airplanemode" | "network-mobilehotspot" | "network-proxy" => Topic::Internet,
+        "appsfeatures" | "startupapps" => Topic::Apps,
+        "powersleep" | "about" | "system" | "batterysaver" => Topic::System,
+        "windowsupdate" | "windowsupdate-action" | "windowsupdate-history" => Topic::Updates,
+        "storagesense" | "storagepolicies" => Topic::Storage,
+        "yourinfo" => Topic::Account,
+        "dateandtime" | "typing" => Topic::Time,
+        "gaming-gamebar" | "gaming-gamemode" => Topic::Gaming,
+        "easeofaccess" | "easeofaccess-keyboard" | "easeofaccess-mousepointer" | "easeofaccess-highcontrast" | "easeofaccess-magnifier" | "easeofaccess-narrator" => Topic::Access,
+        "privacy" | "privacy-location" | "privacy-webcam" | "privacy-microphone" | "privacy-notifications" | "privacy-general" => Topic::Privacy,
         _ => return None,
     };
     Some(Room::Prefs(t))
@@ -375,6 +503,16 @@ pub fn instead_of_app(c: &Config, id: &str) -> Option<Room> {
     }
     // Written with a folder, or with the number that stands for System32.
     (id == "taskmgr.exe" || id.ends_with("\\taskmgr.exe") || id == "microsoft.autogenerated.{923dd477-5846-686b-a659-0fccd73851a8}").then(|| instead(c, "taskmgr.exe")).flatten()
+}
+/// Our own shortcuts say the same twice when those of Windows lead to us already.
+pub fn doubled(c: &Config, a: &smooth_platform::apps::App) -> bool {
+    let g = &c.general;
+    match a.id.as_str() {
+        crate::files::APP_ID => g.replace_files,
+        x if x == IDS[0] => g.replace_tasks,
+        x if x == IDS[1] => g.replace_settings,
+        _ => false,
+    }
 }
 /// Start one of these windows, or bring it to the front.
 pub fn open(r: Room) -> bool {
@@ -395,14 +533,24 @@ mod tests {
         assert_eq!(instead(&c, "taskmgr.exe"), Some(Room::Tasks));
         assert_eq!(instead(&c, "ms-settings:"), Some(Room::Prefs(Topic::Look)));
         assert_eq!(instead(&c, "ms-settings:sound"), Some(Room::Prefs(Topic::Sound)));
-        assert_eq!((instead(&c, "ms-settings:colors"), instead(&c, "ms-settings:themes")), (Some(Room::Prefs(Topic::Themes)), None));
-        assert_eq!((instead(&c, "ms-settings:display"), instead(&c, "ms-settings:display-advanced")), (Some(Room::Prefs(Topic::Display)), None));
-        assert_eq!((instead(&c, "ms-settings:windowsupdate"), instead(&c, "https://a.b")), (None, None));
+        assert_eq!((instead(&c, "ms-settings:colors"), instead(&c, "ms-settings:fonts")), (Some(Room::Prefs(Topic::Themes)), None));
+        assert_eq!((instead(&c, "ms-settings:display"), instead(&c, "ms-settings:appsfeatures-app?x")), (Some(Room::Prefs(Topic::Display)), None));
+        assert_eq!((instead(&c, "ms-settings:windowsupdate"), instead(&c, "https://a.b")), (Some(Room::Prefs(Topic::Updates)), None));
         let apps = ["windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", r"C:\Windows\System32\Taskmgr.exe", "Notes"];
         assert_eq!(apps.map(|a| instead_of_app(&c, a)), [Some(Room::Prefs(Topic::Look)), Some(Room::Tasks), None]);
         (c.general.replace_tasks, c.general.replace_settings) = (false, false);
         assert_eq!(apps.map(|a| instead_of_app(&c, a)), [None, None, None]);
         assert_eq!((instead(&c, "taskmgr.exe"), instead(&c, "ms-settings:")), (None, None));
+    }
+    #[test]
+    fn nothing_is_in_the_list_twice() {
+        let mut c = Config::default();
+        let app = |id: &str, name: &str| smooth_platform::apps::App { id: id.into(), name: name.into(), ..Default::default() };
+        let ours = [app(crate::files::APP_ID, "Clearpane Files"), app(IDS[0], "Clearpane Task Manager"), app(IDS[1], "Clearpane Settings")];
+        assert!(ours.iter().all(|a| doubled(&c, a)) && !doubled(&c, &app(smooth_core::tasks::EXPLORER, "File Explorer")));
+        // Whoever keeps those of Windows finds ours beside them.
+        (c.general.replace_files, c.general.replace_tasks, c.general.replace_settings) = (false, false, false);
+        assert!(!ours.iter().any(|a| doubled(&c, a)));
     }
     #[test]
     fn every_part_can_be_switched_both_ways() {

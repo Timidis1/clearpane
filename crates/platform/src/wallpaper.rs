@@ -83,6 +83,13 @@ pub fn set(path: &str) -> bool {
 }
 
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
+/// The picture behind the clock while the computer is locked.
+pub fn set_lock(path: &str) -> bool {
+    use windows::Storage::StorageFile;
+    use windows::System::UserProfile::LockScreen;
+    let work = || -> Result<()> { LockScreen::SetImageFileAsync(&StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?)?.join() };
+    work().is_ok()
+}
 pub fn choices(max: usize) -> Vec<String> {
     let mut dirs = vec![];
     if let Picture::File(f) = current(0, 0) {

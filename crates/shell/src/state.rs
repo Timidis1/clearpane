@@ -191,6 +191,9 @@ pub enum Field {
     Clips,
     /// The search in a window beside the shell.
     Desk,
+    /// A new name for the computer.
+    Computer,
+    Proxy,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -205,6 +208,11 @@ pub enum Slide {
     Mouse,
     /// Hue, saturation or brightness of a colour.
     Mix(u8),
+    /// Of the light at night.
+    Warmth,
+    /// How fast a held key repeats.
+    Repeat,
+    Mic,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

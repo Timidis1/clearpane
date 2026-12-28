@@ -13,7 +13,7 @@ use smooth_compose::{Bitmap, Gfx, GlassStyle, Shape};
 use smooth_core::color::Color;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::store;
-use smooth_platform::{audio, clipboard, net, power, screens, taskbar, themes, util, wallpaper};
+use smooth_platform::{admin, audio, clipboard, clock, knobs, net, pair, power, printers, screens, space, taskbar, themes, updates, util, wallpaper};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -40,6 +40,8 @@ enum Tick {
     Look,
     /// The mixed colour, once nobody moves it any more.
     Mix,
+    /// The same for how warm the light at night is.
+    Warmth,
     /// A second less for what is being tried.
     Trial,
     /// Something of the look is different; the transition may need another turn.
@@ -231,6 +233,17 @@ fn facts() -> Facts {
             wallpaper::Picture::File(p) => Some(p),
             _ => None,
         },
+        knobs: Knob::ALL.into_iter().filter(|k| k.is_on()).collect(),
+        night: knobs::night(),
+        rights: Right::ALL.map(|r| (r, knobs::consent(r))).into(),
+        sense: (knobs::sense_every(), knobs::sense_bin()),
+        clock: clock::clock(),
+        proxy: knobs::proxy(),
+        touchpad: knobs::touchpad(),
+        precise: win_prefs::precise(),
+        keyboard: win_prefs::keyboard(),
+        pointer: win_prefs::pointer(),
+        contrast: win_prefs::contrast(),
     }
 }
 
@@ -637,6 +650,27 @@ impl App {
                 st.desk.trial = Some(TRIAL);
                 self.after(Tick::Trial, 1000);
             }
+            News::Space(s) => st.desk.space = Some(*s),
+            News::Updates(u) => {
+                st.desk.busy = None;
+                match u {
+                    Some(u) => st.desk.updates = Some(*u),
+                    None => {
+                        st.desk.updates.get_or_insert_default();
+                        self.say(tr("Windows Update does not answer"));
+                    }
+                }
+            }
+            News::Zones(v) => st.desk.zones = v,
+            News::Printers(v) => st.desk.printers = v,
+            News::Mics(m) => {
+                if !matches!(self.grab, Grab::Slide(Slide::Mic, ..)) {
+                    st.desk.mics = m;
+                }
+            }
+            News::Hotspot(h) => st.desk.hotspot = h,
+            News::Pair(h) => self.heard(h),
+            News::Worked(t, ok) => self.worked(t, ok),
             News::Refused => {
                 self.say(tr("Windows did not allow it"));
                 self.look_again();
@@ -785,6 +819,11 @@ impl App {
                     self.paint_with(super::themes::mixed(m));
                 }
             }
+            Tick::Warmth => {
+                if let Some((_, n)) = self.st.desk.facts.night {
+                    self.change(move || knobs::set_night(&n));
+                }
+            }
             Tick::Settle => {}
         }
     }
@@ -799,20 +838,36 @@ impl App {
         let Room::Prefs(t) = self.room else { return };
         let Some(to) = &self.to else { return };
         let _ = to.audio.send(audio::Cmd::Watch(t == Topic::Sound && !hidden));
+        if t != Topic::Bluetooth && self.st.desk.seeking {
+            self.st.desk.seeking = false;
+            pair::stop();
+        }
         if hidden {
             return;
         }
         match t {
+            Topic::Sound => self.ask(|| News::Mics(audio::mics())),
             Topic::Internet => {
                 let _ = to.net.send(net::Cmd::Scan);
+                self.ask(|| News::Hotspot(net::hotspot()));
                 self.after(Tick::Rescan, 10_000);
             }
             Topic::Bluetooth => {
                 let _ = to.net.send(net::Cmd::Devices);
+                self.ask(|| News::Printers(printers::printers()));
                 self.after(Tick::Rescan, 10_000);
             }
             Topic::Display => self.look_at_screens(),
             Topic::Themes => self.look_at_colours(),
+            Topic::Updates if self.st.desk.updates.is_none() => self.look_for_updates(false),
+            Topic::Storage => {
+                let _ = to.stats.send(jobs::StatsAsk { disks: true, disk_activity: false, top: None });
+                self.after(Tick::Stats, 10_000);
+                if self.st.desk.space.is_none() {
+                    self.look_at_space();
+                }
+            }
+            Topic::Time if self.st.desk.zones.is_empty() => self.ask(|| News::Zones(clock::zones())),
             Topic::System => {
                 let _ = to.stats.send(jobs::StatsAsk { disks: true, disk_activity: false, top: None });
                 self.after(Tick::Stats, 3000);
@@ -1133,6 +1188,32 @@ impl App {
             }
             return self.after(Tick::Mix, 200);
         }
+        match s {
+            Slide::Warmth => {
+                if let Some((_, n)) = &mut self.st.desk.facts.night {
+                    n.warmth = v;
+                    self.after(Tick::Warmth, 250);
+                }
+                return;
+            }
+            Slide::Repeat => {
+                let k = &mut self.st.desk.facts.keyboard;
+                let speed = (v * win_prefs::REPEATS as f32).round() as u32;
+                if k.speed != speed {
+                    k.speed = speed;
+                    let k = *k;
+                    self.change(move || win_prefs::set_keyboard(k));
+                }
+                return;
+            }
+            Slide::Mic => {
+                let m = &mut self.st.desk.mics;
+                let muted = std::mem::replace(&mut m.muted, false);
+                m.volume = v;
+                return self.change(move || (!muted || audio::mute_mic(false)) && audio::set_mic_volume(v));
+            }
+            _ => {}
+        }
         let Some(to) = &self.to else { return };
         match s {
             Slide::Volume => {
@@ -1262,7 +1343,7 @@ impl App {
                     self.dirty = true;
                     return;
                 }
-                if self.st.field == Some(Field::WifiPassword) {
+                if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Proxy)) {
                     return self.set_field(None);
                 }
                 if self.st.desk.find {
@@ -1273,7 +1354,7 @@ impl App {
                 self.dirty = true;
                 return;
             }
-            VK_RETURN if self.st.field == Some(Field::WifiPassword) => return self.submit(),
+            VK_RETURN if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Proxy)) => return self.submit(),
             VK_RETURN | VK_SPACE if self.focus.is_some() => {
                 let act = self.focus.and_then(|p| self.surface.as_ref()?.page.spot(p)).map(|s| s.act.clone());
                 return act.into_iter().for_each(|a| self.act(a));
@@ -1389,6 +1470,26 @@ impl App {
     // ---- What it does
 
     fn submit(&mut self) {
+        match self.st.field {
+            Some(Field::Computer) => {
+                let name = self.st.draft(Field::Computer).trim().to_string();
+                if !admin::good_name(&name) {
+                    return self.say(tr("Only letters, digits and hyphens, at most 15"));
+                }
+                self.set_field(None);
+                if name != self.st.desk.facts.about.name {
+                    self.as_admin(Task::Rename(name));
+                }
+                return;
+            }
+            Some(Field::Proxy) => {
+                let to = self.st.draft(Field::Proxy).trim().to_string();
+                self.set_field(None);
+                self.change(move || knobs::set_proxy(&to));
+                return self.look_again();
+            }
+            _ => {}
+        }
         let word = self.st.draft(Field::WifiPassword).to_string();
         if let (Some(ssid), Some(to)) = (self.st.wifi_ask.take(), &self.to) {
             let _ = to.net.send(net::Cmd::Connect(ssid, Some(word)));
@@ -1649,6 +1750,9 @@ impl App {
                 if let Some(s) = self.st.desk.facts.starters.get_mut(n) {
                     s.on = on;
                     let s = s.clone();
+                    if s.shared {
+                        return self.as_admin(Task::Start(s.key(), on));
+                    }
                     self.change(move || win_prefs::let_start(&s, on));
                 }
             }
@@ -1659,6 +1763,246 @@ impl App {
                         jobs::uninstall(&self.link, a);
                     }
                 }
+            }
+            d => self.adjust(d),
+        }
+    }
+    /// What the pages with one switch after another ask for.
+    fn adjust(&mut self, d: Do) {
+        let f = &mut self.st.desk.facts;
+        match d {
+            Do::Knob(k, on) => {
+                if on {
+                    f.knobs.insert(k);
+                } else {
+                    f.knobs.remove(&k);
+                }
+                self.change(move || k.set(on));
+            }
+            Do::Night(on) => {
+                if let Some(n) = &mut f.night {
+                    n.0 = on;
+                }
+                self.change(move || knobs::turn_night(on));
+            }
+            Do::NightPlan(n) => {
+                if let Some(x) = &mut f.night {
+                    x.1 = n;
+                }
+                self.change(move || knobs::set_night(&n));
+                // It may begin or end with that.
+                self.after(Tick::Look, 1500);
+            }
+            Do::Right(r, app, on) => {
+                if let Some((_, c)) = f.rights.iter_mut().find(|x| x.0 == r) {
+                    match &app {
+                        None => c.on = on,
+                        Some(a) => c.apps.iter_mut().filter(|x| x.0 == *a).for_each(|x| x.1 = on),
+                    }
+                }
+                self.change(move || knobs::set_consent(r, app.as_deref(), on));
+            }
+            Do::SenseEvery(n) => {
+                f.sense.0 = n;
+                self.change(move || knobs::set_sense_every(n));
+            }
+            Do::SenseBin(n) => {
+                f.sense.1 = n;
+                self.change(move || knobs::set_sense_bin(n));
+            }
+            Do::CleanTemp | Do::EmptyBin => {
+                let temp = d == Do::CleanTemp;
+                if self.sure(if temp { "temp" } else { "bin" }.into()) {
+                    self.st.desk.space = None;
+                    let link = self.link.clone();
+                    util::thread("clean", move || {
+                        if !(if temp { space::clean_temp() } else { space::empty_bin() }) {
+                            link.send(Msg::Desk(News::Refused));
+                        }
+                        link.send(Msg::Desk(News::Space(Box::new(space::look()))));
+                    });
+                }
+            }
+            Do::Folder(p) => {
+                let ours = self.st.cfg.general.replace_files;
+                util::thread("open", move || {
+                    if !ours || !crate::folders::open(&p) {
+                        util::open(&p);
+                    }
+                });
+            }
+            Do::LookForUpdates => self.look_for_updates(true),
+            Do::Admin(t) => {
+                match t {
+                    Task::InstallUpdates => self.st.desk.busy = Some(Busy::Install),
+                    Task::AutoTime(on) => f.clock.auto = on,
+                    Task::AutoZone(on) => f.clock.auto_zone = on,
+                    _ => {}
+                }
+                self.as_admin(t);
+            }
+            Do::Restart => {
+                if self.sure("restart".into()) {
+                    util::session::restart();
+                }
+            }
+            Do::Zone(z) => {
+                f.clock.zone.clone_from(&z);
+                self.change(move || clock::set_zone(&z));
+            }
+            Do::Panel(p) => {
+                let (exe, args) = p.split_once(' ').unwrap_or((p, ""));
+                util::thread("open", move || {
+                    util::run(&system32(exe), args, false);
+                });
+            }
+            Do::Precise(on) => {
+                f.precise = on;
+                self.change(move || win_prefs::set_precise(on));
+            }
+            Do::Keyboard(k) => {
+                f.keyboard = k;
+                self.change(move || win_prefs::set_keyboard(k));
+            }
+            Do::Pointer(n) => {
+                f.pointer = n;
+                self.change(move || win_prefs::set_pointer(n));
+            }
+            Do::Contrast(on) => {
+                f.contrast = on;
+                self.change(move || win_prefs::set_contrast(on));
+            }
+            Do::Nearby(on) => {
+                self.st.desk.seeking = on;
+                if !on {
+                    return pair::stop();
+                }
+                self.st.desk.nearby = Some(vec![]);
+                let post = self.link.post(|h| Msg::Desk(News::Pair(h)));
+                util::thread("nearby", move || pair::look(post));
+            }
+            Do::Join(id, name) => {
+                pair::stop();
+                (self.st.desk.seeking, self.st.desk.joining) = (false, Some(id.clone()));
+                let post = self.link.post(|h| Msg::Desk(News::Pair(h)));
+                util::thread("join", move || pair::join(&id, name, post));
+            }
+            Do::Same(yes) => {
+                self.st.desk.pin = None;
+                pair::answer(yes);
+            }
+            Do::Forget(name) => {
+                if self.sure(name.clone()) {
+                    let ids = self.st.net.devices.iter().find(|d| d.name == name).map(|d| d.ids.clone()).unwrap_or_default();
+                    self.st.net.devices.retain(|d| d.name != name);
+                    self.change(move || pair::part(&ids));
+                }
+            }
+            Do::Printer(name) => {
+                self.st.desk.printers.iter_mut().for_each(|p| p.usual = p.name == name);
+                self.change(move || printers::set_usual(&name));
+            }
+            Do::Queue(name) => {
+                util::thread("open", move || {
+                    printers::queue(&name);
+                });
+            }
+            Do::AddPrinter => util::thread("open", || {
+                printers::add();
+            }),
+            Do::Hotspot(on) => {
+                if let Some(h) = &mut self.st.desk.hotspot {
+                    h.0 = on;
+                }
+                self.change(move || net::set_hotspot(on));
+                self.ask(|| News::Hotspot(net::hotspot()));
+            }
+            Do::Flight(on) => {
+                for (there, act) in [(self.st.net.wifi, Act::Wifi(!on)), (self.st.net.bluetooth, Act::Bluetooth(!on))] {
+                    if there.is_some() {
+                        self.device(act);
+                    }
+                }
+            }
+            Do::Mic(id) => {
+                self.st.desk.mics.device.clone_from(&id);
+                self.change(move || audio::listen_with(&id));
+                self.ask(|| News::Mics(audio::mics()));
+            }
+            Do::MuteMic(on) => {
+                self.st.desk.mics.muted = on;
+                self.change(move || audio::mute_mic(on));
+            }
+            Do::LockPaper => {
+                let link = self.link.clone();
+                util::thread("picture", move || {
+                    let Some(p) = crate::pick::file() else { return };
+                    if !wallpaper::set_lock(&p) {
+                        link.send(Msg::Desk(News::Refused));
+                    }
+                });
+            }
+            Do::Write(field) => {
+                let now = if field == Field::Proxy { f.proxy.clone() } else { f.about.name.clone() };
+                self.st.drafts.insert(field, TextBox::new(&now));
+                self.set_field(Some(field));
+            }
+            _ => {}
+        }
+    }
+    /// Ask Windows something that may take a moment.
+    fn ask(&self, f: impl FnOnce() -> News + Send + 'static) {
+        let link = self.link.clone();
+        let _ = self.work.send(Box::new(move || link.send(Msg::Desk(f()))));
+    }
+    /// Beside everything else: installing takes as long as it takes.
+    fn as_admin(&mut self, t: Task) {
+        let link = self.link.clone();
+        util::thread("admin", move || {
+            let ok = t.ask();
+            link.send(Msg::Desk(News::Worked(t, ok)));
+        });
+    }
+    fn worked(&mut self, t: Task, ok: bool) {
+        if !ok {
+            self.say(tr("That did not work"));
+        }
+        match t {
+            Task::InstallUpdates | Task::PauseUpdates(_) => self.look_for_updates(false),
+            Task::Rename(_) if ok => self.say(tr("The new name takes effect after a restart")),
+            Task::SetClock if ok => self.say(tr("The clock is synced")),
+            _ => {}
+        }
+        self.look_again();
+    }
+    fn look_for_updates(&mut self, online: bool) {
+        self.st.desk.busy = Some(Busy::Look);
+        let link = self.link.clone();
+        util::thread("updates", move || link.send(Msg::Desk(News::Updates(updates::look(online).ok().map(Box::new)))));
+    }
+    fn look_at_space(&self) {
+        let link = self.link.clone();
+        util::thread("space", move || link.send(Msg::Desk(News::Space(Box::new(space::look())))));
+    }
+    fn heard(&mut self, h: Heard) {
+        let d = &mut self.st.desk;
+        match h {
+            Heard::Found(id, name) => {
+                let v = d.nearby.get_or_insert_default();
+                if !v.iter().any(|x| x.0 == id || x.1 == name) {
+                    v.push((id, name));
+                }
+            }
+            Heard::Over => d.seeking = false,
+            Heard::Same(pin) => d.pin = Some((pin, true)),
+            Heard::Type(pin) => d.pin = Some((pin, false)),
+            Heard::Joined(name, ok) => {
+                (d.pin, d.joining) = (None, None);
+                if ok {
+                    d.nearby = None;
+                }
+                self.say(&format!("{name}: {}", if ok { tr("Connected") } else { tr("Could not connect") }));
+                self.demand();
             }
         }
     }

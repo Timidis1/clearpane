@@ -23,6 +23,7 @@ brings up a menu that matches.
 
 - **Task Manager:** what your programs use, with a button to end them.
 - **Themes:** every Windows theme with its picture, any accent colour you like, and light or dark for apps and for Start on their own.
+- **Settings:** updates, storage, privacy, Bluetooth, printers, night light and more in one place.
 - **Title bars:** the windows of other apps get matching ones.
 
 ![Task Manager, and the page for themes in the settings](docs/images/windows.jpg)

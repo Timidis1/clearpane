@@ -128,9 +128,9 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
 fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
-fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
+fn devices(e: &IMMDeviceEnumerator, way: EDataFlow) -> Result<Vec<Device>> {
     unsafe {
-        let c = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let c = e.EnumAudioEndpoints(way, DEVICE_STATE_ACTIVE)?;
         let mut out = vec![];
         for i in 0..c.GetCount()? {
             let d = c.Item(i)?;
@@ -141,6 +141,57 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
         }
         Ok(out)
     }
+}
+
+/// What this computer can listen with.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Mics {
+    pub all: Vec<Device>,
+    /// Id of the one in use.
+    pub device: String,
+    pub volume: f32,
+    pub muted: bool,
+}
+pub fn mics() -> Mics {
+    let look = || -> Result<Mics> {
+        let e = enumerator()?;
+        let mut m = Mics { all: devices(&e, eCapture)?, ..Default::default() };
+        if !m.all.is_empty() {
+            unsafe {
+                let d = e.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+                m.device = take(d.GetId()?);
+                let v: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None)?;
+                (m.volume, m.muted) = (v.GetMasterVolumeLevelScalar()?, v.GetMute()?.as_bool());
+            }
+        }
+        Ok(m)
+    };
+    look().unwrap_or_default()
+}
+fn mic(f: impl FnOnce(&IAudioEndpointVolume) -> Result<()>) -> bool {
+    unsafe { enumerator().and_then(|e| e.GetDefaultAudioEndpoint(eCapture, eConsole)).and_then(|d| d.Activate(CLSCTX_ALL, None)).and_then(|v| f(&v)) }.is_ok()
+}
+pub fn set_mic_volume(v: f32) -> bool {
+    mic(|m| unsafe { m.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null()) })
+}
+pub fn mute_mic(on: bool) -> bool {
+    mic(|m| unsafe { m.SetMute(on, std::ptr::null()) })
+}
+/// Use this one for everything, whether it plays or listens.
+fn choose(id: &str) -> Result<()> {
+    unsafe {
+        let p: IPolicyConfig = CoCreateInstance(&POLICY, None, CLSCTX_ALL)?;
+        let id = HSTRING::from(id);
+        let mut done = Ok(());
+        for role in [eConsole, eMultimedia, eCommunications] {
+            // One that fails does not keep the others from it.
+            done = done.and(p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok());
+        }
+        done
+    }
+}
+pub fn listen_with(id: &str) -> bool {
+    choose(id).is_ok()
 }
 
 type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
@@ -285,17 +336,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             match &next {
                 Cmd::Device(id) => {
-                    if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL) {
-                        let id = HSTRING::from(id);
-                        for role in [eConsole, eMultimedia, eCommunications] {
-                            let _ = p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok();
-                        }
-                    }
+                    let _ = choose(id);
                 }
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e, eRender).unwrap_or_default(), ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

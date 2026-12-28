@@ -614,7 +614,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Desk => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Desk | Field::Computer | Field::Proxy => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

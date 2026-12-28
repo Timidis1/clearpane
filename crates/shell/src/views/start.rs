@@ -21,12 +21,8 @@ pub fn pinned(st: &State) -> Vec<String> {
     }
 }
 /// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
-    } else {
-        &[]
-    }
+fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
+    st.apps.iter().filter(|a| st.cfg.search.all_apps && !crate::desk::doubled(&st.cfg, a)).collect()
 }
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()

@@ -8,6 +8,7 @@ use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
 use windows::Networking::Connectivity::*;
+use windows::Networking::NetworkOperators::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
 
@@ -27,6 +28,8 @@ pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    /// What Windows knows it by; one that speaks both kinds of Bluetooth has two.
+    pub ids: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
@@ -284,6 +287,28 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
+/// The connection of this computer shared with others, if it can be: whether it is, its name and its password.
+pub fn hotspot() -> Option<(bool, String, String)> {
+    let m = tethering().ok()?;
+    let c = m.GetCurrentAccessPointConfiguration().ok()?;
+    Some((m.TetheringOperationalState().ok()? == TetheringOperationalState::On, c.Ssid().ok()?.to_string(), c.Passphrase().ok()?.to_string()))
+}
+pub fn set_hotspot(on: bool) -> bool {
+    let work = || {
+        let m = tethering()?;
+        let r = if on { m.StartTetheringAsync()? } else { m.StopTetheringAsync()? };
+        r.join()?.Status()
+    };
+    work().is_ok_and(|s: TetheringOperationStatus| s == TetheringOperationStatus::Success)
+}
+fn tethering() -> Result<NetworkOperatorTetheringManager> {
+    let p = NetworkInformation::GetInternetConnectionProfile()?;
+    if NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile(&p)? != TetheringCapability::Enabled {
+        return Err(E_NOTIMPL.into());
+    }
+    NetworkOperatorTetheringManager::CreateFromConnectionProfile(&p)
+}
+
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
@@ -294,14 +319,17 @@ fn paired() -> Vec<Bluetooth> {
             .into_iter()
             .filter_map(|d| {
                 let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None, ids: vec![d.Id().ok()?.to_string()] })
             })
             .collect())
     };
     let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
     for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
         match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
+            Some(o) => {
+                o.connected |= d.connected;
+                o.ids.extend(d.ids);
+            }
             None => out.push(d),
         }
     }
