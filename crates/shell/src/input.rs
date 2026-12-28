@@ -575,7 +575,7 @@ impl App {
             }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
-                    x.volume = v;
+                    (x.volume, x.muted) = (v, false);
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
@@ -706,13 +706,17 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
-        if bar {
+        let player = matches!(slot, Slot::Bar(Island::Pill) | Slot::Pop) && self.panel() == Some(&What::Player);
+        if bar || player {
             // Fine wheels send many small steps.
             self.turned += delta;
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
-                self.volume(steps);
+                match self.st.song_sound().filter(|_| player).map(|s| (s.exe.clone(), if s.muted { 0.0 } else { s.volume })) {
+                    Some((exe, v)) => self.slide_to(&Slide::App(exe), (v + steps as f32 / 100.0).clamp(0.0, 1.0)),
+                    None => self.volume(steps),
+                }
             }
             return;
         }

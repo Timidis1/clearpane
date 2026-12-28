@@ -114,7 +114,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "home" => What::Home,
-        "player" => What::Player,
+        "player" => {
+            st.sound.sessions[0].exe = r"C:\Edge\msedge.exe".into();
+            What::Player
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;

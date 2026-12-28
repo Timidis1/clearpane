@@ -126,6 +126,29 @@ pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a
     by_exe.all(|id| id == first).then_some(first)
 }
 
+/// Which program makes the sound of a media session? `windows` are (app id, executable), `sounds` (executable, is heard).
+pub fn media_sound<'a>(source: &str, mut windows: impl Iterator<Item = (&'a str, &'a str)>, sounds: &[(&'a str, bool)]) -> Option<&'a str> {
+    if source.is_empty() {
+        return None;
+    }
+    let sounds = || sounds.iter().filter(|s| !s.0.is_empty());
+    let file = |p: &'a str| p.rsplit('\\').next().unwrap_or(p);
+    let owner = windows.find(|w| w.0.eq_ignore_ascii_case(source)).map(|w| w.1);
+    let same = |s: &str| s.eq_ignore_ascii_case(source) || owner.is_some_and(|o| s.eq_ignore_ascii_case(o));
+    if let Some(s) = sounds().find(|s| same(s.0) || file(s.0).eq_ignore_ascii_case(source)) {
+        return Some(s.0);
+    }
+    let only = |v: Vec<&'a str>| (v.len() == 1).then(|| v[0]);
+    // Without a window: the id mostly has the name of the program in it.
+    let id = source.to_lowercase();
+    let named = |s: &&(&'a str, bool)| {
+        let name = file(s.0).to_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        name.len() > 3 && id.contains(name)
+    };
+    only(sounds().filter(named).map(|s| s.0).collect()).or_else(|| only(sounds().filter(|s| s.1).map(|s| s.0).collect()))
+}
+
 /// Something pinned to the Windows taskbar.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcut {
@@ -177,6 +200,21 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn a_song_is_as_loud_as_its_program() {
+        let (spotify, chrome, game) = (r"C:\Apps\Spotify.exe", r"C:\Web\chrome.exe", r"C:\Games\game.exe");
+        let store = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify";
+        let all = [(game, true), (chrome, true), (spotify, false), ("", true)];
+        let none = || std::iter::empty();
+        assert_eq!(media_sound(store, none(), &all), Some(spotify));
+        assert_eq!(media_sound("chrome.exe", none(), &all), Some(chrome));
+        // Firefox goes by a number.
+        assert_eq!(media_sound("308046B0AF4A39CB", [("308046B0AF4A39CB", game)].into_iter(), &all), Some(game));
+        assert_eq!(media_sound("unknown", none(), &all), None);
+        assert_eq!(media_sound("unknown", none(), &[(game, true), (chrome, false), ("", true)]), Some(game));
+        assert_eq!(media_sound("", none(), &all), None);
+        assert_eq!(media_sound(store, none(), &[]), None);
     }
     #[test]
     fn steam_shortcuts_can_have_different_titles() {

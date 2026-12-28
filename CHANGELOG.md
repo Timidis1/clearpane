@@ -9,7 +9,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 ### New
 
-- Point at the song in the pill to pause it, skip it or go to another part of it. A click still opens the home panel.
+- Point at the song in the pill to pause it, skip it go to another part of it or change how loud it is, without
+  the rest of the computer. A click still opens the home panel.
 
 ## 0.3.0
 

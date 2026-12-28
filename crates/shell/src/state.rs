@@ -804,6 +804,13 @@ impl State {
     pub fn plays(&self) -> bool {
         self.cfg.home.media && self.track.is_some() && matches!(self.pill(), Pill::Media | Pill::Song)
     }
+    /// How loud the app is that plays the song.
+    pub fn song_sound(&self) -> Option<&os::audio::Session> {
+        let windows = self.wins.iter().map(|w| (w.aumid.as_str(), w.exe.as_str()));
+        let sounds: Vec<(&str, bool)> = self.sound.sessions.iter().map(|s| (s.exe.as_str(), s.playing)).collect();
+        let exe = smooth_core::tasks::media_sound(&self.track.as_ref()?.app, windows, &sounds)?;
+        self.sound.sessions.iter().find(|s| s.exe == exe)
+    }
     /// What pops up does so in the pill.
     pub fn in_pill(&self) -> bool {
         self.cfg.alerts.place == Corner::Pill && self.drag.is_none()

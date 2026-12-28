@@ -12,6 +12,9 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 const MEDIA: f32 = 116.0;
+const PLAYER: f32 = 500.0;
+/// Back, pause and on.
+const KEYS: f32 = 128.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -144,13 +147,31 @@ pub fn player_target(st: &State, source: &str) -> Option<Act> {
 
 /// Only the music, which the pill grows into.
 pub fn player_size(ctx: Ctx) -> (f32, f32) {
-    (W.min(ctx.w - 24.0), MEDIA)
+    (PLAYER.min(ctx.w - 24.0), MEDIA)
 }
 pub fn player(ui: &mut Ui) {
     let a = ui.p.area();
     // Beside the controls a click does what it does on the pill.
     ui.spot(a, tr("Home"), 28.0, Act::Toggle(What::Home)).glow = None;
     media(ui, a, 28.0, false);
+}
+
+/// How loud the song is, without the rest of the computer.
+fn song_volume(ui: &mut Ui, mut r: Rect) {
+    let (c, tint) = (ui.c, music_color(ui.st));
+    let Some(s) = ui.st.song_sound() else { return };
+    let v = if s.muted { 0.0 } else { s.volume };
+    let b = r.cut_left(28.0).center(28.0, 28.0);
+    let label = if s.muted { tr("Unmute") } else { tr("Mute") };
+    ui.icon_button(b, super::bar::loudness(s.volume, s.muted), label, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+    r.cut_left(6.0);
+    let line = r.center(r.w, 24.0);
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+    let x = ui.spot(line, tr("Volume"), 0.0, Act::Slide(Slide::App(s.exe.clone())));
+    (x.role, x.glow, x.value) = (Role::Slider, None, v);
 }
 
 /// `links`: the picture and the title lead to the app that plays.
@@ -203,9 +224,19 @@ fn media(ui: &mut Ui, r: Rect, radius: f32, links: bool) {
             s.glow = None;
             s.value = v;
         }
-        let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        let (now, whole) = (countdown(now as i64), countdown(t.duration as i64));
+        if links {
+            let w = 56.0;
+            ui.text(&now, keys.cut_left(w), 11.5, 400, c.dim);
+            ui.right(&whole, keys.cut_right(w), 11.5, 400, c.dim);
+        } else {
+            let left = rect(keys.x, keys.y, (keys.w - KEYS) / 2.0 - 6.0, keys.h);
+            ui.text(&format!("{now} / {whole}"), left, 11.5, 400, c.dim);
+        }
+    }
+    if !links {
+        let w = (keys.w - KEYS) / 2.0 - 6.0;
+        song_volume(ui, rect(keys.right() - w, keys.y, w, keys.h));
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
@@ -220,7 +251,7 @@ pub(super) fn transport_keys(
     next: Option<smooth_platform::media::Cmd>,
 ) {
     let c = ui.c;
-    let m = keys.center(128.0, 32.0);
+    let m = keys.center(KEYS, 32.0);
     let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
     if let Some(cmd) = prev {
         ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));
