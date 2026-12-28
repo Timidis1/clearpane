@@ -25,7 +25,15 @@ fn main() {
             "wins" => {
                 let l = wins::Lister::default();
                 for w in l.list() {
-                    println!("{} [{}] {} min={} full={:?}", w.title.chars().take(24).collect::<String>(), w.aumid, w.exe, w.minimized, wins::fullscreen(w.hwnd));
+                    println!(
+                        "{} [{}] {} min={} full={:?} covers={:?}",
+                        w.title.chars().take(24).collect::<String>(),
+                        w.aumid,
+                        w.exe,
+                        w.minimized,
+                        wins::fullscreen(w.hwnd),
+                        util::monitors().iter().filter(|m| wins::covers(w.hwnd, m.id)).map(|m| m.id).collect::<Vec<_>>()
+                    );
                 }
                 let t = Instant::now();
                 l.list();
@@ -127,6 +135,19 @@ fn main() {
                     let exe = util::process_path(tray::owner_pid(&i)).unwrap_or_default();
                     println!("{} uid={} hidden={} of windows={} picture={}", exe.rsplit('\\').next().unwrap_or(""), i.uid, i.hidden, i.of_windows(), i.image.is_some());
                 }
+            }
+            // Presses the first button of every window that has some.
+            "buttons" => {
+                tray::start(std::sync::Arc::new(|e| {
+                    if let tray::Event::Buttons(h, v) = e {
+                        println!("{h:x}: {:?}", v.iter().map(|b| (b.id, b.tip.as_str(), b.image.is_some(), b.hidden(), b.disabled())).collect::<Vec<_>>());
+                        if let Some(b) = v.first() {
+                            thumbbar::press(h, b.id);
+                        }
+                    }
+                }));
+                wait(6000);
+                tray::stop();
             }
             "wall" => {
                 let p = wallpaper::current(100, 100);

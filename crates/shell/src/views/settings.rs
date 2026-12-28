@@ -337,6 +337,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
+            l.toggle(tr("Keep window previews in place"), tr("In the order they were opened, not the last one used first"), cfg.bar.still_windows, |c| c.bar.still_windows ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = cfg.bar.icon_size;
                 let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
@@ -361,6 +362,11 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            l.pick(
+                tr("Opens with"),
+                "",
+                picks!(cfg.home.opens_with, home.opens_with; tr("Last used") => OpensWith::Last, tr("Stash") => OpensWith::Stash, tr("To do") => OpensWith::Todo, tr("Notifications") => OpensWith::Notifications),
+            );
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }

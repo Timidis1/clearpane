@@ -3,7 +3,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::cards::Stack;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Corner, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Corner, Island, OpensWith};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -171,6 +171,17 @@ pub enum Tab {
     Todo,
     Notes,
 }
+impl Tab {
+    /// The one the pill is to open with, if not the last one.
+    pub fn first(o: OpensWith) -> Option<Tab> {
+        match o {
+            OpensWith::Last => None,
+            OpensWith::Stash => Some(Tab::Stash),
+            OpensWith::Todo => Some(Tab::Todo),
+            OpensWith::Notifications => Some(Tab::Notes),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
@@ -269,6 +280,8 @@ pub enum Act {
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
+    /// What a window has put under its preview: the window, the button, and whether the previews go with it.
+    Thumb(isize, u32, bool),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -342,6 +355,13 @@ pub enum Act {
     /// Look for what other programs have added to the menu, and choose from it.
     Extras,
     Extra(u32),
+}
+
+/// A button under the preview of a window, ready to be painted.
+#[derive(Clone)]
+pub struct ThumbButton {
+    pub of: os::thumbbar::Button,
+    pub image: Option<Rc<Bitmap>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -502,6 +522,8 @@ pub struct State {
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
+    /// All windows in the order they were opened, as far as that was seen.
+    pub opened: Vec<isize>,
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
@@ -543,6 +565,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// What programs have put under the previews of their windows.
+    pub thumbs: HashMap<isize, Vec<ThumbButton>>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -610,6 +634,7 @@ impl State {
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
+            opened: vec![],
             names: Default::default(),
             active: 0,
             attention: Default::default(),
@@ -645,6 +670,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            thumbs: Default::default(),
             weather: None,
             towns: vec![],
             sports: None,
@@ -786,6 +812,18 @@ impl State {
         } else {
             own
         }
+    }
+    /// The same windows as they stand in the previews: front to back, or each in its place.
+    pub fn previews_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
+        let mut v = self.windows_on(id, monitor);
+        if self.cfg.bar.still_windows {
+            v.sort_by_key(|w| self.opened.iter().position(|h| *h == w.hwnd).unwrap_or(usize::MAX));
+        }
+        v
+    }
+    /// The buttons a window shows under its preview.
+    pub fn thumbs_of(&self, window: isize) -> impl Iterator<Item = &ThumbButton> {
+        self.thumbs.get(&window).into_iter().flatten().filter(|b| !b.of.hidden() && b.image.is_some())
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
@@ -951,6 +989,24 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn previews_can_keep_their_places() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let mut look = |still: bool, front_to_back: &[isize]| {
+            st.cfg.bar.still_windows = still;
+            st.wins = front_to_back.iter().map(|h| os::wins::Win { hwnd: *h, title: "x".into(), aumid: "a".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 }).collect();
+            st.owner = front_to_back.iter().map(|h| (*h, "a".into())).collect();
+            smooth_core::tasks::opened_since(&mut st.opened, front_to_back, |h| h != 11);
+            st.previews_on("a", 1).iter().map(|w| w.hwnd).collect::<Vec<_>>()
+        };
+        assert_eq!(look(true, &[12, 11, 10]), [10, 11, 12], "the one at the back is the oldest");
+        assert_eq!(look(true, &[10, 12]), [10, 12]);
+        assert_eq!(look(true, &[13, 12, 10]), [10, 12, 13]);
+        // One on another virtual desktop is not listed for a while, and has its place when it is back.
+        assert_eq!(look(true, &[13, 12]), [12, 13]);
+        assert_eq!(look(true, &[10, 13, 12]), [10, 12, 13]);
+        assert_eq!(look(false, &[13, 10, 12]), [13, 10, 12]);
     }
     #[test]
     fn a_holiday_lasts_all_day() {

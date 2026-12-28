@@ -14,6 +14,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - The settings have pages of their own for Windows Update, storage, privacy, time and typing, and gaming.
 - New on the pages that were there: night light, adding and removing Bluetooth devices, printers, touchpad, keyboard, microphones,
   mobile hotspot, flight mode, proxy, the picture on the lock screen, the name of the PC, high contrast and the size of the pointer.
+- Sound has a page of its own that can do everything the old sound window of Windows does: names, balance, quality, speaker setup, spatial sound, enhancements, listening to a microphone, a device for each app and for calls, and the sounds of Windows itself.
 - Apps that start for everybody on the PC can be switched here, too. Windows asks first.
 
 ### Fixed
@@ -22,9 +23,44 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - After an update the old version is removed even if one of its windows was still open.
 - Icons in the file explorer have smooth edges.
 - A right click on a drive has *More options*, such as formatting it.
-- Sound has a page of its own that can do everything the old sound window of Windows does: names, balance, quality, speaker setup, spatial sound, enhancements, listening to a microphone, a device for each app and for calls, and the sounds of Windows itself.
 - *Stream* in the Discord panel is coloured while you stream, and a second click stops it. It works in every language of Discord.
 - The icons of apps in the search no longer wait for pictures from the internet or from a slow disk.
+
+## 0.4.1
+
+### New
+
+- *Settings → Home panel → Opens with* chooses the list you see first: stash, to do, notifications, or the last one you used.
+- Previews show the buttons an app has made for the Windows taskbar, such as shuffle, repeat and favourite in Cider.
+
+### Better
+
+- When the apps take the whole bar on an upright screen, they stand in the middle of it.
+- Clicking an app with several windows shows their previews, so you choose which one to open. Clicking it again closes them. An app with one
+  window opens as before, and Win with a number still goes through the windows.
+
+### Fixed
+
+- Previews of Chrome, Edge and other browser windows are no longer blank when another window has covered them for a while.
+
+## 0.4.0
+
+### New
+
+- *Settings → Bar → Keep window previews in place* shows the windows of an app in the order they were opened, so they no longer swap places
+  as you use them.
+- Pointing at the preview of a window shows the window itself for as long as you stay there, as the Windows taskbar does.
+- Where the apps do not all fit, as on an upright screen, pointing at them gives them the whole bar. The rest comes back when you leave.
+
+### Better
+
+- The sports panel lists only results of today and yesterday, no longer those of the day before.
+
+### Fixed
+
+- The bar no longer stays on top of a Remote Desktop, or anything else in full screen, that stretches over several screens.
+- Notifications show on top of a Remote Desktop in full screen.
+- The bar comes back over a Remote Desktop in full screen while you use something on another screen, and leaves when you click into it again.
 
 ## 0.3.0
 

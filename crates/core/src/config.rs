@@ -260,6 +260,8 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// The previews of an app stand in the order its windows were opened, not with the last one used first.
+    pub still_windows: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -302,6 +304,19 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    pub opens_with: OpensWith,
+}
+
+/// The list that is shown when the pill is opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpensWith {
+    /// The one that was looked at last.
+    #[default]
+    Last,
+    Stash,
+    Todo,
+    Notifications,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -465,6 +480,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            still_windows: false,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -477,7 +493,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, only_music: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, only_music: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, opens_with: OpensWith::Last }
     }
 }
 impl Default for WeatherCfg {
@@ -629,6 +645,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_pill_opens_with_the_last_list_until_told_otherwise() {
+        let mut c = Config::parse("[home]\nstash = false");
+        assert_eq!(c.home.opens_with, OpensWith::Last);
+        c.home.opens_with = OpensWith::Notifications;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!((saved.home.opens_with, saved.home.stash), (OpensWith::Notifications, false));
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -79,6 +79,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// The apps without their neighbours, if some of them had to be left out of the `row`: in the middle of the screen,
+/// but always over the place they had, or the pointer that asked for it would no longer be on them. Fills in `ctx.apps`.
+pub fn apps_alone(st: &State, sh: &Shared, ctx: &mut Ctx, row: &[(Island, Rect)]) -> Option<Vec<(Island, Rect)>> {
+    let n = st.tasks_on(ctx.monitor).len();
+    let r = row.iter().find(|i| i.0 == Island::Apps).filter(|_| ctx.apps < n)?.1;
+    ctx.apps = fit_apps(n, bar::SLOT, 10.0 + bar::SLOT, ctx.w - MARGIN * 2.0);
+    let w = bar::size(st, sh, *ctx, Island::Apps).0;
+    let x = ((ctx.w - w) / 2.0).round().max(r.right() - w).min(r.x).min(ctx.w - MARGIN - w).max(MARGIN);
+    Some(vec![(Island::Apps, rect(x, r.y, w, r.h))])
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
@@ -333,6 +344,34 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn apps_that_were_cut_short_get_the_whole_bar() {
+        let sh = shared();
+        for (w, count) in [(1080.0, 3), (1080.0, 18), (1080.0, 60), (700.0, 14)] {
+            let (mut ctx, mut st) = screen(w, 1920.0);
+            st.tasks = (0..count).map(|i| smooth_core::tasks::Task { id: format!("app{i}"), windows: vec![], pinned: true }).collect();
+            let row = islands(&st, &sh, &mut ctx, None);
+            let (before, few) = (row.iter().find(|i| i.0 == Island::Apps).unwrap().1, ctx.apps);
+            let alone = apps_alone(&st, &sh, &mut ctx, &row);
+            assert_eq!(alone.is_some(), few < count, "{count} on {w}");
+            let Some(alone) = alone else { continue };
+            assert_eq!((alone.len(), alone[0].0), (1, Island::Apps));
+            let r = alone[0].1;
+            assert!(ctx.apps > few && r.x >= MARGIN && r.right() <= w - MARGIN, "{r:?} on {w}");
+            // The pointer that asked for it is still on it.
+            assert!(r.x <= before.x && r.right() >= before.right() && r.y == before.y);
+            assert_eq!(ctx.apps < count, count == 60);
+            // In the middle, unless that would leave the pointer behind.
+            let off = r.cx() - w / 2.0;
+            assert!(off.abs() <= 1.0 || off < 0.0 && r.x == before.x || off > 0.0 && r.right() == before.right(), "{r:?} on {w}");
+        }
+        // Little more than what was there, and far from the middle.
+        let (mut ctx, mut st) = screen(1080.0, 1920.0);
+        st.tasks = (0..8).map(|i| smooth_core::tasks::Task { id: format!("app{i}"), windows: vec![], pinned: true }).collect();
+        ctx.apps = 7;
+        let before = rect(MARGIN, 0.0, 330.0, 44.0);
+        assert_eq!(apps_alone(&st, &sh, &mut ctx, &[(Island::Apps, before)]).unwrap()[0].1.x, MARGIN);
     }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {

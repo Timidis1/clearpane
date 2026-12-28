@@ -180,11 +180,18 @@ reaches it), whether the pointer called it back, whether something of it is open
 - The islands are one row. Either the whole of it is in the middle of the screen, or the apps or the pill are, with the others on both sides
   (`row_around` in `core/layout.rs`); if one side is too long for that, the row moves over. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
+- If some apps do not fit, pointing at them gives them the whole bar (`apps_alone` in `shell/layout.rs`), until the pointer has left them and what was
+  opened from there. They stand in the middle of the screen then, or as near to it as they can while they still cover the place they had: with the
+  pointer no longer on them they would go back at once. The icons move, so what the pointer is on is looked up again. Their glass is anchored at its
+  left end and not in the middle, as what is on it would otherwise travel with the middle while it grows. The others ride
+  along with the end they are next to, on the same spring, and each app comes up as soon as there is glass under it.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view.
+- A remote desktop in full screen has the edge to itself too, on every screen it stretches over, but what pops up still shows on top of it.
+  That is only while it has the keyboard: with a click on another screen the bar is back on all of them, until the next click into it.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
@@ -201,6 +208,25 @@ corrected for the scale of the other screen, and its invisible edges do not coun
 Windows keeps it on its screen otherwise. Everything is posted, never sent, so a program that hangs cannot take the bar with it.
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
+
+## Buttons under previews
+
+Programs hand the taskbar up to seven buttons for the preview of a window, through `ITaskbarList3`. That sends undocumented messages to the window
+that `Shell_TrayWnd` names in its property `TaskbandHWND`. On our `Shell_TrayWnd` this is `thumbbar.rs`, which reads the buttons and passes everything on
+to Explorer's; what comes in shared memory is shared again, as that is made for one process. A program keeps the window it has found, so those that
+run already are sent `TaskbarButtonCreated`, upon which they start over. When ours is gone they find Explorer's by themselves.
+Where there are such buttons, they replace our own keys for the player.
+
+## Windows that have stopped painting
+
+Chrome, and whatever is made with it, stops painting a window that others cover, and after a while its picture is blank. It paints all of them
+while the taskbar of Windows shows its previews, which it notices by a window of class `TaskListThumbnailWnd` being shown. `wins::paint_covered`
+shows an invisible one of that name while there are live pictures, also in the switcher. A minimised window has no picture; its icon stands there.
+
+## Peeking at a window
+
+Resting on a preview shows the window itself in its place, and all others as glass (`wins::peek`). The window manager does it, as for the taskbar
+of Windows: nothing is moved or activated, and our own windows are marked to stay. It ends with the preview, and the guard ends it after a crash.
 
 ## Notification-area icons
 

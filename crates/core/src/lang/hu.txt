@@ -774,6 +774,8 @@ Discord has not approved Clearpane yet. Your channel is read from its window ins
 If Discord does not allow the connection, your channel is read from its window instead. = Ha a Discord nem engedi a kapcsolódást, a csatornádat az ablakából olvassuk ki.
 Only music = Csak zene
 Leaves out videos in a browser, such as YouTube, on the bar too = Kihagyja a böngészőben futó videókat, például a YouTube-ot, a sávon is
+Keep window previews in place = Az ablakelőnézetek maradjanak a helyükön
+In the order they were opened, not the last one used first = A megnyitás sorrendjében, nem a legutóbb használt elöl
 Open Discord = Discord megnyitása
 Deafen = Süketítés
 Undeafen = Hallás
@@ -968,3 +970,5 @@ Rear right = Jobb hátsó
 Side left = Bal oldalsó
 Side right = Jobb oldalsó
 Troubleshooting = Hibaelhárítás
+Opens with = Megnyitáskor
+Last used = Utoljára használt

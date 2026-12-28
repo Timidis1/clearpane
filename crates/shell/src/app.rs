@@ -50,6 +50,10 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// The pointer rests on apps that do not all fit, or has left them.
+    Spread,
+    /// It rests on the preview of a window, or has left it: show the window itself, or no longer.
+    Peek,
     /// The pointer left what popped up.
     Fold,
     /// Nothing has come of what was started.
@@ -242,9 +246,13 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
+    /// Those of the covered screens that show a remote desktop. Only the bar leaves it alone: people work there, and want to be told things.
+    remote: Vec<isize>,
     reached: Vec<isize>,
     /// What the title bars of other programs were told last.
     framed: Option<os::frames::Look>,
+    /// The window that is shown because its preview is pointed at.
+    pub peeking: Option<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
@@ -361,9 +369,11 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            remote: vec![],
             reached: vec![],
             framed: None,
             revealed: None,
+            peeking: None,
             game: false,
             visible: true,
             sports: Sports::default(),
@@ -519,6 +529,8 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        // Before the pictures have come out, so that there is something in them by then.
+        wins::paint_covered(self.screens.iter().any(|s| s.has_pictures()));
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -540,6 +552,7 @@ impl App {
             }
         }
         self.check_focus();
+        self.think_of_spreading();
         self.demand();
         crate::uia::publish(self);
     }
@@ -698,9 +711,20 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Peek => self.peek(self.pointed_window()),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
+                }
+            }
+            Tick::Spread => {
+                let to = self.wants_spread();
+                if to != self.shown.spread {
+                    self.shown.spread = to;
+                    self.aside();
+                    self.refresh(topic::VIEW);
+                    // Something else may be under the pointer now, without the pointer having moved.
+                    self.point_again();
                 }
             }
             Tick::Reveal => {
@@ -1566,6 +1590,7 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.st.thumbs.clear();
         }
         if on && !self.run.hands_off {
             if self.st.cfg.general.replace_files {
@@ -1666,7 +1691,12 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        let all: Vec<isize> = list.iter().map(|w| w.hwnd).collect();
+        smooth_core::tasks::opened_since(&mut st.opened, &all, wins::exists);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if self.peeking.is_some_and(|h| !wins::exists(h)) {
+            self.peek(None);
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -1706,6 +1736,7 @@ impl App {
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
+        let mut remote: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
@@ -1713,9 +1744,17 @@ impl App {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
-            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            // A window over several screens counts to one of them, but is in front on all.
+            let top = self.st.wins.iter().find(|w| !w.minimized && (w.monitor == s.m.id || wins::covers(w.hwnd, s.m.id))).map(|w| w.hwnd);
+            if let Some(h) = [Some(front), top].into_iter().flatten().find(|h| wins::covers(*h, s.m.id)) {
+                let desk = self.st.wins.iter().find(|w| w.hwnd == h && remote_desktop(&w.exe));
+                if desk.is_some_and(|w| !works_in(w.pid, wins::pid(util::hwnd(front)))) {
+                    continue;
+                }
                 covered.push(s.m.id);
+                if desk.is_some() {
+                    remote.push(s.m.id);
+                }
             }
         }
         let front_is_game = !covered.is_empty() && {
@@ -1749,8 +1788,9 @@ impl App {
             }
         }
         self.covered = covered;
+        self.remote = remote;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::covers(front, p.monitor)) {
             self.close(false);
         }
         self.aside();
@@ -1762,7 +1802,8 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
-            self.screens[n].keep_off(&self.st, full);
+            let hush = full && !self.remote.contains(&id);
+            self.screens[n].keep_off(&self.st, full, hush);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1782,8 +1823,8 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.st.cards_on(id) && !full || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                middle: panel == Some(true) || cargo || self.st.cards_on(id) && !hush || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                news: pointed || shot || self.news(hush),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1796,13 +1837,13 @@ impl App {
         }
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
-    fn news(&self, full: bool) -> bool {
+    fn news(&self, hush: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.in_pill() && !st.cards.is_empty() || code)
+        st.volume_until.is_some_and(|t| t > now) || !hush && (shot || st.in_pill() && !st.cards.is_empty() || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1885,6 +1926,14 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        // What belongs to another island needs that one back first, and what was clicked may move with it.
+        let of_apps = matches!(what, What::Windows(_) | What::Widget(Island::Apps)) || in_the_middle(&what);
+        let from = if !of_apps && self.shown.spread.take().is_some() {
+            self.refresh(topic::VIEW);
+            None
+        } else {
+            from
+        };
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
@@ -1970,6 +2019,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                self.st.tab = Tab::first(self.st.cfg.home.opens_with).unwrap_or(self.st.tab);
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -2012,6 +2062,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.peek(None);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -2107,6 +2158,7 @@ impl App {
         self.open_menu(What::Menu(Menu::Desktop(Part::First)), mon, x, y);
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.peek(None);
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -2305,6 +2357,15 @@ impl App {
                 }
                 drop(icons);
                 self.st.tray = v;
+                self.dirty |= topic::TRAY;
+            }
+            tray::Event::Buttons(h, v) => {
+                let ready = |b: os::thumbbar::Button| ThumbButton { image: b.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone())), of: b };
+                if v.is_empty() {
+                    self.st.thumbs.remove(&h);
+                } else {
+                    self.st.thumbs.insert(h, v.into_iter().map(ready).collect());
+                }
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {
@@ -2724,6 +2785,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.peek(None);
         os::desktop::stop();
         self.screen_time();
         self.save();
@@ -2755,6 +2817,16 @@ impl App {
     }
 }
 
+/// Remote Desktop, and what the Windows App and Azure open their desktops with.
+fn remote_desktop(exe: &str) -> bool {
+    let name = util::file_stem(exe);
+    ["mstsc", "msrdc"].iter().any(|r| name.eq_ignore_ascii_case(r))
+}
+/// Is a remote desktop what somebody works in? Whoever does something on another screen wants the bar back on all of them.
+/// Its own bar at the top and its questions are other windows of the same program. Between two windows nobody is in front.
+fn works_in(remote: u32, front: u32) -> bool {
+    front == remote || front == 0
+}
 /// Whether Smooth should step aside for a game.
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
@@ -2783,6 +2855,16 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn knows_a_remote_desktop() {
+        assert!(remote_desktop(r"C:\Windows\System32\mstsc.exe") && remote_desktop(r"C:\Program Files\Remote Desktop\MSRDC.EXE"));
+        assert!(!remote_desktop("") && !remote_desktop(r"C:\mstsc\chrome.exe"));
+    }
+    #[test]
+    fn the_bar_comes_back_when_the_remote_desktop_is_left() {
+        assert!(works_in(7, 7) && works_in(7, 0));
+        assert!(!works_in(7, 8));
+    }
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
         // Enter game mode when a fullscreen game covers a screen.

@@ -198,6 +198,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
         }
+        "app-buttons" => {
+            let ids = ["Microsoft.Windows.Explorer", "MSEdge", r"C:\Windows\System32\notepad.exe", r"C:\Windows\System32\Taskmgr.exe", r"C:\Windows\System32\mstsc.exe"];
+            let ready = |id: &&str| crate::icons::load(id, None).map(|p| ThumbButton { of: Default::default(), image: Some(Bitmap::new(p.w, p.h, p.bgra.clone())) });
+            st.owner.insert(401, "MSEdge".into());
+            st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: "MSEdge".into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
+            st.thumbs.insert(401, ids.iter().filter_map(ready).collect());
+            What::Windows("MSEdge".into())
+        }
         "card" | "card-song" | "card-join" => {
             st.cfg.alerts.place = smooth_core::config::Corner::TopRight;
             let note = st.notes[0].clone();

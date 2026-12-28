@@ -2,7 +2,7 @@
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
 use crate::image::{self, Pixels};
 use crate::util::{hwnd, id, text};
-use crate::Post;
+use crate::{thumbbar, Post};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
@@ -71,6 +71,8 @@ pub enum Event {
         title: String,
         body: String,
     },
+    /// What a window has under its preview.
+    Buttons(isize, Vec<crate::thumbbar::Button>),
 }
 
 /// One request to add, change or remove an icon, as it travels between processes.
@@ -261,7 +263,7 @@ struct Host {
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
-fn explorer() -> Option<HWND> {
+pub(crate) fn explorer() -> Option<HWND> {
     crate::taskbar::explorer_bars().into_iter().next()
 }
 /// Explorer sends this to whichever window is called `Shell_TrayWnd` while it starts its taskbar.
@@ -309,14 +311,14 @@ type ShLockSharedFn = unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void
 type ShUnlockSharedFn = unsafe extern "system" fn(*mut c_void) -> BOOL;
 type ShFreeSharedFn = unsafe extern "system" fn(*mut c_void, u32) -> BOOL;
 
-struct ShShared {
-    alloc: ShAllocSharedFn,
-    lock: ShLockSharedFn,
-    unlock: ShUnlockSharedFn,
-    free: ShFreeSharedFn,
+pub(crate) struct ShShared {
+    pub alloc: ShAllocSharedFn,
+    pub lock: ShLockSharedFn,
+    pub unlock: ShUnlockSharedFn,
+    pub free: ShFreeSharedFn,
 }
 
-fn sh_shared() -> Option<&'static ShShared> {
+pub(crate) fn sh_shared() -> Option<&'static ShShared> {
     static API: OnceLock<Option<ShShared>> = OnceLock::new();
     API.get_or_init(|| unsafe {
         let m = LoadLibraryExW(w!("shlwapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
@@ -387,12 +389,12 @@ unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
 }
 
 /// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
-/// work at all, which some programs do not survive. Explorer still has one, and a new one whenever it starts again.
+/// work at all, which some programs do not survive. It is ours, which hands on to Explorer's what it gets.
 unsafe fn lend_tasks(h: HWND) -> isize {
-    const NAME: PCWSTR = w!("TaskbandHWND");
+    const NAME: PCWSTR = thumbbar::TASKS;
     unsafe {
         let bar = explorer();
-        let real = bar.map(|e| GetPropW(e, NAME)).unwrap_or_default();
+        let real = thumbbar::window().map(|t| HANDLE(t.0)).or(bar.map(|e| GetPropW(e, NAME))).unwrap_or_default();
         if real != GetPropW(h, NAME) {
             let _ = if real.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(real)) };
         }
@@ -443,6 +445,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_TIMER => {
                 let bar = lend_tasks(h);
+                thumbbar::sweep();
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
                 let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 if first.is_some_and(|f| f != h) {
@@ -470,7 +473,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_DESTROY => {
-                let _ = RemovePropW(h, w!("TaskbandHWND"));
+                let _ = RemovePropW(h, thumbbar::TASKS);
+                thumbbar::close();
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -490,6 +494,8 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
+        let buttons = post.clone();
+        let _ = thumbbar::open(std::sync::Arc::new(move |(h, v)| buttons(Event::Buttons(h, v))));
         HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
@@ -506,6 +512,7 @@ pub fn start(post: Post<Event>) {
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        thumbbar::ask(crate::wins::Lister::default().list().into_iter().map(|w| w.hwnd));
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);

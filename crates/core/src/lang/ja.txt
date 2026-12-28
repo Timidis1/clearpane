@@ -776,6 +776,8 @@ Discord has not approved Clearpane yet. Your channel is read from its window ins
 If Discord does not allow the connection, your channel is read from its window instead. = Discord が接続を許可しない場合は、代わりにそのウィンドウからチャンネルを読み取ります。
 Only music = 音楽のみ
 Leaves out videos in a browser, such as YouTube, on the bar too = YouTubeなどブラウザーの動画を、バーにも表示しません
+Keep window previews in place = ウィンドウのプレビューの位置を固定する
+In the order they were opened, not the last one used first = 最後に使った順ではなく、開いた順に並べます
 Open Discord = Discord を開く
 Deafen = スピーカーミュート
 Undeafen = ミュート解除
@@ -970,3 +972,5 @@ Rear right = 後方右
 Side left = 側方左
 Side right = 側方右
 Troubleshooting = トラブルシューティング
+Opens with = 最初に開くタブ
+Last used = 前回使用

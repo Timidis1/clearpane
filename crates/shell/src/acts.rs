@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -77,12 +78,21 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
             Act::Close => self.close(true),
 
+            Act::App(id) if self.has_to_choose(&id, &at) => {
+                let w = What::Windows(id);
+                // Pointing at the icon may have opened them already. Then the click makes them stay.
+                if self.is_open(&w, at.monitor) && !self.soft {
+                    self.close(true)
+                } else {
+                    self.open(w, Some(at.monitor), Some(at.from))
+                }
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
@@ -151,6 +161,7 @@ impl App {
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
+                self.peek(None);
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
@@ -160,6 +171,12 @@ impl App {
                 self.after(Tick::Windows, 200);
             }
 
+            Act::Thumb(h, button, leave) => {
+                if leave {
+                    self.close(true);
+                }
+                smooth_platform::thumbbar::press(h, button);
+            }
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
@@ -494,7 +511,12 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
+    /// Whether a click on an app's icon leaves open which of its windows is meant. Its shortcut goes through them instead.
+    fn has_to_choose(&self, id: &str, at: &At) -> bool {
+        let icon = at.slot == Slot::Bar(Island::Apps) || at.slot == Slot::Pop && self.panel() == Some(&What::Widget(Island::Apps));
+        icon && self.windows_of(id, at.monitor).len() > 1
+    }
+    /// An app was chosen: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
@@ -511,7 +533,7 @@ impl App {
             Some(_) => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
+                // The one at the very back comes next, so the shortcut goes through all of them.
                 wins::activate(*w.last().unwrap());
             }
             None => {

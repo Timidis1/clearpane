@@ -403,9 +403,9 @@ impl Glass {
         }
         go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
     }
-    /// The point that stays while the glass grows, for expressions about it.
+    /// The middle of the side that stays while the glass grows up or down, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
-        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(h!("Vector3(g.px, g.py, 0)"))?;
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(h!("Vector3(g.px + g.w * (0.5 - g.ax), g.py, 0)"))?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         v.StartAnimation(h!("CenterPoint"), &x)
     }
@@ -430,6 +430,19 @@ impl Glass {
         self.fade_until.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
+    }
+    /// Be gone after `time`, while whatever carries it takes it away and fades it out.
+    pub fn go_along(&self, time: Duration) -> Result<()> {
+        if time.is_zero() || !self.visible() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        Ok(())
+    }
+    /// How long until it is as wide as `w`, if it is growing to that.
+    pub fn reaches(&self, w: f32, now: Instant) -> Duration {
+        (0..100).map(|i| Duration::from_millis(i * 5)).find(|t| self.shape(now + *t).rect.w >= w).unwrap_or_default()
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {

@@ -258,6 +258,14 @@ impl App {
         }
     }
 
+    /// What is below the pointer has moved.
+    pub fn point_again(&mut self) {
+        if let (Some((win, x, y)), Grab::None) = (self.pointer, &self.grab) {
+            if let Some(n) = self.index(win) {
+                self.point(n, Some((x, y)));
+            }
+        }
+    }
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
@@ -274,6 +282,7 @@ impl App {
                     self.later(Tick::Tip, self.rest(SONG));
                 }
             }
+            self.think_of_spreading();
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
@@ -311,11 +320,39 @@ impl App {
         }
         self.unhold();
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+        self.think_of_spreading();
+    }
+
+    /// The screen where the apps should have the bar to themselves: they are pointed at, and some did not fit.
+    pub fn wants_spread(&self) -> Option<isize> {
+        let now = self.shown.spread;
+        // Nothing moves while a button is held, or under what has been opened from there.
+        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
+            return now;
+        }
+        match self.panel() {
+            Some(What::Windows(_) | What::Widget(Island::Apps)) => return now,
+            Some(w) if !crate::overlay::in_the_middle(w) => return None,
+            _ => {}
+        }
+        let (win, Slot::Bar(Island::Apps), _) = self.hover? else { return None };
+        let s = &self.screens[self.index(win)?];
+        (now == Some(s.m.id) || s.ctx.apps < self.st.tasks_on(s.m.id).len()).then_some(s.m.id)
+    }
+    /// Not for a pointer that only passes by, and it may slip off for a moment.
+    pub fn think_of_spreading(&mut self) {
+        let to = self.wants_spread();
+        if to == self.shown.spread {
+            self.cancel(Tick::Spread);
+        } else if !self.waiting(Tick::Spread) {
+            self.after(Tick::Spread, if to.is_some() { 140 } else { 260 });
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        self.think_of_peeking();
         let rest = self.rest(450);
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
@@ -352,6 +389,39 @@ impl App {
             1000
         } else {
             ms
+        }
+    }
+    /// The window whose preview the pointer is on, with the button that closes it.
+    pub fn pointed_window(&self) -> Option<isize> {
+        let (win, Slot::Pop, Some(place)) = self.hover? else { return None };
+        if !matches!(self.panel(), Some(What::Windows(_))) || self.shown.menu.is_some() || !matches!(self.grab, Grab::None) {
+            return None;
+        }
+        match self.screens[self.index(win)?].spot(Slot::Pop, place)?.0.act {
+            Act::Window(h) | Act::CloseWindow(h) => Some(h),
+            _ => None,
+        }
+    }
+    /// The first window takes a moment. From there to the next one, or away, it only has to outlast the gap between two previews.
+    fn think_of_peeking(&mut self) {
+        let to = self.pointed_window();
+        if to == self.peeking {
+            self.cancel(Tick::Peek);
+        } else {
+            self.later(Tick::Peek, if self.peeking.is_some() { 80 } else { 400 });
+        }
+    }
+    /// Show a window in its place while the others turn to glass, or end that.
+    pub fn peek(&mut self, to: Option<isize>) {
+        self.cancel(Tick::Peek);
+        if to == self.peeking || self.run.hands_off {
+            return;
+        }
+        // The previews stay above it. They are in the window that is seen, not in the one that takes the clicks.
+        let over = self.hover.and_then(|h| self.index(h.0)).map_or(0, |n| self.screens[n].show);
+        self.peeking = to.filter(|h| wins::peek(Some(*h), over));
+        if self.peeking.is_none() {
+            wins::peek(None, over);
         }
     }
     fn hide_tip(&mut self) {
@@ -1183,12 +1253,12 @@ impl App {
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
-                    self.st.tab = Tab::Notes;
                     self.open(What::Home, Some(self.here()), None);
                 } else {
-                    self.st.tab = Tab::Notes;
                     toggle(self, What::Home, false);
                 }
+                // Whatever it opens with otherwise.
+                self.st.tab = Tab::Notes;
             }
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
