@@ -16,6 +16,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - Click your Discord channel on the bar to see who is there, who is talking and who is muted, and to mute, deafen or leave. *Stream* asks
   in Discord what you want to share. If Discord is not in English, it only opens the channel there.
 - *Settings → Home panel → Only music* leaves out videos in a browser, such as YouTube and YouTube TV.
+- When more notifications wait behind the one that pops up, it says how many: *PowerShell, +1*.
 - An icon of its own: four squares of glass.
 
 ### Better

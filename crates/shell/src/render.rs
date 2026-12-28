@@ -333,8 +333,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => {
-                        let note = st.notes[0].clone();
+                    "toast" | "toasts" | "toastlong" => {
+                        let mut note = st.notes[0].clone();
+                        if mode != "toast" {
+                            st.cards.push(Popup::Note(Toast { note: st.notes[0].clone(), to: To::Sender }), Duration::from_secs(60), Instant::now(), |_| false);
+                            note.title = if mode == "toasts" { "PowerShell" } else { "A title that goes on for much longer than there is room for it here" }.into();
+                        }
                         st.cards.push(Popup::Note(Toast { note, to: To::Sender }), Duration::from_secs(60), Instant::now(), |_| false);
                     }
                     "song" => {

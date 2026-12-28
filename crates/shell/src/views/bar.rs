@@ -115,7 +115,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Pill => Some(match st.pill() {
             Pill::Toast | Pill::Song | Pill::Join => {
                 let c = st.cards.front()?;
-                (super::cards::name(st, &c.of), Act::Card(c.key))
+                (super::cards::name(st, &c.of) + &if c.of.note().is_some() { st.waiting() } else { String::new() }, Act::Card(c.key))
             }
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
@@ -703,8 +703,10 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(32.0, |ui, r| super::cards::face(ui, n, r));
             f.gap(13.0);
             let (title, body) = super::cards::words(n);
-            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| super::cards::lines(ui, r, title, &body, false));
+            let more = st.waiting();
+            let head = f.sh.measure(title, 13.5, 600, None).0 + f.sh.measure(&more, 13.5, 600, None).0;
+            let w = head.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 4.0;
+            f.add(w, |ui, r| super::cards::note(ui, r, title, &body, &more));
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::CardDismiss(key));
@@ -859,6 +861,18 @@ mod tests {
         use super::*;
         let person = |id: &str| Popup::Join(smooth_core::discord::Person { id: id.into(), name: "Mara".into(), ..Default::default() });
         assert!(person("1").replaces(&person("1")) && !person("1").replaces(&person("2")));
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let mut comes = |of: Popup| {
+            st.cards.push(of, std::time::Duration::from_secs(5), std::time::Instant::now(), |_| false);
+            st.waiting()
+        };
+        let note = || {
+            Popup::Note(Toast {
+                note: smooth_platform::notify::Note { id: 1, app: "PowerShell".into(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None, waits: false },
+                to: To::Sender,
+            })
+        };
+        assert_eq!([comes(note()), comes(person("1")), comes(note()), comes(note())], ["", ", +1", ", +1", ", +2"]);
         assert!(!person("1").replaces(&Popup::Song) && !Popup::Song.replaces(&person("1")) && Popup::Song.replaces(&Popup::Song));
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);

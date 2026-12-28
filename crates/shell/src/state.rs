@@ -808,6 +808,13 @@ impl State {
     pub fn fanned(&self) -> bool {
         self.cards.held() && self.drag.is_none()
     }
+    /// How many more notifications wait behind the one in front, as it is written after its title.
+    pub fn waiting(&self) -> String {
+        match self.cards.iter().skip(1).filter(|c| c.of.note().is_some()).count() {
+            0 => String::new(),
+            n => format!(", +{n}"),
+        }
+    }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
