@@ -108,6 +108,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.drafts.insert(Field::Desk, TextBox::new("mo"));
                 What::Desk(Room::Prefs(Topic::Look))
             } else {
+                // Only a change of the screens asks whether to keep it.
+                st.desk.trial = st.desk.trial.filter(|_| n == "display");
                 What::Desk(Room::Prefs(Topic::from_word(n)?))
             }
         }
