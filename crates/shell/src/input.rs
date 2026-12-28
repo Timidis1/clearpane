@@ -308,6 +308,7 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        self.think_of_peeking();
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
@@ -335,6 +336,39 @@ impl App {
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
+        }
+    }
+    /// The window whose preview the pointer is on, with the button that closes it.
+    pub fn pointed_window(&self) -> Option<isize> {
+        let (win, Slot::Pop, Some(place)) = self.hover? else { return None };
+        if !matches!(self.panel(), Some(What::Windows(_))) || self.shown.menu.is_some() || !matches!(self.grab, Grab::None) {
+            return None;
+        }
+        match self.screens[self.index(win)?].spot(Slot::Pop, place)?.0.act {
+            Act::Window(h) | Act::CloseWindow(h) => Some(h),
+            _ => None,
+        }
+    }
+    /// The first window takes a moment. From there to the next one, or away, it only has to outlast the gap between two previews.
+    fn think_of_peeking(&mut self) {
+        let to = self.pointed_window();
+        if to == self.peeking {
+            self.cancel(Tick::Peek);
+        } else {
+            self.later(Tick::Peek, if self.peeking.is_some() { 80 } else { 400 });
+        }
+    }
+    /// Show a window in its place while the others turn to glass, or end that.
+    pub fn peek(&mut self, to: Option<isize>) {
+        self.cancel(Tick::Peek);
+        if to == self.peeking || self.run.hands_off {
+            return;
+        }
+        // The previews stay above it. They are in the window that is seen, not in the one that takes the clicks.
+        let over = self.hover.and_then(|h| self.index(h.0)).map_or(0, |n| self.screens[n].show);
+        self.peeking = to.filter(|h| wins::peek(Some(*h), over));
+        if self.peeking.is_none() {
+            wins::peek(None, over);
         }
     }
     fn hide_tip(&mut self) {

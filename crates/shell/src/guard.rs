@@ -47,6 +47,8 @@ pub fn watch(pid: u32) {
     };
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
+        // It may have ended while only one window was shown.
+        smooth_platform::wins::peek(None, 0);
         crate::folders::give_back();
         smooth_platform::frames::set(None);
         taskbar::restore();

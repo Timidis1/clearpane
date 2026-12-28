@@ -203,6 +203,11 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+## Peeking at a window
+
+Resting on a preview shows the window itself in its place, and all others as glass (`wins::peek`). The window manager does it, as for the taskbar
+of Windows: nothing is moved or activated, and our own windows are marked to stay. It ends with the preview, and the guard ends it after a crash.
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and

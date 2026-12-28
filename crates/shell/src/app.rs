@@ -50,6 +50,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// It rests on the preview of a window, or has left it: show the window itself, or no longer.
+    Peek,
     /// The pointer left what popped up.
     Fold,
     /// Nothing has come of what was started.
@@ -245,6 +247,8 @@ pub struct App {
     reached: Vec<isize>,
     /// What the title bars of other programs were told last.
     framed: Option<os::frames::Look>,
+    /// The window that is shown because its preview is pointed at.
+    pub peeking: Option<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
@@ -365,6 +369,7 @@ impl App {
             reached: vec![],
             framed: None,
             revealed: None,
+            peeking: None,
             game: false,
             visible: true,
             sports: Sports::default(),
@@ -699,6 +704,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Peek => self.peek(self.pointed_window()),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1647,6 +1653,9 @@ impl App {
         let all: Vec<isize> = list.iter().map(|w| w.hwnd).collect();
         smooth_core::tasks::opened_since(&mut st.opened, &all, wins::exists);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if self.peeking.is_some_and(|h| !wins::exists(h)) {
+            self.peek(None);
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -1993,6 +2002,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.peek(None);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -2088,6 +2098,7 @@ impl App {
         self.open_menu(What::Menu(Menu::Desktop(Part::First)), mon, x, y);
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.peek(None);
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -2624,6 +2635,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.peek(None);
         os::desktop::stop();
         self.screen_time();
         self.save();
