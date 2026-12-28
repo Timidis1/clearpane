@@ -773,3 +773,5 @@ Turn Windows banners back on for = Снова включить баннеры Wi
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Их показывает Windows вместо капсулы. Приложения появляются в списке, когда пришлют уведомление.
 Only music = Только музыка
 Leaves out videos in a browser, such as YouTube, on the bar too = Не показывает видео из браузера, например YouTube, в том числе на панели
+Keep window previews in place = Не менять порядок миниатюр окон
+In the order they were opened, not the last one used first = В порядке открытия, а не с последнего использованного

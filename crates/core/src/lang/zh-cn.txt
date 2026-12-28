@@ -776,3 +776,5 @@ Turn Windows banners back on for = 为以下应用重新开启 Windows 横幅
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = 这些通知由 Windows 显示，而不是胶囊。应用发送过通知后会出现在这里。
 Only music = 仅音乐
 Leaves out videos in a browser, such as YouTube, on the bar too = 不显示浏览器中的视频，例如 YouTube，任务栏上也一样
+Keep window previews in place = 固定窗口预览的位置
+In the order they were opened, not the last one used first = 按打开的顺序排列，而不是最近使用的在前

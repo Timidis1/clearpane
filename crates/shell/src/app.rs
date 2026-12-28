@@ -1644,6 +1644,8 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        let all: Vec<isize> = list.iter().map(|w| w.hwnd).collect();
+        smooth_core::tasks::opened_since(&mut st.opened, &all, wins::exists);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.

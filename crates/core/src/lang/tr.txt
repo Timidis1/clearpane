@@ -776,3 +776,5 @@ Turn Windows banners back on for = Windows bildirim başlıklarını yeniden aç
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Bunları kapsül yerine Windows gösterir. Uygulamalar bildirim gönderdikten sonra burada listelenir.
 Only music = Yalnızca müzik
 Leaves out videos in a browser, such as YouTube, on the bar too = YouTube gibi tarayıcıdaki videoları çubukta da göstermez
+Keep window previews in place = Pencere önizlemelerini yerinde tut
+In the order they were opened, not the last one used first = Son kullanılan önce değil, açılış sırasına göre

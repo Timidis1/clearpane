@@ -10,6 +10,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 ### New
 
 - *Settings → Home panel → Only music* leaves out videos in a browser, such as YouTube and YouTube TV.
+- *Settings → Bar → Keep window previews in place* shows the windows of an app in the order they were opened, so they no longer swap places
+  as you use them.
 
 ### Better
 

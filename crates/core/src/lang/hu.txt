@@ -774,3 +774,5 @@ Turn Windows banners back on for = Windows-értesítések visszakapcsolása ezek
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Ezeket a pirula helyett a Windows mutatja. Az alkalmazások azután jelennek meg itt, hogy értesítést küldtek.
 Only music = Csak zene
 Leaves out videos in a browser, such as YouTube, on the bar too = Kihagyja a böngészőben futó videókat, például a YouTube-ot, a sávon is
+Keep window previews in place = Az ablakelőnézetek maradjanak a helyükön
+In the order they were opened, not the last one used first = A megnyitás sorrendjében, nem a legutóbb használt elöl

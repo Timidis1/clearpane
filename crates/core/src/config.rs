@@ -260,6 +260,8 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// The previews of an app stand in the order its windows were opened, not with the last one used first.
+    pub still_windows: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -463,6 +465,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            still_windows: false,
             labels: true,
             disk: DiskShows::Free,
             pins: None,

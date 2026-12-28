@@ -776,3 +776,5 @@ Turn Windows banners back on for = Volver a activar los banners de Windows para
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Windows muestra estos en lugar de la píldora. Las aplicaciones aparecen aquí cuando han enviado una notificación.
 Only music = Solo música
 Leaves out videos in a browser, such as YouTube, on the bar too = Omite los vídeos del navegador, como YouTube, también en la barra
+Keep window previews in place = Mantener las vistas previas en su sitio
+In the order they were opened, not the last one used first = En el orden en que se abrieron, no la última usada primero

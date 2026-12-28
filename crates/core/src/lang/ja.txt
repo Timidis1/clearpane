@@ -776,3 +776,5 @@ Turn Windows banners back on for = Windowsのバナーをオンに戻すアプ�
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = これらはピルの代わりにWindowsが表示します。アプリは通知を送ると一覧に表示されます。
 Only music = 音楽のみ
 Leaves out videos in a browser, such as YouTube, on the bar too = YouTubeなどブラウザーの動画を、バーにも表示しません
+Keep window previews in place = ウィンドウのプレビューの位置を固定する
+In the order they were opened, not the last one used first = 最後に使った順ではなく、開いた順に並べます
