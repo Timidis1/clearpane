@@ -2003,11 +2003,13 @@ impl App {
             }
         }
     }
-    /// Every notification is shown once: by us where we can, or else by Windows.
+    /// Every notification is shown once: by us where we can, or else by Windows. Also beside the taskbar, where the pill shows them as well.
     fn banners(&self) {
+        os::banners::hide(self.only_ours());
+    }
+    fn only_ours(&self) -> bool {
         let a = &self.st.cfg.alerts;
-        let ours = a.in_pill && !a.windows_too && !self.game && !self.st.notes_denied && self.to.notes.is_some();
-        os::banners::hide(ours && !self.run.trial && !self.run.hands_off);
+        a.in_pill && !a.windows_too && !self.game && !self.st.notes_denied && self.to.notes.is_some() && !self.run.hands_off
     }
     fn desktop_open(&self) -> bool {
         matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Desktop(_))))
@@ -2081,6 +2083,7 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                self.st.meet_senders();
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -2124,6 +2127,10 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
+            // A balloon has no number, and Windows may have no banner for it.
+            if n.id != 0 && self.only_ours() && self.st.cfg.alerts.by_windows.contains(&n.aumid) {
+                return os::banners::need();
+            }
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.dirty |= topic::NOTES;
         }
@@ -2562,8 +2569,10 @@ impl App {
         keys::stop();
         tray::stop();
         self.screens.clear();
-        if !self.run.trial && !self.run.hands_off {
+        if !self.run.hands_off {
             os::banners::hide(false);
+        }
+        if !self.run.trial && !self.run.hands_off {
             os::cabinet::ON.store(false, Relaxed);
             crate::folders::give_back();
             os::frames::set(None);

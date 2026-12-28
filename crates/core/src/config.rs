@@ -297,6 +297,8 @@ pub struct Alerts {
     pub in_pill: bool,
     /// Leave the banners of Windows alone.
     pub windows_too: bool,
+    /// Programs whose banners Windows still shows, in place of ours.
+    pub by_windows: Vec<String>,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -454,7 +456,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, windows_too: false, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, windows_too: false, by_windows: vec![], codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

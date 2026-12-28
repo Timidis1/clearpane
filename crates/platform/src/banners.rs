@@ -1,6 +1,8 @@
 //! The banners in which Windows shows notifications. All of them appear in one window that is always there. It is put away each
 //! time Windows shows it, while it is still empty. Windows shows it again by itself the next time, whether we are there or not.
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -11,8 +13,31 @@ pub(crate) const CLASS: &str = "Windows.UI.Core.CoreWindow";
 const WIDTH: f32 = 396.0;
 
 static OFF: AtomicBool = AtomicBool::new(false);
-/// A call or an alarm is waiting for an answer that only the banner can take.
-static NEEDED: AtomicBool = AtomicBool::new(false);
+/// Those that are to be seen: a call that only the banner can answer, or a program that was picked for it.
+static NEEDED: Mutex<Needed> = Mutex::new(Needed { left: 0, last: None });
+/// Windows does not show a banner for each notification. One that has not come by then never will.
+const LATE: Duration = Duration::from_secs(60);
+
+/// Several can come at once, and Windows shows them one after the other.
+struct Needed {
+    left: u32,
+    last: Option<Instant>,
+}
+impl Needed {
+    fn add(&mut self, now: Instant) {
+        self.left = if self.any(now) { self.left + 1 } else { 1 };
+        self.last = Some(now);
+    }
+    fn any(&self, now: Instant) -> bool {
+        self.left > 0 && self.last.is_some_and(|t| now.saturating_duration_since(t) < LATE)
+    }
+    fn gone(&mut self) {
+        self.left = self.left.saturating_sub(1);
+    }
+}
+fn needed() -> std::sync::MutexGuard<'static, Needed> {
+    NEEDED.lock().unwrap_or_else(|e| e.into_inner())
+}
 static LAST: AtomicIsize = AtomicIsize::new(0);
 
 /// Whether ours are to be the only ones.
@@ -23,7 +48,8 @@ pub fn hide(on: bool) {
 }
 /// Let this one be seen, until it goes away.
 pub fn need() {
-    if OFF.load(Relaxed) && !NEEDED.swap(true, Relaxed) {
+    if OFF.load(Relaxed) {
+        needed().add(Instant::now());
         show();
     }
 }
@@ -63,7 +89,7 @@ pub(crate) fn shown(h: HWND) -> bool {
         return false;
     }
     LAST.store(crate::util::id(h), Relaxed);
-    if OFF.load(Relaxed) && !NEEDED.load(Relaxed) {
+    if OFF.load(Relaxed) && !needed().any(Instant::now()) {
         unsafe {
             let _ = ShowWindowAsync(h, SW_HIDE);
         }
@@ -73,7 +99,7 @@ pub(crate) fn shown(h: HWND) -> bool {
 /// It is gone, and whatever needed it as well.
 pub(crate) fn gone(h: HWND) {
     if crate::util::id(h) == LAST.load(Relaxed) {
-        NEEDED.store(false, Relaxed);
+        needed().gone();
     }
 }
 
@@ -81,6 +107,23 @@ pub(crate) fn gone(h: HWND) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn each_banner_that_is_needed_is_let_through_once() {
+        let (mut n, t) = (Needed { left: 0, last: None }, Instant::now());
+        assert!(!n.any(t));
+        n.add(t);
+        n.add(t);
+        n.gone();
+        assert!(n.any(t), "the second one waits for the first to go");
+        n.gone();
+        assert!(!n.any(t));
+        n.gone();
+        n.add(t);
+        assert!(n.any(t) && !n.any(t + LATE), "one that never came lets no other through");
+        n.add(t + LATE);
+        n.gone();
+        assert!(!n.any(t + LATE));
+    }
     #[test]
     fn a_banner_is_told_from_the_lists_of_the_taskbar() {
         let r = |left, top, right, bottom| RECT { left, top, right, bottom };
