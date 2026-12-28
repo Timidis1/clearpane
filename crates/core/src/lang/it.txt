@@ -771,3 +771,5 @@ Turn off Windows banners = Disattiva i banner di Windows
 For every app; the pill shows them instead = Per tutte le app; li mostra la pillola
 Turn Windows banners back on for = Riattiva i banner di Windows per
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Questi li mostra Windows al posto della pillola. Le app compaiono qui dopo aver inviato una notifica.
+Only music = Solo musica
+Leaves out videos in a browser, such as YouTube, on the bar too = Esclude i video nel browser, come YouTube, anche dalla barra
