@@ -355,6 +355,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
+            l.toggle(tr("Only music"), tr("Leaves out videos in a browser, such as YouTube, on the bar too"), cfg.home.only_music, |c| c.home.only_music ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);

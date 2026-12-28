@@ -60,7 +60,7 @@ fn main() {
                 audio::stop_listening();
             }
             "media" => {
-                let _tx = media::start(show("track"), show("players"));
+                let _tx = media::start(false, show("track"), show("players"));
                 wait(900);
             }
             "net" => {

@@ -1,12 +1,14 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
+use smooth_core::music::is_music;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::time::Instant;
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
+use windows::Media::MediaPlaybackType;
 use windows::Storage::Streams::*;
 
 type Session = GlobalSystemMediaTransportControlsSession;
@@ -67,6 +69,10 @@ pub enum Cmd {
     /// Follow the next app that has something to play.
     Other,
     Players,
+    /// Whether videos are left out.
+    OnlyMusic(bool),
+    /// Another app plays something else now.
+    Pick,
     Preview(u64, Button),
 }
 
@@ -93,17 +99,21 @@ struct Transport {
     key: u64,
     app: String,
     session: Session,
-    token: i64,
+    tokens: [i64; 2],
 }
 impl Transport {
     fn new(key: u64, session: Session, tx: &Sender<Cmd>) -> Result<Self> {
         let app = session.SourceAppUserModelId()?.to_string();
-        let tx = tx.clone();
-        let token = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = tx.send(Cmd::Players);
-            Ok(())
-        }))?;
-        Ok(Self { key, app, session, token })
+        let send = |c: Cmd| {
+            let tx = tx.clone();
+            move || {
+                let _ = tx.send(c);
+                Ok(())
+            }
+        };
+        let (a, b) = (send(Cmd::Players), send(Cmd::Pick));
+        let tokens = [session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| a()))?, session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| b()))?];
+        Ok(Self { key, app, session, tokens })
     }
 
     fn state(&self) -> Result<Player> {
@@ -148,7 +158,8 @@ impl Transport {
 }
 impl Drop for Transport {
     fn drop(&mut self) {
-        let _ = self.session.RemovePlaybackInfoChanged(self.token);
+        let _ = self.session.RemovePlaybackInfoChanged(self.tokens[0]);
+        let _ = self.session.RemoveMediaPropertiesChanged(self.tokens[1]);
     }
 }
 
@@ -223,7 +234,20 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
-pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
+fn name(s: &Session) -> String {
+    s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default()
+}
+fn plays(s: &Session) -> bool {
+    s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+}
+fn has_music(s: &Session) -> bool {
+    let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) else { return false };
+    let video = p.PlaybackType().and_then(|t| t.Value()).is_ok_and(|t| t == MediaPlaybackType::Video);
+    is_music(&name(s), video, &p.AlbumTitle().map(|t| t.to_string()).unwrap_or_default())
+}
+
+/// `only_music`: leave out videos.
+pub fn start(mut only_music: bool, post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
@@ -246,7 +270,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut transports = Vec::new();
         let mut players = Vec::new();
         let mut sequence = 0;
-        let mut all: Vec<Session> = vec![];
+        // All there are, and those to choose from.
+        let (mut all, mut list): (Vec<Session>, Vec<Session>) = (vec![], vec![]);
         loop {
             if cmd == Cmd::Sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
@@ -271,13 +296,23 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     post_players(players.clone());
                 }
             }
-            let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
-                picked = Some(name(&all[(at + 1) % all.len()]));
+            if let Cmd::OnlyMusic(on) = cmd {
+                only_music = on;
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+            // The same app can go from a song to a video.
+            let choose = matches!(cmd, Cmd::Sessions | Cmd::Other | Cmd::OnlyMusic(_)) || only_music && matches!(cmd, Cmd::Pick | Cmd::Song) || watch.is_none();
+            if choose {
+                list = all.iter().filter(|s| !only_music || has_music(s)).cloned().collect();
+            }
+            if cmd == Cmd::Other && list.len() > 1 {
+                let at = watch.as_ref().and_then(|w| list.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
+                picked = Some(name(&list[(at + 1) % list.len()]));
+            }
+            if choose {
+                let current = || m.GetCurrentSession().ok().filter(|s| !only_music || has_music(s));
+                // Windows may only think of the video.
+                let any = || list.iter().find(|s| plays(s)).or(list.first()).filter(|_| only_music).cloned();
+                let chosen = picked.as_ref().and_then(|p| list.iter().find(|s| name(s) == *p).cloned()).or_else(current).or_else(any);
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
@@ -308,7 +343,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| read(&w.session, &song, list.len()).ok()).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);

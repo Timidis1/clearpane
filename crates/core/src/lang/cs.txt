@@ -772,3 +772,5 @@ Turn off Windows banners = Vypnout bannery Windows
 For every app; the pill shows them instead = Pro všechny aplikace; místo nich je ukazuje pilulka
 Turn Windows banners back on for = Znovu zapnout bannery Windows pro
 Windows shows these in place of the pill. Apps are listed once they have sent a notification. = Tyto ukazuje Windows místo pilulky. Aplikace se objeví v seznamu, jakmile pošlou oznámení.
+Only music = Jen hudba
+Leaves out videos in a browser, such as YouTube, on the bar too = Vynechá videa v prohlížeči, například YouTube, i na liště
