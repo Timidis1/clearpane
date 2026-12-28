@@ -113,7 +113,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
-            Pill::Toast => {
+            Pill::Toast | Pill::Song => {
                 let c = st.cards.front()?;
                 (super::cards::name(st, &c.of), Act::Card(c.key))
             }
@@ -123,7 +123,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media | Pill::Song => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -828,6 +828,16 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn a_new_song_in_the_pill_is_clicked_like_a_card() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cards.push(Popup::Song, std::time::Duration::from_secs(5), std::time::Instant::now(), |_| false);
+        let key = st.cards.front().unwrap().key;
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Card(k))) if k == key));
     }
 
     #[test]

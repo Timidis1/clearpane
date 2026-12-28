@@ -246,7 +246,7 @@ impl App {
                     To::Update => self.act(Act::Open(What::Update), at),
                 },
                 Some(Popup::Song) => match crate::views::cards::player(&self.st) {
-                    Act::App(id) => self.show(&id),
+                    Act::App(id) | Act::Launch(id) => self.show(&id),
                     other => self.act(other, at),
                 },
                 None => {}

@@ -102,6 +102,13 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     })
 }
 
+/// The only app whose program has this file name. Some players say no more than that about themselves.
+pub fn match_file(file: &str, apps: &[(&str, &str)]) -> Option<usize> {
+    let mut same = apps.iter().enumerate().filter(|(_, a)| !file.is_empty() && a.1.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case(file)));
+    let first = same.next()?.0;
+    same.next().is_none().then_some(first)
+}
+
 /// Which task owns a media session? Each window supplies (task, app id, executable).
 /// Some players publish only a file name. Two browser profiles can share that file.
 pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a str, &'a str)> + Clone) -> Option<&'a str> {
@@ -267,6 +274,15 @@ mod tests {
         pins_first(&mut o, &pins);
         assert_eq!(ids(&arrange(&mut o, &pins, &w, &[])), "abcx");
     }
+    #[test]
+    fn a_player_is_found_by_its_file_when_only_one_app_has_it() {
+        let apps = [("Player", r"C:\Apps\Player.exe"), ("Web", r"C:\Web\web.exe"), ("Web.Work", r"C:\Web\web.exe"), ("Store!App", "")];
+        assert_eq!(match_file("player.EXE", &apps), Some(0));
+        assert_eq!(match_file("web.exe", &apps), None);
+        assert_eq!(match_file("other.exe", &apps), None);
+        assert_eq!(match_file("", &apps), None);
+    }
+
     #[test]
     fn media_owner_needs_one_task_even_with_several_windows() {
         let work = ("work.lnk", "Browser.Work", r"C:\Apps\Browser.exe");
