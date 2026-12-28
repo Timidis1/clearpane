@@ -74,7 +74,7 @@ fn network_answers() {
 fn scores() {
     let seen = |g: Vec<sports::Game>| {
         let mine: Vec<_> = g.iter().map(|g| g.home.team.clone()).collect();
-        let _ = (sports::main(&g, &mine, 1_798_000_000), sports::all(&g, &mine, 1_798_000_000), sports::pause(&g, 1_798_000_000));
+        let _ = (sports::turns(&g, &mine, 1_798_000_000), sports::all(&g, &mine, 1_798_000_000), sports::pause(&g, 1_798_000_000));
     };
     feed(
         &[
@@ -85,6 +85,25 @@ fn scores() {
     );
     feed(&[r#"{"sports":[{"leagues":[{"teams":[{"team":{"id":"10","displayName":"Montréal","logos":[{"href":"https://x/y.png"}]}}]}]}]}"#], |t| drop(sports::teams(t, "hockey/nhl")));
     feed(&[r#"{"children":[{"standings":{"entries":[{"team":{"id":"1"},"stats":[{"name":"gamesPlayed","value":3.0},{"name":"rank","value":2.0}]}]}}]}"#], |t| drop(sports::table(t)));
+}
+
+#[test]
+fn voice() {
+    feed(
+        &[
+            r#"{"cmd":"DISPATCH","evt":"VOICE_CHANNEL_SELECT","data":{"channel_id":"5","guild_id":"7"}}"#,
+            r#"{"cmd":"GET_SELECTED_VOICE_CHANNEL","data":{"id":"5","guild_id":"7","name":"Żół","voice_states":[{"nick":"É","user":{"id":"2","username":"o","avatar":"a1"}}]}}"#,
+            r#"{"cmd":"DISPATCH","evt":"VOICE_STATE_CREATE","data":{"nick":"Mára","user":{"id":"3","username":"m","avatar":null}}}"#,
+            r#"{"cmd":"GET_GUILD","data":{"id":"7","name":"L","icon_url":"https://cdn.discordapp.com/icons/7/ab.png"}}"#,
+        ],
+        |t| {
+            let mut s = discord::Session::new("1".into());
+            for x in [r#"{"cmd":"DISPATCH","evt":"VOICE_CHANNEL_SELECT","data":{"channel_id":"5"}}"#, r#"{"cmd":"GET_SELECTED_VOICE_CHANNEL","data":{"id":"5","guild_id":"7"}}"#, t] {
+                s.hear(x);
+            }
+            let _ = (discord::ready(t), discord::answer(t, "AUTHORIZE"), discord::Keys::read(t, "1", i64::MAX));
+        },
+    );
 }
 
 #[test]

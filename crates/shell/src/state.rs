@@ -47,6 +47,8 @@ pub enum What {
     Tip(String),
     /// Something that popped up beside the pill.
     Card(u16),
+    /// Who has joined the voice channel.
+    Joined,
     Settings(Page),
     Welcome(u8),
     /// A window beside the shell.
@@ -106,11 +108,38 @@ pub enum Page {
     Ai,
     Feeds,
     Sports,
+    Discord,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Sports, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Sports, Page::Discord, Page::Privacy, Page::About];
+}
+
+/// How things stand with the Discord app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Line {
+    /// Nobody has allowed it, or it is not wanted.
+    #[default]
+    Off,
+    /// Discord is not running.
+    Away,
+    /// It is asking the user.
+    Asking,
+    On,
+    Failed(String),
+}
+/// Whoever came into the channel just now.
+pub struct Joined {
+    /// The last one last.
+    pub people: Vec<smooth_core::discord::Person>,
+}
+#[derive(Default)]
+pub struct Discord {
+    pub line: Line,
+    pub room: Option<smooth_core::discord::Room>,
+    pub joined: Option<Joined>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -255,6 +284,8 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Follow(Team),
+    /// Connect, or let go again.
+    Discord(bool),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -462,8 +493,11 @@ pub struct State {
     pub towns: Vec<Town>,
     /// Games of the teams somebody follows, once they are known.
     pub sports: Option<Vec<Game>>,
+    /// The game whose turn it is on the bar, by league and number.
+    pub sports_turn: Option<(String, String)>,
     /// The teams a search has found.
     pub teams: Vec<Team>,
+    pub discord: Discord,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
@@ -558,7 +592,9 @@ impl State {
             weather: None,
             towns: vec![],
             sports: None,
+            sports_turn: None,
             teams: vec![],
+            discord: Discord::default(),
             events: vec![],
             own: vec![],
             todos: vec![],

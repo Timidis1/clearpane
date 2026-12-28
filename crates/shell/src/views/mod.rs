@@ -2,6 +2,7 @@
 pub mod bar;
 pub mod cards;
 pub mod clips;
+pub mod discord;
 pub mod home;
 pub mod menu;
 pub mod quick;
@@ -45,8 +46,9 @@ pub mod topic {
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
     pub const SPORTS: u32 = 1 << 25;
+    pub const DISCORD: u32 = 1 << 26;
     /// Where the cards are, but nothing on them.
-    pub const CARDS: u32 = 1 << 26;
+    pub const CARDS: u32 = 1 << 27;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -72,6 +74,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Card(k) => st.cards.get(*k).map_or(String::new(), |c| cards::name(st, c.1)),
+        What::Joined => "Discord".into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -90,6 +93,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::Sports) | What::Widget(I::Sports) => SPORTS | ICONS | CLOCK,
+        What::Island(I::Discord) | What::Joined => DISCORD | ICONS,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
@@ -152,6 +156,9 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        // Every game is a page of its own, so that they fade into each other.
+        What::Island(I::Sports) => (sports::main(st).map_or(String::new(), |g| format!("{} {}", g.league, g.id)), String::new()),
+        What::Island(I::Discord) => (format!("discord{}", discord::key(st)), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Card(k) => (card(st, *k), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -193,6 +200,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Card(_) => cards::SIZE,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Joined => discord::size(st, sh),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
         What::Desk(r) => crate::desk::size(*r),
@@ -216,7 +224,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Card(_) => h / 2.0,
+        What::Card(_) | What::Joined => h / 2.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
@@ -244,6 +252,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
         }
+        What::Joined => discord::draw(ui),
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
         What::Desk(r) => crate::desk::draw(ui, *r),

@@ -421,6 +421,16 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.follow(t));
             }
+            Act::Discord(true) => {
+                self.set(|c| c.show_discord());
+                self.voice(true);
+            }
+            Act::Discord(false) => {
+                // First of all it has to stop, or it could write down again what is forgotten here.
+                self.discord = None;
+                crate::discord::forget(smooth_core::discord::app(&self.st.cfg.discord.app));
+                self.voice(false);
+            }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {

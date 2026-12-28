@@ -230,6 +230,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             return Some(vec![]);
         }
+        "bar-discord" | "bar-discord-swap" | "bar-discord-slide" | "discord-bubble" => {
+            use smooth_core::{config::Joins, discord::Person};
+            st.cfg.bar.order = vec![Island::Memory, Island::Discord, Island::Status, Island::Pill, Island::Apps];
+            st.cfg.discord.joins = match name {
+                "bar-discord-swap" => Joins::Swap,
+                "bar-discord-slide" => Joins::Slide,
+                _ => Joins::Bubble,
+            };
+            if name != "bar-discord" {
+                let person = |id: &str, name: &str| Person { id: id.into(), name: name.into(), face: String::new() };
+                st.discord.joined = Some(Joined { people: vec![person("1", "Olek"), person("2", "Mara")] });
+            }
+            if name != "discord-bubble" {
+                return Some(vec![]);
+            }
+            What::Joined
+        }
+        "discord-on" | "discord-app" => {
+            st.cfg.show_discord();
+            if name == "discord-app" {
+                st.cfg.discord.app = "123456789012345678".into();
+            }
+            What::Settings(Page::Discord)
+        }
         "sports-none" => {
             st.cfg.sports.teams.clear();
             What::Widget(Island::Sports)
@@ -774,5 +798,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ]);
     st.teams = vec![team("hockey/nhl", "HAR", "Harbour City Hawks"), team("soccer/usa.1", "HFC", "Harbour FC")];
     st.cfg.sports.teams = vec![owls, foxes, gulls];
+    st.discord = Discord {
+        line: Line::On,
+        room: Some(smooth_core::discord::Room { id: "5".into(), guild: "7".into(), name: "Raid night".into(), server: "Lanterns".into(), icon: String::new(), window: 0 }),
+        joined: None,
+    };
     st
 }

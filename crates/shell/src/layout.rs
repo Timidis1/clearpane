@@ -23,7 +23,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let row = |items: &[Item<Island>]| row_around(items, middle, ctx.w, GAP, MARGIN);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Discord) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -196,6 +196,29 @@ mod tests {
         assert!(width > 42.0 && width <= ctx.w * 0.2);
     }
 
+    #[test]
+    fn a_voice_channel_takes_space_only_while_there_is_one() {
+        use crate::state::Joined;
+        use smooth_core::{
+            config::Joins,
+            discord::{Person, Room},
+        };
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let before = islands(&st, &sh, &mut ctx, None);
+        st.cfg.show_discord();
+        assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+        st.discord.room = Some(Room { name: "Raid night".into(), ..Default::default() });
+        let mut width = |st: &State| islands(st, &sh, &mut ctx, None).iter().find(|i| i.0 == Island::Discord).unwrap().1.w;
+        let rest = width(&st);
+        st.discord.joined = Some(Joined { people: vec![Person { name: "Mara".into(), ..Default::default() }] });
+        for (joins, wider) in [(Joins::Bubble, false), (Joins::Slide, true)] {
+            st.cfg.discord.joins = joins;
+            assert_eq!(width(&st) > rest, wider, "{joins:?}");
+        }
+        st.cfg.discord.joins = Joins::Swap;
+        assert_ne!(width(&st), rest);
+    }
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
