@@ -779,6 +779,8 @@ Discord has not approved Clearpane yet. Your channel is read from its window ins
 If Discord does not allow the connection, your channel is read from its window instead. = Si Discord no permite la conexión, tu canal se lee de su ventana.
 Only music = Solo música
 Leaves out videos in a browser, such as YouTube, on the bar too = Omite los vídeos del navegador, como YouTube, también en la barra
+Keep window previews in place = Mantener las vistas previas en su sitio
+In the order they were opened, not the last one used first = En el orden en que se abrieron, no la última usada primero
 Open Discord = Abrir Discord
 Deafen = Ensordecer
 Undeafen = Oír

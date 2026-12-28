@@ -32,6 +32,16 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// Keeps windows in the order they were opened. `list` is front to back, and of several new ones the one at the back came first.
+/// One that is not listed keeps its place as long as it exists: it may be on another virtual desktop.
+pub fn opened_since(order: &mut Vec<isize>, list: &[isize], exists: impl Fn(isize) -> bool) {
+    order.retain(|h| list.contains(h) || exists(*h));
+    for h in list.iter().rev() {
+        if !order.contains(h) {
+            order.push(*h);
+        }
+    }
+}
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))

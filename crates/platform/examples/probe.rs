@@ -25,7 +25,15 @@ fn main() {
             "wins" => {
                 let l = wins::Lister::default();
                 for w in l.list() {
-                    println!("{} [{}] {} min={} full={:?}", w.title.chars().take(24).collect::<String>(), w.aumid, w.exe, w.minimized, wins::fullscreen(w.hwnd));
+                    println!(
+                        "{} [{}] {} min={} full={:?} covers={:?}",
+                        w.title.chars().take(24).collect::<String>(),
+                        w.aumid,
+                        w.exe,
+                        w.minimized,
+                        wins::fullscreen(w.hwnd),
+                        util::monitors().iter().filter(|m| wins::covers(w.hwnd, m.id)).map(|m| m.id).collect::<Vec<_>>()
+                    );
                 }
                 let t = Instant::now();
                 l.list();

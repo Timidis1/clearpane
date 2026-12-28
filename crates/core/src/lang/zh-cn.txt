@@ -779,6 +779,8 @@ Discord has not approved Clearpane yet. Your channel is read from its window ins
 If Discord does not allow the connection, your channel is read from its window instead. = 如果 Discord 不允许连接，则改为从其窗口读取你的频道。
 Only music = 仅音乐
 Leaves out videos in a browser, such as YouTube, on the bar too = 不显示浏览器中的视频，例如 YouTube，任务栏上也一样
+Keep window previews in place = 固定窗口预览的位置
+In the order they were opened, not the last one used first = 按打开的顺序排列，而不是最近使用的在前
 Open Discord = 打开 Discord
 Deafen = 耳机静音
 Undeafen = 取消静音

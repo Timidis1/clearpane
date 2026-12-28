@@ -776,6 +776,8 @@ Discord has not approved Clearpane yet. Your channel is read from its window ins
 If Discord does not allow the connection, your channel is read from its window instead. = Если Discord не разрешит подключение, ваш канал читается из его окна.
 Only music = Только музыка
 Leaves out videos in a browser, such as YouTube, on the bar too = Не показывает видео из браузера, например YouTube, в том числе на панели
+Keep window previews in place = Не менять порядок миниатюр окон
+In the order they were opened, not the last one used first = В порядке открытия, а не с последнего использованного
 Open Discord = Открыть Discord
 Deafen = Откл. звук
 Undeafen = Вкл. звук

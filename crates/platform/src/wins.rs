@@ -224,6 +224,19 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
+/// Show one window in its place and all others only as glass, or `None` for everything as it was. Nothing is moved or activated.
+/// `over`: a window of ours that stays above the one shown, which otherwise comes before everything. Not in the documentation, but what the taskbar of Windows does it with.
+pub fn peek(h: Option<isize>, over: isize) -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Peek = unsafe extern "system" fn(BOOL, HWND, HWND, u32, *const RECT) -> HRESULT;
+    /// A window, and not the desktop.
+    const WINDOW: u32 = 3;
+    unsafe {
+        let Some(f) = GetModuleHandleW(w!("dwmapi.dll")).ok().and_then(|m| GetProcAddress(m, PCSTR(113 as _))) else { return false };
+        let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, Peek>(f);
+        f(h.is_some().into(), hwnd(h.unwrap_or(0)), hwnd(over), WINDOW, std::ptr::null()).is_ok()
+    }
+}
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.
@@ -421,31 +434,37 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
-/// The monitor a window covers completely, taskbar area included.
+/// The monitor a window covers completely, taskbar area included. Of several it is the one Windows counts it to.
 pub fn fullscreen(h: isize) -> Option<isize> {
+    let m = unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONULL) }.0 as isize;
+    covers(h, m).then_some(m)
+}
+/// Does a window cover this monitor completely? One window can do that to several, such as a remote desktop that uses all screens.
+pub fn covers(h: isize, monitor: isize) -> bool {
     unsafe {
         let w = hwnd(h);
         if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
-            return None;
+            return false;
         }
         let mut pid = 0;
         GetWindowThreadProcessId(w, Some(&mut pid));
         if pid == GetCurrentProcessId() {
-            return None;
+            return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
         if overlay_style(ex) {
-            return None;
+            return false;
         }
         let mut r = RECT::default();
-        GetWindowRect(w, &mut r).ok()?;
-        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
+        if GetWindowRect(w, &mut r).is_err() {
+            return false;
+        }
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(m, &mut i).as_bool() {
-            return None;
+        if !GetMonitorInfoW(HMONITOR(monitor as _), &mut i).as_bool() {
+            return false;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
@@ -706,6 +725,60 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "shows windows for a moment"]
+    fn a_peek_uncovers_a_window() {
+        unsafe {
+            let show = |text: PCWSTR, x: i32| {
+                let h = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), text, WS_POPUP | WS_VISIBLE, x, 300, 240, 160, None, None, None, None).unwrap();
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                h
+            };
+            // Red below and blue above, at the same place.
+            let (below, above) = (show(w!(""), 300), show(w!(""), 300));
+            let _ = SetWindowPos(below, Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let paint = |h: HWND, c: u32| {
+                let dc = GetDC(Some(h));
+                let b = CreateSolidBrush(COLORREF(c));
+                FillRect(dc, &RECT { left: 0, top: 0, right: 240, bottom: 160 }, b);
+                let _ = DeleteObject(b.into());
+                ReleaseDC(Some(h), dc);
+            };
+            let look = || {
+                let end = Instant::now() + Duration::from_millis(700);
+                let mut m = MSG::default();
+                while Instant::now() < end {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                paint(below, 0x0000_00FF);
+                paint(above, 0x00FF_0000);
+                std::thread::sleep(Duration::from_millis(100));
+                let dc = GetDC(None);
+                let c = GetPixel(dc, 420, 380).0;
+                ReleaseDC(None, dc);
+                c
+            };
+            let before = look();
+            let on = peek(Some(id(below)), 0);
+            let during = look();
+            let off = peek(None, 0);
+            let after = look();
+            // The one that asks stays above it.
+            let stays = BOOL::from(true);
+            DwmSetWindowAttribute(above, DWMWA_EXCLUDED_FROM_PEEK, &stays as *const _ as _, 4).unwrap();
+            let kept = peek(Some(id(below)), id(above));
+            let asking = look();
+            peek(None, id(above));
+            let _ = (DestroyWindow(above), DestroyWindow(below));
+            assert!(on && off && kept);
+            assert_eq!(format!("{asking:06x}"), "ff0000");
+            // What covers it may also be a window of somebody else.
+            assert_eq!([before, during, after].map(|c| c == 0x0000_00FF), [false, true, false]);
+        }
+    }
 
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

@@ -309,8 +309,11 @@ impl Page {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
-            // These are as large as the page.
-            for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
+            // These are as large as the page. The highlight stays, or it would blink under the pointer.
+            if let Some(f) = &self.hover {
+                f.visual.SetSize(Vector2 { X: p.w, Y: p.h })?;
+            }
+            for f in [self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
             }
         }
@@ -569,6 +572,25 @@ impl Page {
             let on = cx.motion.emerge((1.0 - far / 400.0).max(0.0));
             go(&p.visual, h!("Offset.Y"), on.map(|_| down), 0.0, on, after)?;
             scale(&p.visual, on.map(|_| 0.3), 1.0, on, after)?;
+        }
+        Ok(())
+    }
+    /// The glass is growing to the right: what stands there comes up as soon as there is glass under it.
+    pub fn unfold(&self, cx: &Cx, glass: &Glass) -> Result<()> {
+        let now = Instant::now();
+        let left = glass.target().rect.x;
+        for l in self.sprites.values() {
+            let after = glass.reaches(left + px(l.sprite.r, cx.scale).right(), now);
+            if after.is_zero() {
+                continue;
+            }
+            if let Some((holder, p)) = &l.pic {
+                fade(holder, Some(0.0), 1.0, cx.motion.content_in(), after)?;
+                scale(&p.visual, Some(0.35), 1.0, cx.motion.bounce(), after)?;
+            }
+            if let Some(d) = &l.dot {
+                fade(&d.visual, Some(0.0), 1.0, cx.motion.content_in(), after)?;
+            }
         }
         Ok(())
     }
