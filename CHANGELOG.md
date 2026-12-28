@@ -13,7 +13,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
   *Settings → Discord → Show the name → Card*.
 - Connect Discord the official way: it asks you once, and then tells Clearpane who joins, with their picture. Discord may not allow this for
   everybody yet. If it does not, your channel is read from its window as before.
-- Click your Discord channel on the bar to see who is there, who is talking and who is muted, and to mute, deafen, stream or leave.
+- Click your Discord channel on the bar to see who is there, who is talking and who is muted, and to mute, deafen or leave. *Stream* opens the channel
+  in Discord, where you share your screen.
 - *Settings → Home panel → Only music* leaves out videos in a browser, such as YouTube and YouTube TV.
 - An icon of its own: four squares of glass.
 

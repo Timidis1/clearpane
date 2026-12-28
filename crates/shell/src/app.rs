@@ -2450,13 +2450,12 @@ impl App {
                 self.tell_discord(say::set(self.st.discord.voice));
             }
             InCall::Stream => {
-                // It asks in its own window what to show, so that has to be in front.
+                // Discord does not let others start it, so go to where its own button is.
                 if let Some(r) = &self.st.discord.room {
                     let l = r.link();
                     self.expect();
                     util::thread("open", move || _ = util::open(&l));
                 }
-                self.tell_discord(say::stream());
                 self.close(false);
             }
             InCall::Leave => {

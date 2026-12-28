@@ -56,7 +56,6 @@ pub fn authenticate(token: &str) -> String {
 
 const LEAVE: &str = "SELECT_VOICE_CHANNEL";
 const SET: &str = "SET_VOICE_SETTINGS";
-const STREAM: &str = "TOGGLE_SCREENSHARE";
 pub fn set(v: Voice) -> String {
     command(SET, json!({ "mute": v.mute, "deaf": v.deaf }))
 }
@@ -66,10 +65,6 @@ pub fn voice() -> String {
 }
 pub fn leave() -> String {
     command(LEAVE, json!({ "channel_id": null }))
-}
-/// Discord asks what to show, or stops showing it. It is not in its documentation, so it may be refused.
-pub fn stream() -> String {
-    command(STREAM, json!({}))
 }
 
 /// The answer to one of our questions, or why there is none; nothing if this is about something else.
