@@ -80,6 +80,8 @@ pub enum Tick {
     Turn,
     /// Who has joined the voice channel is old news.
     Joined,
+    /// Is the screen shared? For as long as the panel of the channel is open.
+    Streaming,
     Limits,
     Agents,
     /// Is there a new version?
@@ -780,6 +782,17 @@ impl App {
                 self.dirty |= topic::SPORTS;
             }
             Tick::Turn => {}
+            Tick::Streaming => {
+                if self.panel() == Some(&What::Widget(Island::Discord)) {
+                    let link = self.link.clone();
+                    util::thread("streaming", move || {
+                        if let Some(on) = os::voice::streaming() {
+                            link.send(Msg::Streaming(on));
+                        }
+                    });
+                    self.after(Tick::Streaming, 1500);
+                }
+            }
             Tick::Joined => {
                 self.st.discord.joined = None;
                 self.dirty |= topic::DISCORD;
@@ -806,8 +819,11 @@ impl App {
                     self.after(Tick::Update, LOOK);
                 }
             }
-            Tick::Clean if self.st.update.busy() => {}
-            Tick::Clean => crate::update::clean(),
+            Tick::Clean => {
+                if self.st.update.busy() || !crate::update::clean() {
+                    self.after(Tick::Clean, 30_000);
+                }
+            }
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
@@ -1237,6 +1253,12 @@ impl App {
                 }
             }
             Msg::Sports(s) => self.scores(s),
+            Msg::Streaming(on) => {
+                if st.discord.streaming != on {
+                    st.discord.streaming = on;
+                    self.dirty |= topic::DISCORD;
+                }
+            }
             Msg::Discord(turn, s) => {
                 if self.discord.as_ref().is_some_and(|t| t.turn == turn) {
                     self.heard(s);
@@ -1939,6 +1961,8 @@ impl App {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
+                // An icon Windows could not give earlier, just after signing in for example, may be there now.
+                self.st.icons.borrow_mut().retain(|_, p| p.is_some());
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
@@ -1965,6 +1989,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Discord) => self.later(Tick::Streaming, 0),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2359,8 +2384,8 @@ impl App {
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
-        // By then the old copy has seen that this one is well.
-        self.after(Tick::Clean, 40_000);
+        // By then the old copy has seen that this one is well. If something still uses it, there are more tries.
+        self.after(Tick::Clean, 25_000);
         let own = own.to_string();
         match news {
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
@@ -2517,6 +2542,7 @@ impl App {
                     d.people.clear();
                 }
                 if left {
+                    d.streaming = false;
                     d.speaking.clear();
                     self.forget_joins();
                 }

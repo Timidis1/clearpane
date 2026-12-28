@@ -394,7 +394,7 @@ mod tests {
     #[ignore]
     fn there_is_a_menu() {
         let win = std::env::var("SystemRoot").unwrap();
-        for line in [format!("things\t{win}\\notepad.exe"), "space\t".into(), format!("space\t{win}"), "things\t::{645FF040-5081-101B-9F08-00AA002F954E}".into()] {
+        for line in [format!("things\t{win}\\notepad.exe"), format!("things\t{}\\", &win[..2]), "space\t".into(), format!("space\t{win}"), "things\t::{645FF040-5081-101B-9F08-00AA002F954E}".into()] {
             let t = Instant::now();
             unsafe {
                 let _ = OleInitialize(None);

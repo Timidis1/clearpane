@@ -125,7 +125,7 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
     }
 }
 
-fn enumerator() -> Result<IMMDeviceEnumerator> {
+pub(crate) fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
 fn devices(e: &IMMDeviceEnumerator, way: EDataFlow) -> Result<Vec<Device>> {
@@ -178,7 +178,7 @@ pub fn mute_mic(on: bool) -> bool {
     mic(|m| unsafe { m.SetMute(on, std::ptr::null()) })
 }
 /// Use this one for everything, whether it plays or listens.
-fn choose(id: &str) -> Result<()> {
+pub(crate) fn choose(id: &str) -> Result<()> {
     unsafe {
         let p: IPolicyConfig = CoCreateInstance(&POLICY, None, CLSCTX_ALL)?;
         let id = HSTRING::from(id);
@@ -194,8 +194,8 @@ pub fn listen_with(id: &str) -> bool {
     choose(id).is_ok()
 }
 
-type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
-fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
+pub(crate) type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
+pub(crate) fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     unsafe {
         let m: IAudioSessionManager2 = d.Activate(CLSCTX_ALL, None)?;
         let l = m.GetSessionEnumerator()?;
@@ -216,8 +216,18 @@ fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     }
 }
 fn sessions(d: &IMMDevice) -> Vec<Session> {
+    programs(controls(d).unwrap_or_default())
+}
+/// Of everything that plays: a program can have a device of its own.
+fn everywhere(e: &IMMDeviceEnumerator) -> Vec<Control> {
+    unsafe {
+        let Ok(all) = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return vec![] };
+        (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()).flat_map(|d| controls(&d).unwrap_or_default()).collect()
+    }
+}
+fn programs(all: Vec<Control>) -> Vec<Session> {
     let mut out: Vec<Session> = vec![];
-    for (c, v, exe) in controls(d).unwrap_or_default() {
+    for (c, v, exe) in all {
         unsafe {
             let s = Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) };
             match out.iter_mut().find(|o| o.exe == s.exe) {
@@ -304,7 +314,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
             }
-            if let Some((d, v, _)) = &open {
+            if let Some((_, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
                         let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
@@ -321,13 +331,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
                     Cmd::Session(exe, x) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in everywhere(&e).iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in everywhere(&e).iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
                     }
@@ -342,11 +352,11 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 _ => {}
             }
             let mut now = Sound { device: id, devices: devices(&e, eRender).unwrap_or_default(), ..Default::default() };
-            if let Some((d, v, _)) = &open {
+            if let Some((_, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
-                    now.sessions = sessions(d);
+                    now.sessions = programs(everywhere(&e));
                 }
             }
             if now != last {

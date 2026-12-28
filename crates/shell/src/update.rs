@@ -36,14 +36,13 @@ fn new(exe: &Path) -> PathBuf {
 fn old(exe: &Path) -> PathBuf {
     exe.with_extension("old.exe")
 }
-/// Once nobody needs them any more.
-pub fn clean() {
-    clean_beside(&exe());
+/// Once nobody needs them any more. False if one is still in use: a window of the file manager that was open during the update
+/// belongs to the old program until it is closed.
+pub fn clean() -> bool {
+    clean_beside(&exe())
 }
-pub fn clean_beside(exe: &Path) {
-    for f in [new(exe), old(exe)] {
-        let _ = std::fs::remove_file(f);
-    }
+pub fn clean_beside(exe: &Path) -> bool {
+    [new(exe), old(exe)].into_iter().filter(|f| std::fs::remove_file(f).is_err() && f.exists()).count() == 0
 }
 
 /// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
@@ -216,6 +215,19 @@ mod tests {
         make_room(&old, Duration::from_secs(20));
         assert!(!old.exists());
         t.join().unwrap();
+    }
+    /// A window of the old program is still open: later its file goes all the same.
+    #[test]
+    fn cleans_up_as_soon_as_it_can() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let exe = std::env::temp_dir().join(format!("smooth-clean-{}.exe", std::process::id()));
+        assert!(clean_beside(&exe), "nothing there is as good as clean");
+        std::fs::write(old(&exe), "the one before").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(old(&exe)).unwrap();
+        assert!(!clean_beside(&exe));
+        drop(held);
+        assert!(clean_beside(&exe));
+        assert!(!old(&exe).exists());
     }
     /// Something that is not the program must leave the running one alone.
     #[test]

@@ -1689,8 +1689,10 @@ impl App {
             if one && folder::removable(&first.path) {
                 m.push(Item::row(glyph::EJECT, tr("Eject"), "", Act::Eject(first.path.clone())));
             }
-            m.extend([Item::Line, Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties)]);
-            return self.open_menu(m, at, false);
+            // Formatting and the like are in there.
+            m.extend([Item::row(g::MORE, tr("More options"), menu::MORE, Act::More), Item::Line, Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties)]);
+            self.open_menu(m, at, false);
+            return self.ask_extras(at);
         }
         let can = self.can();
         let program = one && matches!(first.ext().as_str(), "exe" | "bat" | "cmd" | "msi");
@@ -1757,8 +1759,8 @@ impl App {
         let mut v: Vec<String> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).map(|e| e.path.clone()).collect();
         let dir = match self.trail.here() {
             Place::Folder(dir) => dir.clone(),
-            Place::Home => String::new(),
-            _ => return,
+            Place::Home | Place::Pc | Place::Net => String::new(),
+            Place::Bin => return,
         };
         if v.is_empty() && dir.is_empty() {
             return;

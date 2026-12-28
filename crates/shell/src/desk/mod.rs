@@ -4,6 +4,7 @@ mod display;
 mod pages;
 mod prefs;
 mod run;
+mod sound;
 mod tasks;
 mod themes;
 
@@ -22,7 +23,9 @@ use smooth_core::procs::{By, Group};
 use smooth_core::{rect, Rect};
 use smooth_platform::admin::Task;
 use smooth_platform::audio::Mics;
+use smooth_platform::chimes::Chimes;
 use smooth_platform::clock::Clock;
+use smooth_platform::gear::{Detail, Fix, Gear, Route};
 use smooth_platform::knobs::{Consent, Knob, Right};
 use smooth_platform::pair::Heard;
 use smooth_platform::printers::Printer;
@@ -236,8 +239,29 @@ pub enum Do {
     AddPrinter,
     Hotspot(bool),
     Flight(bool),
+    /// The microphone, or what plays, for everything.
     Mic(String),
+    Output(String),
     MuteMic(bool),
+    /// Everything about one of the devices for sound, or all of them again.
+    Device(Option<String>),
+    Fix(String, Fix),
+    /// Hear whether it works.
+    Ring(String),
+    TestMic(bool),
+    /// What a program listens with, rather than plays through. Nothing is whatever is in use.
+    Route(String, bool, String),
+    ResetMix,
+    InCalls(u32),
+    ChimeSet(String),
+    DeleteChimes(String),
+    /// Of which program, for what, and the file.
+    Chime(String, String, String),
+    FindChime(String, String),
+    PlayChime(String),
+    StartupSound(bool),
+    /// By what the device manager calls it.
+    Driver(String),
     LockPaper,
     /// Begin to change a text.
     Write(Field),
@@ -300,6 +324,10 @@ pub enum News {
     Zones(Vec<(String, String)>),
     Printers(Vec<Printer>),
     Mics(Mics),
+    Gear(Box<Gear>, HashMap<String, Route>),
+    Detail(Option<Box<Detail>>),
+    Chimes(Box<Chimes>),
+    Meters([f32; 2]),
     Hotspot(Option<(bool, String, String)>),
     Pair(Heard),
     /// What an administrator was asked for is done, or not.
@@ -351,6 +379,16 @@ pub struct Desk {
     pub zones: Vec<(String, String)>,
     pub printers: Vec<Printer>,
     pub mics: Mics,
+    pub gear: Gear,
+    pub routes: HashMap<String, Route>,
+    /// The one that is looked at, and what is known about it.
+    pub device: Option<String>,
+    pub detail: Option<Detail>,
+    pub chimes: Option<Chimes>,
+    /// How loud it is right now, what plays and what listens.
+    pub meters: [f32; 2],
+    /// The microphone is open so that its level shows.
+    pub testing: bool,
     pub hotspot: Option<(bool, String, String)>,
     /// Bluetooth devices around here, once somebody has looked: id and name.
     pub nearby: Option<Vec<(String, String)>>,
@@ -371,6 +409,7 @@ pub mod glyph {
     pub const SWAP: char = '\u{E8AB}';
     pub const TITLE_BAR: char = '\u{E737}';
     pub const POINTER: char = '\u{E8B0}';
+    pub const HELP: char = '\u{E897}';
     pub const GAME: char = '\u{E7FC}';
 }
 

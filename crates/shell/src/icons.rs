@@ -38,6 +38,11 @@ fn logo(url: &str) -> Option<Pixels> {
     Some(p)
 }
 
+/// It may take long to get this one: it is on the internet, or a file on a disk that may be asleep.
+pub fn slow(key: &str) -> bool {
+    [LINK, LOGO, FACE, BIG, "preview:", "wall:"].iter().any(|p| key.starts_with(p)) || key.contains(":\\") && !key.to_lowercase().ends_with(".exe")
+}
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
@@ -72,4 +77,18 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     // Without an icon in the program Windows would only give a blank one.
     let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
     own.or_else(|| apps::icon(key, SIZE.load(Relaxed))).or_else(|| apps::sender_icon(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn icons_of_apps_do_not_wait_for_files() {
+        for app in ["Chrome", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", r"C:\Games\Play.EXE", "steam://rungameid/1"] {
+            assert!(!slow(app), "{app}");
+        }
+        for other in ["link:https://a.b/c.png", "logo:dark:https://a.b/c.png", r"preview:C:\a.exe", r"E:\Old\Letter.txt", r"D:\Folder"] {
+            assert!(slow(other), "{other}");
+        }
+    }
 }

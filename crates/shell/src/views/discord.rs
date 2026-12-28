@@ -203,13 +203,15 @@ pub fn panel(ui: &mut Ui, mut a: Rect) {
     let all = [
         (g::MIC, if v.silent() { tr("Unmute") } else { tr("Mute") }, v.silent(), InCall::Mute),
         (g::HEADPHONES, if v.deaf { tr("Undeafen") } else { tr("Deafen") }, v.deaf, InCall::Deafen),
-        (g::SCREEN, tr("Stream"), false, InCall::Stream),
+        (g::SCREEN, if st.discord.streaming { tr("Stop") } else { tr("Stream") }, st.discord.streaming, InCall::Stream),
         (g::HANG_UP, tr("Leave"), false, InCall::Leave),
     ];
     for (r, (glyph, name, on, call)) in keys.columns(all.len(), 0.0).into_iter().zip(all) {
         let b = rect(r.cx() - 25.0, r.y, 50.0, 50.0);
         let (back, front) = match call {
             InCall::Leave => (c.bad, c.on_accent),
+            // Not something that is off, like the other two, but something that is going on.
+            InCall::Stream if on => (c.good, c.on_accent),
             _ if on => (c.text, c.on_accent),
             _ => (c.track, c.text),
         };

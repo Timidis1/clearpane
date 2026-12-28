@@ -107,6 +107,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.field = Some(Field::Desk);
                 st.drafts.insert(Field::Desk, TextBox::new("mo"));
                 What::Desk(Room::Prefs(Topic::Look))
+            } else if ["device", "microphone", "sounds"].contains(&n) {
+                let open = ["sound:sides", "sound:quality", "sound:space", "sound:rest", "sound:calls", "sound:sets", "chimes:.Default", "chime:.Default:a", r"mix:C:\Windows\explorer.exe"];
+                st.desk.open.extend(open.map(String::from));
+                st.desk.trial = None;
+                st.desk.device = (n != "sounds").then(|| if n == "device" { "a".into() } else { "Microphone (USB)".into() });
+                if let (Some(d), Some(id)) = (&mut st.desk.detail, &st.desk.device) {
+                    d.id.clone_from(id);
+                }
+                What::Desk(Room::Prefs(Topic::Sound))
             } else {
                 // Only a change of the screens asks whether to keep it.
                 st.desk.trial = st.desk.trial.filter(|_| n == "display");
@@ -272,7 +281,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Settings(Page::Discord)
         }
-        "discord-panel" | "discord-muted" => {
+        "discord-panel" | "discord-muted" | "discord-streaming" => {
+            st.discord.streaming = name == "discord-streaming";
             use smooth_core::discord::{Guest, Person, Voice};
             let quiet = name == "discord-muted";
             let guest = |id: &str, name: &str, mute| Guest { person: Person { id: id.into(), name: name.into(), face: String::new() }, voice: Voice { mute, deaf: mute && id == "4" } };

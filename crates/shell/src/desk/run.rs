@@ -13,7 +13,7 @@ use smooth_compose::{Bitmap, Gfx, GlassStyle, Shape};
 use smooth_core::color::Color;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::store;
-use smooth_platform::{admin, audio, clipboard, clock, knobs, net, pair, power, printers, screens, space, taskbar, themes, updates, util, wallpaper};
+use smooth_platform::{admin, audio, chimes, clipboard, clock, gear, knobs, net, pair, power, printers, screens, space, taskbar, themes, updates, util, wallpaper};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -36,6 +36,8 @@ enum Tick {
     /// Look again for networks and devices.
     Rescan,
     Stats,
+    /// The same for what plays and listens.
+    Gear,
     /// See what became of a change, once Windows is done telling everybody.
     Look,
     /// The mixed colour, once nobody moves it any more.
@@ -103,6 +105,8 @@ struct App {
     timers: Vec<(Tick, Instant)>,
     /// How often colours were changed from here.
     changes: u32,
+    /// What is being measured: what plays, what listens, and whether the microphone is open for it.
+    meters: Option<(String, String, bool)>,
     /// Show the chosen row when it has been painted.
     see: bool,
     dirty: bool,
@@ -324,6 +328,7 @@ impl App {
             grab: Grab::None,
             timers: vec![],
             changes: 0,
+            meters: None,
             see: false,
             dirty: true,
             quit: false,
@@ -668,12 +673,34 @@ impl App {
                     st.desk.mics = m;
                 }
             }
+            News::Gear(g, r) => {
+                (st.desk.gear, st.desk.routes) = (*g, r);
+                // Unplugged for good while somebody was looking at it.
+                if st.desk.device.as_ref().is_some_and(|id| st.desk.piece(id).is_none()) {
+                    st.desk.device = None;
+                }
+                for x in st.desk.routes.keys().filter(|x| !st.names.contains_key(*x)).cloned().collect::<Vec<_>>() {
+                    st.names.insert(x.clone(), util::file_stem(&x));
+                    jobs::describe(&self.link, x);
+                }
+                self.measure();
+            }
+            News::Detail(d) => {
+                if !matches!(self.grab, Grab::Slide(Slide::Piece | Slide::Side(_) | Slide::Gain(_), ..)) {
+                    st.desk.detail = d.map(|d| *d);
+                }
+            }
+            News::Chimes(c) => st.desk.chimes = Some(*c),
+            News::Meters(v) => st.desk.meters = v,
             News::Hotspot(h) => st.desk.hotspot = h,
             News::Pair(h) => self.heard(h),
             News::Worked(t, ok) => self.worked(t, ok),
             News::Refused => {
                 self.say(tr("Windows did not allow it"));
                 self.look_again();
+                if self.room == Room::Prefs(Topic::Sound) {
+                    self.look_at_gear();
+                }
             }
         }
     }
@@ -764,6 +791,69 @@ impl App {
         self.change_screens(false, move || screens::arrange(&v));
     }
     /// Let go of a screen in the picture.
+    /// Every device for sound, and more about the one that is looked at.
+    fn look_at_gear(&self) {
+        self.ask(|| News::Gear(Box::new(gear::gear()), gear::routes()));
+        if let Some(id) = self.st.desk.device.clone() {
+            self.ask(move || News::Detail(gear::detail(&id).map(Box::new)));
+        }
+    }
+    /// Show how loud it is, for as long as somebody looks.
+    fn measure(&mut self) {
+        let hidden = unsafe { IsIconic(util::hwnd(self.win)).as_bool() };
+        let d = &self.st.desk;
+        let want = (self.room == Room::Prefs(Topic::Sound) && !hidden && self.to.is_some()).then(|| {
+            let one = d.device.as_ref().and_then(|id| d.piece(id));
+            let of = |input: bool, usual: &String| one.filter(|p| p.input == input).map_or(usual.clone(), |p| p.id.clone());
+            (of(false, &self.st.sound.device), of(true, &d.mics.device), d.testing)
+        });
+        if want == self.meters {
+            return;
+        }
+        match want.clone() {
+            Some((play, hear, open)) => {
+                let link = self.link.clone();
+                gear::watch(play, hear, open, std::sync::Arc::new(move |v| link.send(Msg::Desk(News::Meters(v)))));
+            }
+            None => gear::stop_watching(),
+        }
+        self.meters = want;
+    }
+    fn fix(&mut self, id: String, f: Fix) {
+        // The page shows it at once; Windows says later whether it is so.
+        let d = &mut self.st.desk;
+        let input = d.piece(&id).is_some_and(|p| p.input) as usize;
+        if let Some(p) = d.gear.all.iter_mut().find(|p| p.id == id) {
+            match &f {
+                Fix::Rename(n) => p.name.clone_from(n),
+                Fix::On(on) => p.there = if *on { gear::There::Ready } else { gear::There::Off },
+                _ => {}
+            }
+        }
+        match &f {
+            Fix::Use => (d.gear.usual[input], d.gear.calls[input]) = (id.clone(), id.clone()),
+            Fix::UseForCalls => d.gear.calls[input].clone_from(&id),
+            _ => {}
+        }
+        if let Some(x) = d.detail.as_mut().filter(|x| x.id == id) {
+            match &f {
+                Fix::Mute(on) => x.muted = *on,
+                Fix::Quality(q) => x.quality = *q,
+                Fix::Setup(m) => x.setup = *m,
+                Fix::FullRange(on) => x.full_range = Some(*on),
+                Fix::Alone(on) => x.alone = (*on, *on && x.alone.1),
+                Fix::AloneFirst(on) => x.alone.1 = *on,
+                Fix::Effects(on) => x.effects = Some(*on),
+                Fix::Space(s) => x.space.clone_from(s),
+                Fix::Listen(l) => x.listen = Some(l.clone()),
+                Fix::LevelsItself(on) => x.levels_itself = Some(*on),
+                _ => {}
+            }
+        }
+        self.change(move || gear::fix(&id, f));
+        self.look_at_gear();
+        self.ask(|| News::Mics(audio::mics()));
+    }
     fn drop_screen(&mut self) {
         let Some((i, dx, dy)) = self.st.desk.carry.take() else { return };
         self.dirty = true;
@@ -799,6 +889,12 @@ impl App {
             Tick::Toast => self.st.desk.toast = None,
             Tick::Sure => self.st.desk.sure = None,
             Tick::Rescan | Tick::Stats => self.demand(),
+            // Somebody plugs something in, or a program starts to play.
+            Tick::Gear => {
+                self.look_at_gear();
+                self.ask(|| News::Mics(audio::mics()));
+                self.after(Tick::Gear, 2000);
+            }
             Tick::Trial => match self.st.desk.trial {
                 Some(n) if n > 1 => {
                     self.st.desk.trial = Some(n - 1);
@@ -836,6 +932,14 @@ impl App {
         self.cancel(Tick::Rescan);
         self.cancel(Tick::Stats);
         let Room::Prefs(t) = self.room else { return };
+        self.cancel(Tick::Gear);
+        if t != Topic::Sound || hidden {
+            self.st.desk.testing = false;
+        }
+        if t != Topic::Sound {
+            self.st.desk.device = None;
+        }
+        self.measure();
         let Some(to) = &self.to else { return };
         let _ = to.audio.send(audio::Cmd::Watch(t == Topic::Sound && !hidden));
         if t != Topic::Bluetooth && self.st.desk.seeking {
@@ -846,7 +950,12 @@ impl App {
             return;
         }
         match t {
-            Topic::Sound => self.ask(|| News::Mics(audio::mics())),
+            Topic::Sound => {
+                self.ask(|| News::Mics(audio::mics()));
+                self.look_at_gear();
+                self.ask(|| News::Chimes(Box::new(chimes::chimes())));
+                self.after(Tick::Gear, 2000);
+            }
             Topic::Internet => {
                 let _ = to.net.send(net::Cmd::Scan);
                 self.ask(|| News::Hotspot(net::hotspot()));
@@ -1206,6 +1315,34 @@ impl App {
                 }
                 return;
             }
+            Slide::Piece | Slide::Side(_) | Slide::Gain(_) => {
+                let Some(d) = &mut self.st.desk.detail else { return };
+                let id = d.id.clone();
+                let f = match s {
+                    Slide::Side(n) => {
+                        if let Some(x) = d.sides.get_mut(*n as usize) {
+                            *x = v;
+                        }
+                        Fix::Side(*n, v)
+                    }
+                    Slide::Gain(n) => {
+                        let Some(x) = d.gains.get_mut(*n) else { return };
+                        x.now = x.from + (x.to - x.from) * v;
+                        Fix::Gain(*n, x.now)
+                    }
+                    _ => {
+                        if std::mem::replace(&mut d.muted, false) {
+                            let id = id.clone();
+                            self.change(move || gear::fix(&id, Fix::Mute(false)));
+                        }
+                        if let Some(d) = &mut self.st.desk.detail {
+                            d.volume = v;
+                        }
+                        Fix::Volume(v)
+                    }
+                };
+                return self.change(move || gear::fix(&id, f));
+            }
             Slide::Mic => {
                 let m = &mut self.st.desk.mics;
                 let muted = std::mem::replace(&mut m.muted, false);
@@ -1343,7 +1480,7 @@ impl App {
                     self.dirty = true;
                     return;
                 }
-                if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Proxy)) {
+                if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy)) {
                     return self.set_field(None);
                 }
                 if self.st.desk.find {
@@ -1354,7 +1491,7 @@ impl App {
                 self.dirty = true;
                 return;
             }
-            VK_RETURN if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Proxy)) => return self.submit(),
+            VK_RETURN if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy)) => return self.submit(),
             VK_RETURN | VK_SPACE if self.focus.is_some() => {
                 let act = self.focus.and_then(|p| self.surface.as_ref()?.page.spot(p)).map(|s| s.act.clone());
                 return act.into_iter().for_each(|a| self.act(a));
@@ -1482,6 +1619,23 @@ impl App {
                 }
                 return;
             }
+            Some(Field::Device) => {
+                let name = self.st.draft(Field::Device).trim().to_string();
+                self.set_field(None);
+                if let Some(id) = self.st.desk.device.clone().filter(|_| !name.is_empty()) {
+                    self.fix(id, Fix::Rename(name));
+                }
+                return;
+            }
+            Some(Field::Chimes) => {
+                let name = self.st.draft(Field::Chimes).trim().to_string();
+                self.set_field(None);
+                if !name.is_empty() {
+                    self.change(move || chimes::save(&name));
+                    self.ask(|| News::Chimes(Box::new(chimes::chimes())));
+                }
+                return;
+            }
             Some(Field::Proxy) => {
                 let to = self.st.draft(Field::Proxy).trim().to_string();
                 self.set_field(None);
@@ -1500,7 +1654,10 @@ impl App {
         self.dirty = true;
         match act {
             Act::Desk(d) => self.do_it(d),
-            Act::Close => self.quit = true,
+            Act::Close => {
+                self.quit = true;
+                gear::stop_watching();
+            }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(_) => self.submit(),
             // What is asked for here is always the window of Windows.
@@ -1929,6 +2086,87 @@ impl App {
                 self.change(move || audio::listen_with(&id));
                 self.ask(|| News::Mics(audio::mics()));
             }
+            Do::Output(id) => {
+                self.st.sound.device.clone_from(&id);
+                self.fix(id, Fix::Use);
+            }
+            Do::Device(id) => {
+                self.set_field(None);
+                (self.st.desk.device, self.st.desk.testing) = (id, false);
+                self.with(|cx, s| s.page.scroll(cx, &s.what.clone(), -1e6));
+                self.look_at_gear();
+                self.measure();
+            }
+            Do::Fix(id, f) => self.fix(id, f),
+            Do::Ring(id) => {
+                let link = self.link.clone();
+                util::thread("bell", move || {
+                    if !gear::ring(&id) {
+                        link.send(Msg::Desk(News::Refused));
+                    }
+                });
+            }
+            Do::TestMic(on) => {
+                self.st.desk.testing = on;
+                self.measure();
+            }
+            Do::Route(exe, input, id) => {
+                if let Some(r) = self.st.desk.routes.get_mut(&exe) {
+                    r.to[input as usize].clone_from(&id);
+                    let pids = r.pids.clone();
+                    self.change(move || gear::send(&pids, input, &id));
+                    self.look_at_gear();
+                }
+            }
+            Do::ResetMix => {
+                self.change(gear::reset);
+                self.look_at_gear();
+                if let Some(to) = &self.to {
+                    let _ = to.audio.send(audio::Cmd::Refresh);
+                }
+            }
+            Do::InCalls(how) => {
+                if let Some(c) = &mut self.st.desk.chimes {
+                    c.in_calls = how;
+                }
+                self.change(move || chimes::set_in_calls(how));
+            }
+            Do::StartupSound(on) => {
+                if let Some(c) = &mut self.st.desk.chimes {
+                    c.startup = on;
+                }
+                self.change(move || chimes::set_startup(on));
+            }
+            Do::ChimeSet(set) => {
+                self.change(move || chimes::choose(&set));
+                self.ask(|| News::Chimes(Box::new(chimes::chimes())));
+            }
+            Do::DeleteChimes(set) => {
+                if self.sure(format!("chimes:{set}")) {
+                    self.change(move || chimes::delete(&set));
+                    self.ask(|| News::Chimes(Box::new(chimes::chimes())));
+                }
+            }
+            Do::Chime(app, key, file) => {
+                if !file.is_empty() {
+                    chimes::play(&file);
+                }
+                self.change(move || chimes::change(&app, &key, &file));
+                self.ask(|| News::Chimes(Box::new(chimes::chimes())));
+            }
+            Do::FindChime(app, key) => {
+                let link = self.link.clone();
+                util::thread("sound", move || {
+                    let Some(file) = crate::pick::sound() else { return };
+                    link.send(Msg::Desk(if chimes::change(&app, &key, &file) { News::Chimes(Box::new(chimes::chimes())) } else { News::Refused }));
+                });
+            }
+            Do::PlayChime(file) => {
+                chimes::play(&file);
+            }
+            Do::Driver(instance) => {
+                util::run(&super::system32("rundll32.exe"), &format!("devmgr.dll,DeviceProperties_RunDLL /DeviceID \"{instance}\""), false);
+            }
             Do::MuteMic(on) => {
                 self.st.desk.mics.muted = on;
                 self.change(move || audio::mute_mic(on));
@@ -1943,7 +2181,13 @@ impl App {
                 });
             }
             Do::Write(field) => {
-                let now = if field == Field::Proxy { f.proxy.clone() } else { f.about.name.clone() };
+                let d = &self.st.desk;
+                let now = match field {
+                    Field::Proxy => d.facts.proxy.clone(),
+                    Field::Device => d.device.as_ref().and_then(|id| d.piece(id)).map(|p| p.name.clone()).unwrap_or_default(),
+                    Field::Chimes => String::new(),
+                    _ => d.facts.about.name.clone(),
+                };
                 self.st.drafts.insert(field, TextBox::new(&now));
                 self.set_field(Some(field));
             }

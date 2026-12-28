@@ -167,6 +167,16 @@ pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
         (n != 0).then_some(Pixels { w: w as u32, h: h as u32, bgra })
     }
 }
+/// Pixels of a picture the shell has made. Its icons come with colours as they are, its previews with colours that are already
+/// weakened by their transparency, and nothing tells which. Only the first kind has colours stronger than that allows. Taken for
+/// the second kind, their soft edges would be bright and hard.
+pub fn from_shell(b: HBITMAP) -> Option<Pixels> {
+    let mut p = from_hbitmap(b)?;
+    if p.bgra.as_chunks::<4>().0.iter().any(|q| q[0].max(q[1]).max(q[2]) > q[3]) {
+        premultiply(&mut p);
+    }
+    Some(p)
+}
 fn premultiply(p: &mut Pixels) {
     for q in p.bgra.as_chunks_mut::<4>().0 {
         let a = q[3] as u32;

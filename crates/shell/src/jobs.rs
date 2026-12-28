@@ -16,7 +16,7 @@ use smooth_platform::Post;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -57,6 +57,7 @@ pub enum Msg {
     Sports(Scores),
     /// From which conversation, and what is new.
     Discord(u64, crate::discord::Said),
+    Streaming(bool),
     /// What was searched for, and the teams that go by it.
     Teams(String, Vec<Team>),
     Events(Vec<Event>),
@@ -116,24 +117,69 @@ impl Link {
     }
 }
 
-/// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+/// What waits for the threads that do it. Whatever was asked for last comes first: it is what somebody is looking at.
+struct Stack<T> {
+    left: Mutex<(Vec<T>, bool)>,
+    wake: Condvar,
+}
+impl<T> Stack<T> {
+    fn new() -> Arc<Stack<T>> {
+        Arc::new(Stack { left: Mutex::new((vec![], false)), wake: Condvar::new() })
+    }
+    fn put(&self, x: T) {
+        self.left.lock().unwrap_or_else(PoisonError::into_inner).0.push(x);
+        self.wake.notify_one();
+    }
+    /// Waits for the next one. Nothing once it is all over.
+    fn take(&self) -> Option<T> {
+        let mut l = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if l.1 {
+                return None;
+            }
+            if let Some(x) = l.0.pop() {
+                return Some(x);
+            }
+            l = self.wake.wait(l).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+    fn end(&self) {
+        self.left.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
+        self.wake.notify_all();
+    }
+}
+
+type Wanted = Stack<(String, Option<isize>)>;
+/// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads. What comes from the internet or from
+/// a file has threads of its own: a slow network or a disk that is asleep would hold up the icons of all apps.
+pub struct Loader {
+    apps: Arc<Wanted>,
+    slow: Arc<Wanted>,
+}
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<(String, Option<isize>)>();
-        let rx = Arc::new(Mutex::new(rx));
-        for _ in 0..4 {
-            let (rx, link) = (rx.clone(), link.clone());
-            thread("pictures", move || loop {
-                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
-                let p = crate::icons::load(&key, window);
-                link.send(Msg::Icon(key, p));
-            });
+        let l = Loader { apps: Stack::new(), slow: Stack::new() };
+        for (stack, n) in [(&l.apps, 4), (&l.slow, 3)] {
+            for _ in 0..n {
+                let (stack, link) = (stack.clone(), link.clone());
+                thread("pictures", move || {
+                    while let Some((key, window)) = stack.take() {
+                        let p = crate::icons::load(&key, window);
+                        link.send(Msg::Icon(key, p));
+                    }
+                });
+            }
         }
-        Loader(tx)
+        l
     }
     pub fn load(&self, key: String, window: Option<isize>) {
-        let _ = self.0.send((key, window));
+        if crate::icons::slow(&key) { &self.slow } else { &self.apps }.put((key, window));
+    }
+}
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.apps.end();
+        self.slow.end();
     }
 }
 
@@ -641,4 +687,24 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_last_one_asked_for_comes_first() {
+        let s = Stack::new();
+        (1..=3).for_each(|n| s.put(n));
+        assert_eq!([s.take(), s.take()], [Some(3), Some(2)]);
+        s.put(4);
+        assert_eq!([s.take(), s.take()], [Some(4), Some(1)]);
+        // Whoever waits is let go at the end.
+        let t = std::thread::spawn({
+            let s = s.clone();
+            move || s.take()
+        });
+        s.end();
+        assert_eq!(t.join().unwrap(), None);
+    }
 }

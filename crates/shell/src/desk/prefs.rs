@@ -37,14 +37,14 @@ fn topic(t: Topic) -> (char, &'static str) {
 fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
     match t {
         Topic::Look => vec![(g::LOCK, tr("Lock screen"), "ms-settings:lockscreen"), (g::TEXT, tr("Fonts"), "run:control.exe fonts")],
-        Topic::Themes => vec![(super::glyph::POINTER, tr("Mouse pointer"), "run:control.exe main.cpl,,1"), (g::SPEAKER, tr("System sounds"), "run:control.exe mmsys.cpl,,2")],
+        Topic::Themes => vec![(super::glyph::POINTER, tr("Mouse pointer"), "run:control.exe main.cpl,,1"), (g::SPEAKER, tr("System sounds"), "own:sound")],
         Topic::Display => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
         Topic::System => vec![(g::SHIELD, tr("Windows Security"), "windowsdefender:"), (g::REFRESH, tr("Recovery"), "ms-settings:recovery")],
         Topic::Updates => vec![(g::SETTINGS, tr("Advanced options"), "ms-settings:windowsupdate-options"), (g::SHIELD, tr("Windows Security"), "windowsdefender:")],
         Topic::Storage => vec![(g::DELETE, tr("Disk Cleanup"), "run:cleanmgr.exe"), (g::SPEED, tr("Optimize drives"), "run:dfrgui.exe")],
         Topic::Bluetooth => vec![(g::CAMERA, tr("Cameras"), "ms-settings:camera"), (super::glyph::MOUSE, tr("Mouse"), "run:control.exe main.cpl")],
         Topic::Internet => vec![(g::SHIELD, tr("VPN"), "ms-settings:network-vpn"), (g::ETHERNET, tr("Network adapters"), "run:control.exe ncpa.cpl")],
-        Topic::Sound => vec![(g::SPEAKER, tr("Sound devices"), "run:control.exe mmsys.cpl")],
+        Topic::Sound => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot"), (g::SPEAKER, tr("Sound devices"), "run:control.exe mmsys.cpl")],
         Topic::Apps => vec![(g::CHECK, tr("Default apps"), "ms-settings:defaultapps"), (g::ADD, tr("Optional features"), "run:optionalfeatures.exe")],
         Topic::Account => vec![
             (g::PERSON, tr("Accounts"), "ms-settings:yourinfo"),
@@ -70,6 +70,9 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
 }
 /// Where such a page is: in Windows' settings, or one of its older windows.
 fn page(to: &'static str) -> Act {
+    if let Some(t) = to.strip_prefix("own:").and_then(Topic::from_word) {
+        return Act::Desk(Do::Go(t));
+    }
     to.strip_prefix("run:").map_or_else(|| Act::Url(to.into()), |p| Act::Desk(Do::Panel(p)))
 }
 /// What is on our own pages, for the search.
@@ -105,7 +108,23 @@ fn here(t: Topic) -> Vec<&'static str> {
             tr("Printers and scanners"),
         ],
         Topic::Internet => vec![tr("Wi-Fi"), tr("Flight mode"), tr("Mobile hotspot"), tr("Proxy")],
-        Topic::Sound => vec![tr("Volume"), tr("Play through"), tr("Microphone"), tr("Volume mixer"), tr("Mono sound")],
+        Topic::Sound => vec![
+            tr("Volume"),
+            tr("Output"),
+            tr("Input"),
+            tr("Microphone"),
+            tr("Volume mixer"),
+            tr("Other sounds during a call"),
+            tr("Mono sound"),
+            tr("Quality"),
+            tr("Balance"),
+            tr("Spatial sound"),
+            tr("Audio enhancements"),
+            tr("Listen to this device"),
+            tr("Speaker setup"),
+            tr("Sound scheme"),
+            tr("Play the startup sound"),
+        ],
         Topic::Apps => vec![tr("Installed apps"), tr("Startup apps"), tr("Uninstall"), tr("Start with Windows")],
         Topic::Account => vec![tr("Lock"), tr("Sign out")],
         Topic::Privacy => vec![tr("Location"), tr("Camera"), tr("Personalized ads in apps"), tr("What apps may use")],
@@ -191,6 +210,13 @@ impl List<'_, '_, '_> {
         self.y += h;
         (!self.dry).then_some(r)
     }
+    pub fn gap(&mut self, h: f32) {
+        self.y += h;
+    }
+    /// The line that was just drawn, for something at its end.
+    pub fn over(&mut self, h: f32) -> Option<Rect> {
+        (!self.dry).then(|| rect(AIR, self.y - h, self.w, h))
+    }
     pub fn section(&mut self, s: &str) {
         self.y += if self.y > 0.0 { 12.0 } else { 4.0 };
         if let Some(r) = self.take(30.0) {
@@ -234,11 +260,15 @@ impl List<'_, '_, '_> {
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
     pub fn slider(&mut self, gl: char, title: &str, v: f32, s: Slide) {
+        self.slider_of(gl, title, v, &percent((v * 100.0).round() as u32), s);
+    }
+    /// With what it is now in words of its own.
+    pub fn slider_of(&mut self, gl: char, title: &str, v: f32, now: &str, s: Slide) {
         let w = self.w * 0.42;
         if let Some(r) = self.row(IconRef::Glyph(gl), title, "", w + 50.0) {
             self.ui.slider(rect(r.right() - w, r.cy() - 13.0, w, 26.0), v, None, title, s);
             let c = self.ui.c;
-            self.ui.right(&percent((v * 100.0).round() as u32), rect(r.right() - w - 58.0, r.y, 46.0, r.h), 12.5, 400, c.dim);
+            self.ui.right(now, rect(r.right() - w - 58.0, r.y, 46.0, r.h), 12.5, 400, c.dim);
         }
     }
     pub fn button(&mut self, i: IconRef, title: &str, sub: &str, label: &str, kind: Kind, act: Act) {
@@ -274,9 +304,12 @@ impl List<'_, '_, '_> {
     /// What it is now; pressed, what else it could be.
     pub fn choose(&mut self, key: &str, gl: char, title: &str, sub: &str, now: &str, items: &[Pick]) {
         // With nothing to choose from it only says so.
-        if !self.fold(key, gl, title, sub, now, items.len() > 1) {
-            return;
+        if self.fold(key, gl, title, sub, now, items.len() > 1) {
+            self.chips(title, items);
         }
+    }
+    /// All of them at once, as many in a line as fit.
+    pub fn chips(&mut self, title: &str, items: &[Pick]) {
         let gap = 7.0;
         let room = self.w - 31.0;
         let most = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max).ceil() + 24.0;
@@ -296,7 +329,7 @@ impl List<'_, '_, '_> {
         self.y += 5.0;
     }
     /// The row is the button.
-    fn whole(&mut self, gl: char, title: &str, act: Act) {
+    pub fn whole(&mut self, gl: char, title: &str, act: Act) {
         if let Some(r) = self.row(IconRef::Glyph(gl), title, "", 0.0) {
             self.ui.spot(r.inset(-10.0, 1.0), title, 11.0, act);
         }
@@ -436,33 +469,7 @@ fn rows(l: &mut List, t: Topic) {
             internet(l);
             pages::network(l);
         }
-        Topic::Sound => {
-            let s = &st.sound;
-            if s.devices.is_empty() {
-                l.note(tr("No output"));
-            } else {
-                l.slider(if s.muted { g::MUTE } else { g::VOLUME[3] }, tr("Volume"), if s.muted { 0.0 } else { s.volume }, Slide::Volume);
-                l.switch(g::MUTE, tr("Mute"), "", s.muted, Act::Mute);
-                l.section(tr("Play through"));
-                for d in &s.devices {
-                    l.one_of(if d.headphones { g::HEADPHONES } else { g::SPEAKER }, &d.name, "", d.id == s.device, Act::Output(d.id.clone()));
-                }
-            }
-            pages::mono(l);
-            if !s.sessions.is_empty() {
-                l.section(tr("Volume mixer"));
-                for x in &s.sessions {
-                    let (i, name) = if x.exe.is_empty() { (gl(g::SPEAKER), tr("System sounds").to_string()) } else { (IconRef::App(x.exe.clone()), st.app_name(&x.exe)) };
-                    let w = l.w * 0.42;
-                    if let Some(r) = l.row(i, &name, "", w + 50.0) {
-                        l.ui.slider(rect(r.right() - w, r.cy() - 13.0, w, 26.0), if x.muted { 0.0 } else { x.volume }, None, &name, Slide::App(x.exe.clone()));
-                        let b = rect(r.right() - w - 44.0, r.cy() - 16.0, 32.0, 32.0);
-                        l.ui.icon_button(b, if x.muted { g::MUTE } else { g::VOLUME[3] }, if x.muted { tr("Unmute") } else { tr("Mute") }, Act::MuteApp(x.exe.clone(), !x.muted)).detail = name;
-                    }
-                }
-            }
-            pages::mics(l);
-        }
+        Topic::Sound => sound::page(l),
         Topic::Apps => apps(l),
         Topic::Account => {
             if let Some(r) = l.take(84.0) {
@@ -744,4 +751,5 @@ pub fn demo_prefs(st: &mut State) {
     display::demo(st);
     themes::demo(st);
     pages::demo(st);
+    sound::demo(st);
 }

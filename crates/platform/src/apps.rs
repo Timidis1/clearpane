@@ -244,7 +244,7 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         }
         let f: IShellItemImageFactory = it.cast().ok()?;
         let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY).ok()?;
-        let p = image::from_hbitmap(b);
+        let p = image::from_shell(b);
         let _ = DeleteObject(b.into());
         p.map(image::trim)
     }
@@ -276,7 +276,7 @@ pub fn preview(path: &str, px: i32) -> Option<Pixels> {
     unsafe {
         let f: IShellItemImageFactory = item(path).ok()?.cast().ok()?;
         let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT).ok()?;
-        let p = image::from_hbitmap(b);
+        let p = image::from_shell(b);
         let _ = DeleteObject(b.into());
         p
     }

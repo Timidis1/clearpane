@@ -351,7 +351,7 @@ pub(super) fn network(l: &mut List) {
 /// Something with a text of its own, which can be changed.
 pub(super) fn typed(l: &mut List, icon: char, name: &str, now: &str, field: Field) {
     if l.ui.st.field != Some(field) {
-        return l.button(gl(icon), name, now, tr("Change"), Kind::Normal, set(Do::Write(field)));
+        return l.button(gl(icon), name, now, if field == Field::Chimes { tr("Save") } else { tr("Change") }, Kind::Normal, set(Do::Write(field)));
     }
     let bw = l.ui.p.measure(tr("Save"), 13.0, 600).ceil() + 30.0;
     let fw = l.w * 0.4;
@@ -364,19 +364,6 @@ pub(super) fn typed(l: &mut List, icon: char, name: &str, now: &str, field: Fiel
 pub(super) fn mono(l: &mut List) {
     l.knob(g::HEADPHONES, Knob::Mono, tr("Mono sound"), tr("Takes effect after a restart"));
 }
-pub(super) fn mics(l: &mut List) {
-    let m = &l.ui.st.desk.mics;
-    l.section(tr("Microphone"));
-    if m.all.is_empty() {
-        return l.note(tr("No microphone"));
-    }
-    l.slider(g::MIC, tr("Volume"), if m.muted { 0.0 } else { m.volume }, Slide::Mic);
-    l.switch(g::MUTE, tr("Mute"), "", m.muted, set(Do::MuteMic(!m.muted)));
-    for d in &m.all {
-        l.one_of(if d.headphones { g::HEADPHONES } else { g::MIC }, &d.name, "", d.id == m.device, set(Do::Mic(d.id.clone())));
-    }
-}
-
 pub(super) fn seeing(l: &mut List) {
     let f = &l.ui.st.desk.facts;
     l.switch(g::SUN, tr("High contrast"), "", f.contrast, set(Do::Contrast(!f.contrast)));

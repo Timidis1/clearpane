@@ -42,18 +42,27 @@ pub fn windows() -> Vec<isize> {
     all
 }
 
-/// What the button that shares the screen is called, and the same one while it does. In other languages it is not found.
+/// The button that shares the screen, in every language.
+const STREAM: &str = "rtc-stream";
+/// What it was called before it had that mark, and the same one while it shares.
 const SHARE: [&str; 2] = ["Share Your Screen", "Stop Streaming"];
 /// Brings the channel up in Discord and presses its button there. Other programs cannot ask for it over the pipe. Discord then asks
 /// what to share. Without the button the channel is at least in front. Takes seconds, so not for the thread of the interface.
 pub fn share(link: &str) -> bool {
+    let Ok(r) = Reader::new() else {
+        crate::util::open(link);
+        return false;
+    };
+    // To stop there is nothing to choose, so Discord can stay where it is.
+    if windows().into_iter().any(|h| r.shares(h).is_ok_and(|on| on) && r.press(h).is_ok()) {
+        return true;
+    }
     crate::util::open(link);
-    let Ok(r) = Reader::new() else { return false };
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
         // The channel has to open first, and Discord only describes its window from the first question on.
         std::thread::sleep(Duration::from_millis(250));
-        if let Some(h) = windows().into_iter().find(|h| r.press(*h, &SHARE).is_ok()) {
+        if let Some(h) = windows().into_iter().find(|h| r.press(*h).is_ok()) {
             crate::wins::activate(h);
             return true;
         }
@@ -64,12 +73,20 @@ pub fn share(link: &str) -> bool {
     false
 }
 
+/// Is the screen being shared right now? Only that button in Discord's window says so: other programs are not told. `None` if it
+/// is nowhere to be seen.
+pub fn streaming() -> Option<bool> {
+    let r = Reader::new().ok()?;
+    windows().into_iter().find_map(|h| r.shares(h).ok())
+}
+
 pub struct Reader {
     ui: IUIAutomation,
     walker: IUIAutomationTreeWalker,
     any: IUIAutomationCondition,
     title: IUIAutomationCondition,
     row: IUIAutomationCondition,
+    stream: IUIAutomationCondition,
     /// What to fetch along with each part, so that not every name is a question of its own.
     names: IUIAutomationCacheRequest,
 }
@@ -86,18 +103,40 @@ impl Reader {
             let names = ui.CreateCacheRequest()?;
             names.AddProperty(UIA_NamePropertyId)?;
             names.AddProperty(UIA_ControlTypePropertyId)?;
-            Ok(Reader { walker: ui.RawViewWalker()?, any: ui.CreateTrueCondition()?, title: id(say::TITLE)?, row: id(say::ROW)?, names, ui })
+            Ok(Reader { walker: ui.RawViewWalker()?, any: ui.CreateTrueCondition()?, title: id(say::TITLE)?, row: id(say::ROW)?, stream: id(STREAM)?, names, ui })
         }
     }
-    fn press(&self, window: isize, names: &[&str]) -> Result<()> {
+    fn press(&self, window: isize) -> Result<()> {
+        let b = self.button(window)?;
+        unsafe {
+            match b.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                Ok(t) => t.Toggle(),
+                Err(_) => b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke(),
+            }
+        }
+    }
+    fn shares(&self, window: isize) -> Result<bool> {
+        let b = self.button(window)?;
+        unsafe {
+            match b.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                Ok(t) => Ok(t.CurrentToggleState()? == ToggleState_On),
+                Err(_) => Ok(b.CurrentName()? == SHARE[1]),
+            }
+        }
+    }
+    /// The one that shares the screen.
+    fn button(&self, window: isize) -> Result<IUIAutomationElement> {
         unsafe {
             let root = self.ui.ElementFromHandle(hwnd(window))?;
+            if let Ok(b) = root.FindFirst(TreeScope_Descendants, &self.stream) {
+                return Ok(b);
+            }
             let button = self.ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?;
             let all = root.FindAllBuildCache(TreeScope_Descendants, &button, &self.names)?;
             for i in 0..all.Length()? {
                 let b = all.GetElement(i)?;
-                if names.contains(&b.CachedName()?.to_string().as_str()) {
-                    return b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke();
+                if SHARE.contains(&b.CachedName()?.to_string().as_str()) {
+                    return Ok(b);
                 }
             }
         }
@@ -168,7 +207,18 @@ mod tests {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         let r = Reader::new().unwrap();
-        assert!(windows().into_iter().any(|h| r.press(h, &SHARE[..1]).is_ok()));
+        assert!(windows().into_iter().any(|h| r.press(h).is_ok()));
+    }
+    #[test]
+    #[ignore = "reads the real window of Discord, run while in a voice channel"]
+    fn tells_whether_the_screen_is_shared() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            println!("sharing: {:?}, {:?}", streaming(), t.elapsed());
+        }
     }
     #[test]
     #[ignore = "reads the real window of Discord, run while in a voice channel"]

@@ -19,6 +19,12 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 ### Fixed
 
 - Settings, Task Manager and File Explorer were in Start and in the search twice.
+- After an update the old version is removed even if one of its windows was still open.
+- Icons in the file explorer have smooth edges.
+- A right click on a drive has *More options*, such as formatting it.
+- Sound has a page of its own that can do everything the old sound window of Windows does: names, balance, quality, speaker setup, spatial sound, enhancements, listening to a microphone, a device for each app and for calls, and the sounds of Windows itself.
+- *Stream* in the Discord panel is coloured while you stream, and a second click stops it. It works in every language of Discord.
+- The icons of apps in the search no longer wait for pictures from the internet or from a slow disk.
 
 ## 0.3.0
 

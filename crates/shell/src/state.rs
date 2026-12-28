@@ -160,6 +160,8 @@ pub struct Discord {
     /// The numbers of those who talk right now.
     pub speaking: Vec<String>,
     pub joined: Option<Joined>,
+    /// My screen is being shared.
+    pub streaming: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -193,6 +195,9 @@ pub enum Field {
     Desk,
     /// A new name for the computer.
     Computer,
+    /// Another name for a device, and one for a set of sounds.
+    Device,
+    Chimes,
     Proxy,
 }
 
@@ -213,6 +218,10 @@ pub enum Slide {
     /// How fast a held key repeats.
     Repeat,
     Mic,
+    /// The device that is looked at, one of its speakers, and what its driver adds.
+    Piece,
+    Side(u32),
+    Gain(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
