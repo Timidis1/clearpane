@@ -1,4 +1,4 @@
-//! What pops up on its own instead of in the pill: a notification or a new song.
+//! What pops up on its own instead of in the pill: a notification, a new song or somebody who has joined the voice channel.
 use super::bar::music_color;
 use super::home::player_target;
 use crate::state::*;
@@ -15,7 +15,15 @@ pub fn name(st: &State, n: &Popup) -> String {
     match n {
         Popup::Note(t) => format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
         Popup::Song => st.track.as_ref().map_or(String::new(), |t| format!("{} – {}", t.title, t.artist)),
+        Popup::Join(p) => {
+            let (who, place) = super::discord::words(st, p);
+            format!("{who}. {place}")
+        }
     }
+}
+/// Whether it says how many wait behind it. Side by side they can be counted.
+fn in_front(st: &State, key: u16) -> bool {
+    !st.fanned() && st.cards.front().is_some_and(|c| c.key == key)
 }
 /// Behind another one there is nothing to read.
 pub fn seen(st: &State, key: u16) -> Option<&Popup> {
@@ -52,6 +60,17 @@ pub fn lines(ui: &mut Ui, r: Rect, title: &str, sub: &str, moves: bool) {
         ui.text(sub, b, 12.5, 400, c.dim);
     }
 }
+/// The same for a notification. The number after its title stays, however long that is.
+pub fn note(ui: &mut Ui, r: Rect, title: &str, sub: &str, more: &str) {
+    if more.is_empty() {
+        return lines(ui, r, title, sub, false);
+    }
+    let w = ui.p.measure(more, 13.5, 600).ceil() + 1.0;
+    let t = (ui.p.measure(title, 13.5, 600).ceil() + 1.0).min(r.w - w);
+    ui.text(title, rect(r.x, 11.0, t, 20.0), 13.5, 600, ui.c.text);
+    ui.text(more, rect(r.x + t, 11.0, w, 20.0), 13.5, 600, ui.c.text);
+    ui.text(sub, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, ui.c.dim);
+}
 /// Title and text of a notification. One without a title goes by its program.
 pub fn words(n: &Note) -> (&str, String) {
     let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " · ") };
@@ -73,7 +92,8 @@ pub fn draw(ui: &mut Ui, key: u16) {
         Popup::Note(t) => {
             face(ui, &t.note, picture);
             let (title, body) = words(&t.note);
-            lines(ui, a, title, &body, false);
+            let more = if in_front(st, key) { st.waiting() } else { String::new() };
+            note(ui, a, title, &body, &more);
         }
         Popup::Song => {
             let Some(t) = &st.track else { return };
@@ -82,6 +102,11 @@ pub fn draw(ui: &mut Ui, key: u16) {
             a.cut_right(12.0);
             ui.out.wave = Some((wave.center(26.0, 20.0), music_color(st)));
             lines(ui, a, &t.title, &t.artist, true);
+        }
+        Popup::Join(p) => {
+            super::discord::picture(ui, &p.face, &p.name, picture, 21.0);
+            let (who, place) = super::discord::words(st, p);
+            lines(ui, a, &who, &place, false);
         }
     }
     ui.icon_button(cross, g::CLOSE, tr("Dismiss"), Act::CardDismiss(key));

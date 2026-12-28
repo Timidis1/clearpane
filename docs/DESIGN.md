@@ -256,15 +256,15 @@ If something does not answer, the wait doubles up to half an hour. The logos are
 
 ## Voice channels
 
-Discord tells other programs about voice channels only if it has approved them. So `platform/voice.rs` reads its window the way a screen reader does, through UI
+Discord tells other programs about voice channels only if it has approved them. For everybody else `platform/voice.rs` reads its window the way a screen reader does, through UI
 Automation, and `core/voice.rs` makes sense of it. Nothing is clicked, kept or sent. The channel stands at the bottom left whatever Discord shows; who is in it only
 stands in the list of channels of that server, so joins go unnoticed while another one is on show, and whoever is there on the way back is not announced.
 Only what is the same in every language is relied on. A new version of Discord can still break it, and then there is no island.
 Discord does not say when something changes, so this looks: every second while Discord is running, else every 3 seconds, and only while the island is wanted.
 Discord's terms forbid scraping its services and do not say whether that includes reading one's own window.
 
-The other way is ready for when there is an approved application, with pictures and without looking. It is used as soon as `APP` in `core/discord.rs`, or `app` under
-`[discord]` in the settings file, has its number.
+The other way comes first, with pictures and without looking: `go` in `shell/discord.rs` tries it once somebody has said yes to it, and reads the window if Discord
+does not let us in. The number of our application is `APP` in `core/discord.rs`.
 
 The Discord app has a pipe for other programs, `\\.\pipe\discord-ipc-0`, whose messages [Discord documents](https://docs.discord.com/developers/topics/rpc).
 `platform/discord.rs` carries them, `core/discord.rs` knows what they mean, and `shell/discord.rs` holds the conversation on a thread of its own, which

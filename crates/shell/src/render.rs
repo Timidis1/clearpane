@@ -108,6 +108,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.drafts.insert(Field::Desk, TextBox::new("mo"));
                 What::Desk(Room::Prefs(Topic::Look))
             } else {
+                // Only a change of the screens asks whether to keep it.
+                st.desk.trial = st.desk.trial.filter(|_| n == "display");
                 What::Desk(Room::Prefs(Topic::from_word(n)?))
             }
         }
@@ -183,10 +185,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
         }
-        "card" | "card-song" => {
+        "card" | "card-song" | "card-join" => {
             st.cfg.alerts.place = smooth_core::config::Corner::TopRight;
             let note = st.notes[0].clone();
-            let news = if name == "card" { Popup::Note(Toast { note, to: To::Sender }) } else { Popup::Song };
+            let news = match name {
+                "card" => Popup::Note(Toast { note, to: To::Sender }),
+                "card-song" => Popup::Song,
+                _ => mara(),
+            };
             What::Card(st.cards.push(news, Duration::from_secs(60), Instant::now(), |_| false))
         }
         "carried" => What::Carried(61),
@@ -247,12 +253,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Joined
         }
-        "discord-on" | "discord-app" => {
-            st.cfg.show_discord();
-            if name == "discord-app" {
-                st.cfg.discord.app = "123456789012345678".into();
+        "discord-on" | "discord-app" | "discord-card" | "discord-off" | "discord-refused" => {
+            if name != "discord-off" {
+                st.cfg.show_discord();
+            }
+            (st.discord.line, st.discord.window) = match name {
+                "discord-app" | "discord-card" => (Line::On, None),
+                "discord-refused" => (Line::Unapproved, Some(true)),
+                "discord-off" => (Line::Off, None),
+                _ => (Line::Off, Some(true)),
+            };
+            if name == "discord-card" {
+                st.cfg.discord.joins = smooth_core::config::Joins::Card;
             }
             What::Settings(Page::Discord)
+        }
+        "discord-panel" | "discord-muted" => {
+            use smooth_core::discord::{Guest, Person, Voice};
+            let quiet = name == "discord-muted";
+            let guest = |id: &str, name: &str, mute| Guest { person: Person { id: id.into(), name: name.into(), face: String::new() }, voice: Voice { mute, deaf: mute && id == "4" } };
+            st.discord.people = vec![guest("1", "Kai", quiet), guest("2", "Mara", false), guest("3", "Olek", false), guest("4", "Jun", true)];
+            st.discord.voice = Voice { mute: quiet, deaf: quiet };
+            st.discord.speaking = vec!["2".into()];
+            What::Widget(Island::Discord)
         }
         "sports-none" => {
             st.cfg.sports.teams.clear();
@@ -310,12 +333,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => {
-                        let note = st.notes[0].clone();
+                    "toast" | "toasts" | "toastlong" => {
+                        let mut note = st.notes[0].clone();
+                        if mode != "toast" {
+                            st.cards.push(Popup::Note(Toast { note: st.notes[0].clone(), to: To::Sender }), Duration::from_secs(60), Instant::now(), |_| false);
+                            note.title = if mode == "toasts" { "PowerShell" } else { "A title that goes on for much longer than there is room for it here" }.into();
+                        }
                         st.cards.push(Popup::Note(Toast { note, to: To::Sender }), Duration::from_secs(60), Instant::now(), |_| false);
                     }
                     "song" => {
                         st.cards.push(Popup::Song, Duration::from_secs(60), Instant::now(), |_| false);
+                    }
+                    "join" => {
+                        st.cards.push(mara(), Duration::from_secs(60), Instant::now(), |_| false);
                     }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
@@ -336,6 +366,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+fn mara() -> Popup {
+    Popup::Join(smooth_core::discord::Person { id: "2".into(), name: "Mara".into(), face: String::new() })
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -801,8 +835,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.cfg.sports.teams = vec![owls, foxes, gulls];
     st.discord = Discord {
         line: Line::On,
+        window: None,
         room: Some(smooth_core::discord::Room { id: "5".into(), guild: "7".into(), name: "Raid night".into(), server: "Lanterns".into(), icon: String::new(), window: 0 }),
         joined: None,
+        ..Default::default()
     };
     st
 }

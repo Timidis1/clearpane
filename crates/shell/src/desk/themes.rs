@@ -168,14 +168,23 @@ fn own(l: &mut List) {
 pub fn demo(st: &mut State) {
     use smooth_core::theme::Theme;
     use smooth_platform::themes::{Choice, Colours};
-    let one = |n, name: &str, colour, dark| Choice { n, name: name.into(), on: n == 1, looks: Some(Theme { colour: Some(colour), dark, ..Default::default() }) };
+    let paper = |file: &str| format!(r"C:\Windows\Web\Wallpaper\{file}.jpg");
+    let one = |n, name: &str, file, colour, dark| Choice { n, name: name.into(), on: n == 1, looks: Some(Theme { colour: Some(colour), dark, wallpaper: paper(file), ..Default::default() }) };
+    st.desk.facts.paper = Some(paper(r"Windows\img19"));
     st.desk.colours = Colours {
         accent: 0x0078D4,
         recent: vec![0x0078D4, 0xE3008C, 0x10893E, 0xCA5010],
         on_titles: true,
         apps_dark: st.pal.dark,
         windows_dark: st.pal.dark,
-        themes: vec![one(0, "Windows (light)", 0x0078D4, false), one(1, "Windows (dark)", 0x0078D4, true), one(2, "Glow", 0x680081, true), one(3, "Sunrise", 0x459B2C, false)],
+        themes: vec![
+            one(0, "Windows (light)", r"Windows\img0", 0x0078D4, false),
+            one(1, "Windows (dark)", r"Windows\img19", 0x0078D4, true),
+            one(2, "Glow", r"ThemeA\img20", 0x680081, true),
+            one(3, "Captured Motion", r"ThemeB\img24", 0xDA0009, true),
+            one(4, "Sunrise", r"ThemeC\img28", 0x3F9BA8, false),
+            one(5, "Flow", r"ThemeD\img32", 0x4A6A74, false),
+        ],
         ..Default::default()
     };
 }

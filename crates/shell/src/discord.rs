@@ -1,16 +1,20 @@
-//! Follows the voice channel, on a thread of its own that only runs while somebody wants the island. Without a number at Discord it
-//! looks at Discord's window; with one it has a conversation with the app.
+//! Follows the voice channel, on a thread of its own that only runs while somebody wants the island. It has a conversation with the
+//! app if Discord allows that, and else looks at Discord's window.
 use crate::jobs::{Link, Msg};
 use crate::state::Line;
 use smooth_core::discord::{self as say, Keys, News, Session};
-use smooth_platform::discord::{self as os, Pipe, Stop};
+use smooth_platform::discord::{self as os, Mouth, Pipe, Stop};
 use smooth_platform::{util, voice, web};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// How often to see whether Discord is running. It tells nobody when it starts, and looking takes a few microseconds.
 const LOOK: Duration = Duration::from_secs(20);
+
+/// What Discord says when it was called too often.
+const BUSY: i64 = 4002;
 
 /// Discord's window does not say when something changes in it. One look takes some 5 milliseconds, and 15 in a channel.
 const OPEN: Duration = Duration::from_secs(1);
@@ -21,14 +25,25 @@ const AGAIN: Duration = Duration::from_millis(250);
 
 pub enum Said {
     Line(Line),
+    /// The window is read instead. Is there one?
+    Window(bool),
     News(News),
 }
 
 /// Goes on until it is dropped.
 pub struct Talk {
     stop: Stop,
+    mouth: Arc<Mutex<Option<Mouth>>>,
     /// What an earlier one still says is not listened to.
     pub turn: u64,
+}
+impl Talk {
+    /// Say something in between.
+    pub fn say(&self, text: String) {
+        if let Some(m) = self.mouth.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            util::thread("discord-say", move || drop(m.send(say::FRAME, &text)));
+        }
+    }
 }
 impl Drop for Talk {
     fn drop(&mut self) {
@@ -61,9 +76,10 @@ pub fn start(link: &Link, app: String, ask: bool) -> Option<Talk> {
     static TURN: AtomicU64 = AtomicU64::new(0);
     let turn = TURN.fetch_add(1, SeqCst) + 1;
     let stop = Stop::new().ok()?;
-    let me = One { link: link.clone(), app, stop: stop.clone(), turn };
-    util::thread("discord", move || if me.app.is_empty() { me.watch() } else { me.run(ask) });
-    Some(Talk { stop, turn })
+    let mouth = Arc::new(Mutex::new(None));
+    let me = One { link: link.clone(), app, stop: stop.clone(), mouth: mouth.clone(), turn };
+    util::thread("discord", move || me.go(ask));
+    Some(Talk { stop, mouth, turn })
 }
 
 /// Why a conversation is over.
@@ -83,6 +99,7 @@ struct One {
     link: Link,
     app: String,
     stop: Stop,
+    mouth: Arc<Mutex<Option<Mouth>>>,
     turn: u64,
 }
 impl One {
@@ -92,38 +109,48 @@ impl One {
     fn over(&self) -> bool {
         self.stop.wait(Duration::ZERO)
     }
+    fn go(&self, ask: bool) {
+        if !self.app.is_empty() && (ask || load(&self.app).is_some()) {
+            self.run(ask);
+            // Whoever says no now keeps what was allowed before.
+            if ask && !self.over() && load(&self.app).is_some() {
+                self.run(false);
+            }
+        }
+        if !self.over() {
+            self.watch();
+        }
+    }
     fn watch(&self) {
         let Ok(reader) = voice::Reader::new() else { return };
         let mut watch = smooth_core::voice::Watch::default();
-        let mut line = Line::Off;
+        let mut open = None;
         loop {
             let windows = voice::windows();
             let seen = windows.iter().find_map(|w| reader.look(*w));
             if self.over() {
                 return;
             }
-            let now = if windows.is_empty() { Line::Away } else { Line::On };
-            if now != line {
-                line = now.clone();
-                self.tell(Said::Line(now));
+            let now = !windows.is_empty();
+            if open.replace(now) != Some(now) {
+                self.tell(Said::Window(now));
             }
             watch.see(seen).into_iter().for_each(|n| self.tell(Said::News(n)));
-            let pause = match line {
+            let pause = match now {
                 _ if watch.in_doubt() => AGAIN,
-                Line::Away => SHUT,
-                _ => OPEN,
+                false => SHUT,
+                true => OPEN,
             };
             if self.stop.wait(pause) {
                 return;
             }
         }
     }
-    fn run(&self, ask: bool) {
+    /// Only comes back when the user has to go on from here, or Discord does not let us in.
+    fn run(&self, mut ask: bool) {
         loop {
-            if !ask && load(&self.app).is_none() {
-                return self.tell(Said::Line(Line::Off));
-            }
-            let end = Pipe::open(&self.stop).map_or(End::Lost, |p| self.talk(&p, ask).err().unwrap_or(End::Lost));
+            let end = Pipe::open(&self.stop).map_or(End::Lost, |p| self.talk(&p, std::mem::take(&mut ask)).err().unwrap_or(End::Lost));
+            *self.mouth.lock().unwrap_or_else(PoisonError::into_inner) = None;
             if self.over() {
                 return;
             }
@@ -141,7 +168,11 @@ impl One {
     fn next(&self, p: &Pipe) -> Result<String, End> {
         match p.next()? {
             (say::CLOSE, text) => {
-                let v = serde_json::from_str(&text).unwrap_or_default();
+                let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                // Only two conversations can start within a minute. That is no reason to give up.
+                if v["code"] == BUSY {
+                    return Err(End::Lost);
+                }
                 Err(End::For(Line::Failed(say::message(&v))))
             }
             (_, text) => Ok(text),
@@ -164,9 +195,10 @@ impl One {
             }
         };
         let mut keys = match load(&self.app) {
+            // Pressed, so it has to be asked.
+            _ if ask => self.first(p)?,
             Some(k) if k.old(util::now()) => self.renew(k)?,
             Some(k) => k,
-            None if ask => self.first(p)?,
             None => return Err(End::For(Line::Off)),
         };
         if self.question(p, "AUTHENTICATE", &say::authenticate(&keys.access))?.is_err() {
@@ -176,6 +208,7 @@ impl One {
                 return Err(End::For(Line::Failed(e)));
             }
         }
+        *self.mouth.lock().unwrap_or_else(PoisonError::into_inner) = Some(p.mouth.clone());
         self.tell(Said::Line(Line::On));
         let mut s = Session::new(me);
         let mut out = s.start();
@@ -189,7 +222,7 @@ impl One {
         }
     }
     fn first(&self, p: &Pipe) -> Result<Keys, End> {
-        let failed = |e: String| End::For(Line::Failed(e));
+        let failed = |e: String| End::For(if say::unapproved(&e) { Line::Unapproved } else { Line::Failed(e) });
         self.tell(Said::Line(Line::Asking));
         let (secret, sum) = os::challenge().ok_or(End::Lost)?;
         let v = self.question(p, "AUTHORIZE", &say::authorize(&self.app, &sum))?.map_err(failed)?;

@@ -396,6 +396,8 @@ pub enum Joins {
     Slide,
     /// Above the island.
     Bubble,
+    /// Like a notification, and in the same place.
+    Card,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -702,7 +704,7 @@ mod tests {
         c.show_discord();
         c.show_discord();
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Discord).count(), 1);
-        for joins in [Joins::Swap, Joins::Slide, Joins::Bubble] {
+        for joins in [Joins::Swap, Joins::Slide, Joins::Bubble, Joins::Card] {
             c.discord = Discord { joins, seconds: 10, app: "123".into() };
             assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         }

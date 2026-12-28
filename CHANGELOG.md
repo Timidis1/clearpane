@@ -5,11 +5,19 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
-## Unreleased
+## 0.3.0
 
 ### New
 
+- Somebody joining your Discord voice channel can pop up as a card like notifications and songs do, in the same place:
+  *Settings → Discord → Show the name → Card*.
+- Connect Discord the official way: it asks you once, and then tells Clearpane who joins, with their picture. Discord may not allow this for
+  everybody yet. If it does not, your channel is read from its window as before.
+- Click your Discord channel on the bar to see who is there, who is talking and who is muted, and to mute, deafen or leave. *Stream* asks
+  in Discord what you want to share. If Discord is not in English, it only opens the channel there.
 - *Settings → Home panel → Only music* leaves out videos in a browser, such as YouTube and YouTube TV.
+- When more notifications wait behind the one that pops up, it says how many: *PowerShell, +1*.
+- An icon of its own: four squares of glass.
 - *Settings → Bar → Keep window previews in place* shows the windows of an app in the order they were opened, so they no longer swap places
   as you use them.
 - Pointing at the preview of a window shows the window itself for as long as you stay there, as the Windows taskbar does.
@@ -18,6 +26,11 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 ### Better
 
 - A paused song no longer stays in the pill. It still waits in the home panel.
+
+## 0.2.1
+
+### Better
+
 - Notifications of web apps such as Snapchat show the logo of the app, and those of other sites the one of Edge, instead of a letter.
 - The sports panel lists only results of today and yesterday, no longer those of the day before.
 

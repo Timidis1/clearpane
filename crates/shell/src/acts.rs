@@ -250,6 +250,11 @@ impl App {
                     Act::App(id) | Act::Launch(id) => self.show(&id),
                     other => self.act(other, at),
                 },
+                Some(Popup::Join(_)) => {
+                    if let Some(a) = crate::views::discord::open(&self.st) {
+                        self.act(a, at);
+                    }
+                }
                 None => {}
             },
             Act::CardDismiss(key) => drop(self.put_away(key)),
@@ -432,6 +437,7 @@ impl App {
                 crate::discord::forget(smooth_core::discord::app(&self.st.cfg.discord.app));
                 self.voice(false);
             }
+            Act::Call(c) => self.call(c),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {

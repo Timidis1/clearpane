@@ -129,6 +129,8 @@ pub enum Line {
     /// It is asking the user.
     Asking,
     On,
+    /// Discord has not approved us, and this user is not a tester.
+    Unapproved,
     Failed(String),
 }
 /// Whoever came into the channel just now.
@@ -136,10 +138,25 @@ pub struct Joined {
     /// The last one last.
     pub people: Vec<smooth_core::discord::Person>,
 }
+/// What to do in the voice channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InCall {
+    Mute,
+    Deafen,
+    Stream,
+    Leave,
+}
 #[derive(Default)]
 pub struct Discord {
     pub line: Line,
+    /// Its window is read, for want of a connection. Is there one?
+    pub window: Option<bool>,
     pub room: Option<smooth_core::discord::Room>,
+    /// Everybody in it, me first.
+    pub people: Vec<smooth_core::discord::Guest>,
+    pub voice: smooth_core::discord::Voice,
+    /// The numbers of those who talk right now.
+    pub speaking: Vec<String>,
     pub joined: Option<Joined>,
 }
 
@@ -289,6 +306,7 @@ pub enum Act {
     Follow(Team),
     /// Connect, or let go again.
     Discord(bool),
+    Call(InCall),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -345,12 +363,24 @@ pub enum Popup {
     Note(Toast),
     /// A new song. What it is called is with the track.
     Song,
+    /// Somebody has come into the voice channel.
+    Join(smooth_core::discord::Person),
 }
 impl Popup {
     pub fn note(&self) -> Option<&Toast> {
         match self {
             Popup::Note(t) => Some(t),
-            Popup::Song => None,
+            Popup::Song | Popup::Join(_) => None,
+        }
+    }
+    /// Is this news about what `old` told? There is one song at a time, a notification that has changed is still the same one,
+    /// and somebody who comes back is the same person.
+    pub fn replaces(&self, old: &Popup) -> bool {
+        match (self, old) {
+            (Popup::Note(a), Popup::Note(b)) => a.note.id == b.note.id && a.note.id != 0,
+            (Popup::Song, Popup::Song) => true,
+            (Popup::Join(a), Popup::Join(b)) => a.id == b.id,
+            _ => false,
         }
     }
 }
@@ -429,6 +459,7 @@ pub enum Pill {
     Volume,
     Toast,
     Song,
+    Join,
     Shot,
     Code,
     Timer,
@@ -762,6 +793,7 @@ impl State {
             match c.of {
                 Popup::Note(_) => Pill::Toast,
                 Popup::Song => Pill::Song,
+                Popup::Join(_) => Pill::Join,
             }
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
@@ -788,6 +820,13 @@ impl State {
     /// The cards lie side by side to be read, not on top of each other.
     pub fn fanned(&self) -> bool {
         self.cards.held() && self.drag.is_none()
+    }
+    /// How many more notifications wait behind the one in front, as it is written after its title.
+    pub fn waiting(&self) -> String {
+        match self.cards.iter().skip(1).filter(|c| c.of.note().is_some()).count() {
+            0 => String::new(),
+            n => format!(", +{n}"),
+        }
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
