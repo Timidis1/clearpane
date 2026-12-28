@@ -1,5 +1,6 @@
 //! What makes these windows live: one program for each, which waits, hears what happened, and shows what that changed.
 use super::tasks::Ask as TaskAsk;
+use super::tasks::Leaf;
 use super::*;
 use crate::files::frame::{self, More};
 use crate::files::{changed_at, config_file, motion, palette, strength, style};
@@ -12,8 +13,9 @@ use smooth_compose::parts::Lens;
 use smooth_compose::{Bitmap, Gfx, GlassStyle, Shape};
 use smooth_core::color::Color;
 use smooth_core::edit::{Move, TextBox};
+use smooth_core::procs::Proc;
 use smooth_core::store;
-use smooth_platform::{admin, audio, chimes, clipboard, clock, gear, knobs, net, pair, power, printers, screens, space, taskbar, themes, updates, util, wallpaper};
+use smooth_platform::{admin, audio, chimes, clipboard, clock, gear, knobs, net, pair, power, printers, program, screens, sessions, space, taskbar, themes, updates, util, wallpaper, wins};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -261,6 +263,7 @@ impl App {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let kept: store::Sizes = store::load(&kept_file());
         let first = size(room);
+        let manager = kept.manager.clone();
         let (least, kept) = match room {
             Room::Tasks => ((640.0, 420.0), kept.tasks),
             Room::Prefs(_) => ((660.0, 440.0), kept.prefs),
@@ -303,6 +306,9 @@ impl App {
         let mut st = State::new(cfg, look);
         (st.pal, st.user) = (pal, util::user_name());
         st.desk.facts.dark = win_prefs::dark();
+        st.desk.leaf = Leaf::ALL.get(manager.first).copied().unwrap_or_default();
+        st.desk.manager = manager;
+        let (pace, leaf) = (st.desk.manager.pace, st.desk.leaf);
         let (work, jobs) = channel::<Work>();
         util::thread("settings", move || jobs.into_iter().for_each(|f| f()));
         let prefs = matches!(room, Room::Prefs(_));
@@ -316,7 +322,7 @@ impl App {
         let mut a = App {
             lens: Lens::new(&gfx)?,
             loader: Loader::new(&link),
-            meter: (!prefs).then(|| super::tasks::start(&link)),
+            meter: (!prefs).then(|| super::tasks::start(&link, pace, leaf)),
             cfg_at: changed_at(),
             size: (screen.2, screen.3),
             surface: None,
@@ -353,6 +359,9 @@ impl App {
             jobs::wallpapers(&a.link);
             a.look_again();
             a.st.battery = power::battery();
+        } else {
+            a.on_top();
+            a.look_at_leaf();
         }
         early.into_iter().for_each(|m| a.message(m));
         a.demand();
@@ -362,7 +371,7 @@ impl App {
     fn keep(&self) {
         let mut k: store::Sizes = store::load(&kept_file());
         match self.room {
-            Room::Tasks => k.tasks = self.kept,
+            Room::Tasks => (k.tasks, k.manager) = (self.kept, self.st.desk.manager.clone()),
             Room::Prefs(_) => k.prefs = self.kept,
         }
         let _ = store::save(&kept_file(), &k);
@@ -477,8 +486,7 @@ impl App {
         }
         let see = std::mem::take(&mut self.see);
         if let (true, Room::Tasks, Some(on)) = (see, self.room, self.st.desk.on.clone()) {
-            let (w, _) = self.units();
-            if let Some((_, r)) = super::tasks::places(&self.st, w).into_iter().find(|p| p.0 == on) {
+            if let Some((_, r)) = self.rows().into_iter().find(|p| p.0 == on) {
                 self.with(|cx, s| s.page.see(cx, &s.what.clone(), r));
             }
         }
@@ -635,10 +643,25 @@ impl App {
         match n {
             News::Load(load, groups, titles) => super::tasks::arrive(st, *load, groups, titles),
             News::Names(v) => st.names.extend(v),
-            News::Cards(v, p) => (st.desk.cards, st.desk.processor) = (v, p),
-            News::Ended(name, how) => match how {
-                win_tasks::End::Done => {}
-                win_tasks::End::Refused => self.say(&format!("{}: {name}", tr("Windows did not allow it"))),
+            News::Machine(m) => st.desk.machine = *m,
+            News::Owners(who, sessions) => {
+                let first = st.desk.owners.is_empty();
+                (st.desk.owners, st.desk.sessions) = (who, sessions);
+                // Whoever is alone wants to see what runs.
+                if let ([one], true) = (&st.desk.sessions[..], first) {
+                    let key = format!("session:{}", one.id);
+                    st.desk.open.insert(key);
+                }
+            }
+            News::Services(v) => st.desk.services = v,
+            News::Used(v) => st.desk.used = Some(v),
+            News::Makers(v) => st.desk.makers = v,
+            News::About(a) => st.desk.about = Some(*a),
+            News::Tell(s) => self.say(&s),
+            News::Changed(name, who, c, how) => match how {
+                win_tasks::End::Done => self.ask_meter(TaskAsk::Now),
+                // Windows asks whether we may.
+                win_tasks::End::Refused => self.as_admin(Task::Program(who, c)),
                 win_tasks::End::Needed => self.say(&tr("Windows cannot run without {}").replace("{}", &name)),
             },
             News::Facts(f) => st.desk.facts = *f,
@@ -1144,9 +1167,184 @@ impl App {
             }
         }
     }
+    /// The rows that can be chosen, and where they are in the list.
+    fn rows(&self) -> Vec<(String, Rect)> {
+        let Some(s) = &self.surface else { return vec![] };
+        let one = |p: Place| match &s.page.spot(p)?.act {
+            Act::Desk(Do::Pick(k)) => Some((k.clone(), s.page.spot(p)?.r)),
+            _ => None,
+        };
+        let mut v: Vec<(String, Rect)> = s.page.order().into_iter().filter(|p| matches!(p, Place::Body(_))).filter_map(one).collect();
+        v.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+        v
+    }
+    fn ask_meter(&self, a: TaskAsk) {
+        if let Some(m) = &self.meter {
+            let _ = m.send(a);
+        }
+    }
+    /// Only while somebody wants to know more about what is chosen.
+    fn look_closer(&self) {
+        let d = &self.st.desk;
+        let pid = d.on.as_ref().filter(|_| d.more).and_then(|k| super::tasks::main_of(&self.st, k)).map(|p| p.pid);
+        self.ask_meter(TaskAsk::About(pid));
+    }
+    /// What the open page needs beside the measurements.
+    fn look_at_leaf(&self) {
+        let l = self.st.desk.leaf;
+        self.ask_meter(TaskAsk::Leaf(l));
+        if l == Leaf::Startup {
+            self.look_again();
+            self.ask(|| News::Names(win_prefs::starters().into_iter().filter(|s| !s.exe.is_empty()).map(|s| (s.exe.clone(), wins::describe(&s.exe))).collect()));
+            self.ask(|| {
+                let v = win_prefs::starters().into_iter().filter(|s| !s.exe.is_empty());
+                News::Makers(v.map(|s| (s.exe.clone(), wins::told(&s.exe, "CompanyName").unwrap_or_default())).collect())
+            });
+        }
+    }
+    fn turn_to(&mut self, l: Leaf) {
+        let d = &mut self.st.desk;
+        (d.leaf, d.on, d.sure, d.over) = (l, None, None, None);
+        self.with(|cx, s| s.page.scroll(cx, &s.what.clone(), -1e6));
+        self.look_at_leaf();
+        self.look_closer();
+    }
+    fn on_top(&self) {
+        let on = self.st.desk.manager.on_top;
+        unsafe {
+            let _ = SetWindowPos(util::hwnd(self.win), Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+    /// The same change for all that are meant by what is chosen.
+    fn turn_chosen(&mut self, c: Change) {
+        if let Some((name, who)) = self.st.desk.on.as_ref().and_then(|k| super::tasks::meant(&self.st, k)) {
+            self.ask_meter(TaskAsk::Change(name, who, c));
+        }
+    }
+    /// What a press in the Task Manager does.
+    fn manage(&mut self, d: Do) {
+        match d {
+            Do::Big(b) => self.st.desk.big = b,
+            Do::ByCore(on) => self.st.desk.manager.by_core = on,
+            Do::CopyFacts => {
+                if let Some((b, n)) = self.st.desk.big {
+                    let mut text = super::meters::model(&self.st, b, n);
+                    super::meters::facts(&self.st, b, n).iter().for_each(|(k, v)| text += &format!("\r\n{k}: {v}"));
+                    if smooth_platform::clipboard::write(self.win, &smooth_platform::clipboard::Clip::Text(text)) {
+                        self.say(tr("Copied"));
+                    }
+                }
+            }
+            Do::Leaf(l) => self.turn_to(l),
+            Do::Order(n) => {
+                super::tasks::reorder(&mut self.st.desk, n);
+                let mut v = std::mem::take(&mut self.st.desk.groups);
+                super::tasks::sort(&self.st, &mut v);
+                self.st.desk.groups = v;
+                super::tasks::flatten(&mut self.st);
+            }
+            Do::More => {
+                self.st.desk.more ^= true;
+                self.look_closer();
+            }
+            Do::Eco(on) => self.turn_chosen(Change::Eco(on)),
+            Do::Rank(n) => self.turn_chosen(Change::Rank(n)),
+            Do::Cores(m) => self.turn_chosen(Change::Cores(m)),
+            Do::Pretend(on) => self.turn_chosen(Change::Pretend(on)),
+            Do::EndTree(pid) => {
+                if self.sure("tree".into()) {
+                    let all: Vec<&Proc> = self.st.desk.groups.iter().flat_map(|g| &g.procs).collect();
+                    let who: Who = smooth_core::procs::tree(&all, pid).into_iter().filter_map(|p| all.iter().find(|a| a.pid == p).map(|a| (a.pid, a.created))).collect();
+                    let name = all.iter().find(|a| a.pid == pid).map_or(String::new(), |a| a.image.clone());
+                    self.ask_meter(TaskAsk::Change(name, who, Change::End));
+                }
+            }
+            Do::Dump(pid) => {
+                self.say(tr("Saving…"));
+                let ours = self.st.cfg.general.replace_files;
+                self.ask(move || match program::dump(pid) {
+                    Some(f) => {
+                        if !ours || !crate::folders::open(&f) {
+                            util::reveal(&f);
+                        }
+                        News::Tell(tr("Saved as {}").replace("{}", &f))
+                    }
+                    None => News::Refused,
+                });
+            }
+            Do::Waits(pid) => self.ask(move || {
+                let (who, stuck) = program::waits_for(pid);
+                let names: Vec<String> = who.iter().map(|p| format!("{} ({p})", util::process_path(*p).map(|e| util::file_stem(&e)).unwrap_or_default())).collect();
+                News::Tell(match (names.is_empty(), stuck) {
+                    (_, true) => tr("It is stuck: it waits for something that waits for it").into(),
+                    (true, _) => tr("It does not wait for another program").into(),
+                    _ => tr("It waits for {}").replace("{}", &names.join(", ")),
+                })
+            }),
+            Do::Properties(f) => {
+                if smooth_platform::fileop::properties(&[f], self.win).is_err() {
+                    self.say(tr("That did not work"));
+                }
+            }
+            Do::Online(q) => {
+                let u = self.st.cfg.search.engine.url(&q);
+                util::thread("open", move || {
+                    util::open(&u);
+                });
+            }
+            Do::ToDetails(pid) => {
+                self.turn_to(Leaf::Details);
+                let d = &self.st.desk;
+                self.st.desk.on = d.groups.iter().find_map(|g| g.procs.iter().find(|p| p.pid == pid).map(|p| super::tasks::key_of(g, p)));
+                self.look_closer();
+                self.see = true;
+            }
+            Do::ToServices(pid) => {
+                self.turn_to(Leaf::Services);
+                self.find(true);
+                self.st.drafts.insert(Field::Desk, TextBox::new(&pid.to_string()));
+            }
+            Do::Service(name, how) => {
+                // What stops may be missed.
+                if how == Turn::Start || how == Turn::Restart || self.sure(format!("service:{name}")) {
+                    self.as_admin(Task::Service(name, how));
+                }
+            }
+            Do::Leave(id) => {
+                if self.sure("leave".into()) {
+                    self.change(move || sessions::leave(id));
+                }
+            }
+            Do::SignOut(id) => {
+                if self.sure(format!("session:{id}")) {
+                    self.change(move || sessions::sign_out(id));
+                }
+            }
+            Do::Tell => {
+                let text = self.st.draft(Field::Note).trim().to_string();
+                let to = self.st.desk.on.as_deref().and_then(|k| k.strip_prefix("session:")?.parse().ok());
+                self.set_field(None);
+                if let (Some(id), false) = (to, text.is_empty()) {
+                    self.st.drafts.remove(&Field::Note);
+                    let from = self.st.user.clone();
+                    self.ask(move || if sessions::tell(id, &from, &text) { News::Tell(tr("Sent").into()) } else { News::Refused });
+                }
+            }
+            Do::OnTop(on) => {
+                self.st.desk.manager.on_top = on;
+                self.on_top();
+            }
+            Do::Pace(p) => {
+                self.st.desk.manager.pace = p;
+                self.ask_meter(TaskAsk::Pace(p));
+            }
+            Do::First(n) => self.st.desk.manager.first = n,
+            _ => {}
+        }
+    }
     fn row_at(&self, x: f32, y: f32) -> Option<String> {
         let page = &self.surface.as_ref()?.page;
-        // The end button is not the row, but it lies in one.
+        // A button may lie in a row.
         page.order().into_iter().filter(|p| matches!(p, Place::Body(_))).find_map(|p| {
             let (s, r) = (page.spot(p)?, page.place(p)?);
             match &s.act {
@@ -1198,6 +1396,8 @@ impl App {
         if b == Button::Right {
             if let Act::Desk(Do::Pick(k)) = act {
                 self.st.desk.on = Some(k);
+                self.st.desk.more = true;
+                self.look_closer();
                 self.dirty = true;
             }
             return;
@@ -1480,7 +1680,7 @@ impl App {
                     self.dirty = true;
                     return;
                 }
-                if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy)) {
+                if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note)) {
                     return self.set_field(None);
                 }
                 if self.st.desk.find {
@@ -1491,7 +1691,7 @@ impl App {
                 self.dirty = true;
                 return;
             }
-            VK_RETURN if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy)) => return self.submit(),
+            VK_RETURN if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note)) => return self.submit(),
             VK_RETURN | VK_SPACE if self.focus.is_some() => {
                 let act = self.focus.and_then(|p| self.surface.as_ref()?.page.spot(p)).map(|s| s.act.clone());
                 return act.into_iter().for_each(|a| self.act(a));
@@ -1521,8 +1721,8 @@ impl App {
     }
     /// Up and down through what runs, and what can be done with it.
     fn row_key(&mut self, k: VIRTUAL_KEY) {
-        let (w, h) = self.units();
-        let all: Vec<String> = super::tasks::places(&self.st, w).into_iter().map(|p| p.0).collect();
+        let (_, h) = self.units();
+        let all: Vec<String> = self.rows().into_iter().map(|p| p.0).collect();
         let at = self.st.desk.on.as_ref().and_then(|on| all.iter().position(|k| k == on));
         let page = (h / 60.0) as usize;
         let last = all.len().saturating_sub(1);
@@ -1533,11 +1733,12 @@ impl App {
             VK_PRIOR => at.map_or(0, |i| i.saturating_sub(page)),
             VK_HOME => 0,
             VK_END => last,
+            VK_F5 => return self.ask_meter(TaskAsk::Now),
             VK_DELETE => return self.st.desk.on.clone().into_iter().for_each(|k| self.act(Act::Desk(Do::End(k)))),
             VK_RETURN | VK_LEFT | VK_RIGHT => {
                 let Some(on) = self.st.desk.on.clone() else { return };
                 let open = self.st.desk.open.contains(&on);
-                let many = super::tasks::find(&self.st, &on).is_some_and(|(g, one)| one.is_none() && g.procs.len() > 1);
+                let many = on.starts_with("session:") || super::tasks::find(&self.st, &on).is_some_and(|(g, one)| one.is_none() && g.procs.len() > 1);
                 if many && (k == VK_RETURN || open == (k == VK_LEFT)) {
                     self.act(Act::Desk(Do::Unfold(on)));
                 }
@@ -1547,6 +1748,7 @@ impl App {
         };
         if let Some(k) = all.get(to.min(last)) {
             self.st.desk.on = Some(k.clone());
+            self.look_closer();
             (self.see, self.dirty) = (true, true);
         }
     }
@@ -1636,6 +1838,7 @@ impl App {
                 }
                 return;
             }
+            Some(Field::Note) => return self.manage(Do::Tell),
             Some(Field::Proxy) => {
                 let to = self.st.draft(Field::Proxy).trim().to_string();
                 self.set_field(None);
@@ -1818,15 +2021,10 @@ impl App {
                 self.recolour(move || win_prefs::set_dark_for(apps, on));
             }
 
-            Do::Sort(by) => {
-                self.st.desk.by = by;
-                let mut v = std::mem::take(&mut self.st.desk.groups);
-                super::tasks::sort(&self.st, &mut v);
-                self.st.desk.groups = v;
-            }
             Do::Pick(k) => {
                 self.set_field(None);
                 self.st.desk.on = Some(k);
+                self.look_closer();
             }
             Do::Unfold(k) => {
                 if !self.st.desk.open.remove(&k) {
@@ -1921,6 +2119,7 @@ impl App {
                     }
                 }
             }
+            d if self.room == Room::Tasks => self.manage(d),
             d => self.adjust(d),
         }
     }
@@ -2218,6 +2417,7 @@ impl App {
             _ => {}
         }
         self.look_again();
+        self.ask_meter(TaskAsk::Now);
     }
     fn look_for_updates(&mut self, online: bool) {
         self.st.desk.busy = Some(Busy::Look);
@@ -2253,19 +2453,16 @@ impl App {
     fn end(&mut self, key: String) {
         use smooth_core::procs::Kind;
         let Some((g, one)) = super::tasks::find(&self.st, &key) else { return };
-        if one.is_none() && super::tasks::is_explorer(g) {
+        if one.is_none() && super::tools::is_explorer(g) {
             return crate::acts::restart_explorer();
         }
-        let pids: Vec<u32> = one.map_or_else(|| g.procs.iter().map(|p| p.pid).collect(), |p| vec![p.pid]);
-        let name = one.map_or_else(|| super::tasks::name(&self.st, g), |p| p.image.clone());
+        let Some((name, who)) = super::tasks::meant(&self.st, &key) else { return };
         // Without some of them Windows does not work as it should.
         let risky = g.kind == Kind::Windows;
-        if risky && one.is_none() && pids.len() > 1 || risky && !self.sure(key) {
+        if risky && one.is_none() && who.len() > 1 || risky && !self.sure(key) {
             return;
         }
-        if let Some(m) = &self.meter {
-            let _ = m.send(TaskAsk::End(name, pids));
-        }
+        self.ask_meter(TaskAsk::Change(name, who, Change::End));
     }
     /// The shell changes itself. If it does not run, it finds the new settings when it starts.
     fn part(&mut self, p: Part, v: u8) {

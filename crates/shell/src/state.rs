@@ -210,6 +210,8 @@ pub enum Field {
     Device,
     Chimes,
     Proxy,
+    /// A message for somebody else on this computer.
+    Note,
 }
 
 #[derive(Clone, Debug, PartialEq)]

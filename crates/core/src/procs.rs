@@ -13,6 +13,21 @@ pub struct Proc {
     /// Bytes per second, read and written.
     pub disk: f64,
     pub gpu: f32,
+    /// Bytes per second, received and sent.
+    pub net: f64,
+    pub parent: u32,
+    pub session: u32,
+    pub threads: u32,
+    pub handles: u32,
+    /// When it was started, as Windows counts. Numbers are given again to others, so this belongs to `pid`.
+    pub created: i64,
+    pub asleep: bool,
+    /// Told to go easy on the battery.
+    pub eco: bool,
+    /// One of its windows does not answer.
+    pub hung: bool,
+    /// x64, x86 or ARM64.
+    pub built: &'static str,
 }
 /// A window somebody can see: its title, and the app it says it is.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -38,6 +53,7 @@ pub struct Group {
     pub memory: u64,
     pub disk: f64,
     pub gpu: f32,
+    pub net: f64,
     pub procs: Vec<Proc>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,6 +63,7 @@ pub enum By {
     Cpu,
     Memory,
     Disk,
+    Net,
     Gpu,
 }
 
@@ -64,7 +81,7 @@ pub fn group(procs: &[Proc], shown: &HashMap<u32, Shown>, windows: &str) -> Vec<
             None => Kind::Behind,
         };
         let n = *at.entry(key.clone()).or_insert_with(|| {
-            out.push(Group { key, exe: p.exe.clone(), app: String::new(), kind, cpu: 0.0, memory: 0, disk: 0.0, gpu: 0.0, procs: vec![] });
+            out.push(Group { key, exe: p.exe.clone(), app: String::new(), kind, cpu: 0.0, memory: 0, disk: 0.0, gpu: 0.0, net: 0.0, procs: vec![] });
             out.len() - 1
         });
         let g = &mut out[n];
@@ -75,6 +92,7 @@ pub fn group(procs: &[Proc], shown: &HashMap<u32, Shown>, windows: &str) -> Vec<
         g.cpu += p.cpu;
         g.memory += p.memory;
         g.disk += p.disk;
+        g.net += p.net;
         g.gpu = (g.gpu + p.gpu).min(1.0);
         g.procs.push(p.clone());
     }
@@ -91,6 +109,7 @@ pub fn sort(v: &mut [Group], by: By, down: bool, name: impl Fn(&Group) -> String
         By::Cpu => cpu(g),
         By::Memory => g.memory >> 24,
         By::Disk => (g.disk / 1e5) as u64,
+        By::Net => (g.net / 1e4) as u64,
         By::Gpu => (g.gpu * 100.0).round() as u64,
     };
     v.sort_by(|a, b| {
@@ -98,6 +117,21 @@ pub fn sort(v: &mut [Group], by: By, down: bool, name: impl Fn(&Group) -> String
         let first = if by == By::Name { turn(names[&a.key].cmp(&names[&b.key])) } else { turn(size(a).cmp(&size(b))) };
         a.kind.cmp(&b.kind).then(first).then((b.memory >> 26).cmp(&(a.memory >> 26))).then_with(|| names[&a.key].cmp(&names[&b.key])).then_with(|| a.key.cmp(&b.key))
     });
+}
+
+/// A process and everything it has started, directly or not. The last ones come first, so that nobody starts them again.
+pub fn tree(all: &[&Proc], root: u32) -> Vec<u32> {
+    let mut out = vec![root];
+    let mut at = 0;
+    while at < out.len() {
+        let born = all.iter().find(|p| p.pid == out[at]).map_or(0, |p| p.created);
+        // The number of a parent that has ended may belong to somebody younger by now.
+        let more: Vec<u32> = all.iter().filter(|p| p.parent == out[at] && p.created >= born && !out.contains(&p.pid)).map(|p| p.pid).collect();
+        out.extend(more);
+        at += 1;
+    }
+    out.reverse();
+    out
 }
 
 #[cfg(test)]
@@ -137,6 +171,13 @@ mod tests {
         assert_eq!(order(&v), "browser.exe sync.exe registry svchost.exe");
         sort(&mut v, By::Memory, true, name);
         assert_eq!(order(&v), "browser.exe sync.exe registry svchost.exe");
+    }
+    #[test]
+    fn a_tree_has_all_that_was_started_from_it() {
+        let one = |pid, parent, created| Proc { pid, parent, created, ..Default::default() };
+        let v = [one(1, 0, 10), one(2, 1, 20), one(3, 2, 30), one(4, 1, 5), one(5, 9, 40)];
+        assert_eq!(tree(&v.iter().collect::<Vec<_>>(), 1), [3, 2, 1]);
+        assert_eq!(tree(&v.iter().collect::<Vec<_>>(), 5), [5]);
     }
     #[test]
     fn a_hair_more_does_not_move_a_row() {

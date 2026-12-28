@@ -90,6 +90,10 @@ struct Entry {
     auth: DOT11_AUTH_ALGORITHM,
     cipher: DOT11_CIPHER_ALGORITHM,
 }
+/// The Wi-Fi in use and how strong it is, 0-100.
+pub fn joined() -> Option<(String, u32)> {
+    Wlan::open()?.entries().ok()?.into_iter().find(|e| e.wifi.connected).map(|e| (e.wifi.ssid, e.wifi.signal))
+}
 struct Wlan {
     handle: HANDLE,
     interface: GUID,

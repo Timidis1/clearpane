@@ -1,6 +1,8 @@
 //! What only an administrator may change. The program starts itself once more for it, Windows asks the user, and that copy
 //! does one thing from this list and ends.
 use crate::prefs;
+use crate::program::{self, Change, Who};
+use crate::services::{self, Turn};
 use crate::util::{reg_delete, reg_set_text, reg_set_u32};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -24,6 +26,10 @@ pub enum Task {
     Rename(String),
     /// A program that starts for everybody, by its key.
     Start(String, bool),
+    /// By its name.
+    Service(String, Turn),
+    /// Programs we may not touch ourselves.
+    Program(Who, Change),
 }
 impl Task {
     fn args(&self) -> [String; 2] {
@@ -35,6 +41,25 @@ impl Task {
             Task::AutoZone(on) => two("auto-zone", (*on as u8).to_string()),
             Task::SetClock => two("set-clock", "1".into()),
             Task::Rename(n) => two("rename", n.clone()),
+            Task::Service(n, how) => {
+                let what = match how {
+                    Turn::Start => "service-start",
+                    Turn::Stop => "service-stop",
+                    Turn::Restart => "service-restart",
+                };
+                two(what, n.bytes().map(|b| format!("{b:02x}")).collect())
+            }
+            Task::Program(who, c) => {
+                let who: Vec<String> = who.iter().map(|(pid, at)| format!("{pid}.{at}")).collect();
+                let (what, v) = match c {
+                    Change::End => ("program-end", 0),
+                    Change::Rank(n) => ("program-rank", *n as u64),
+                    Change::Cores(m) => ("program-cores", *m),
+                    Change::Eco(on) => ("program-eco", *on as u64),
+                    Change::Pretend(on) => ("program-pretend", *on as u64),
+                };
+                two(what, format!("{v}:{}", who.join(",")))
+            }
             Task::Start(k, on) => two(if *on { "start" } else { "no-start" }, k.clone()),
         }
     }
@@ -49,6 +74,23 @@ impl Task {
             "set-clock" => Task::SetClock,
             "rename" => Task::Rename(value.to_string()).checked()?,
             "start" | "no-start" => Task::Start(value.to_string(), what == "start").checked()?,
+            "service-start" => Task::Service(plain(value)?, Turn::Start),
+            "service-stop" => Task::Service(plain(value)?, Turn::Stop),
+            "service-restart" => Task::Service(plain(value)?, Turn::Restart),
+            w if w.starts_with("program-") => {
+                let (v, who) = value.split_once(':')?;
+                let v: u64 = v.parse().ok()?;
+                let who = who.split(',').map(|w| w.split_once('.').and_then(|(p, a)| Some((p.parse().ok()?, a.parse().ok()?)))).collect::<Option<Who>>()?;
+                let c = match (&w[8..], v) {
+                    ("end", 0) => Change::End,
+                    ("rank", n) if n < program::RANKS.len() as u64 => Change::Rank(n as usize),
+                    ("cores", m) if m != 0 => Change::Cores(m),
+                    ("eco", 0 | 1) => Change::Eco(v == 1),
+                    ("pretend", 0 | 1) => Change::Pretend(v == 1),
+                    _ => return None,
+                };
+                Task::Program(who, c)
+            }
             _ => return None,
         })
     }
@@ -77,6 +119,9 @@ impl Task {
             }
             // Only one of those that are there already.
             Task::Start(k, on) => prefs::starters().iter().find(|s| s.shared && s.key() == *k).is_some_and(|s| prefs::let_start(s, *on)),
+            // Only one of those that are there.
+            Task::Service(n, how) => services::all().iter().any(|s| s.name == *n) && services::turn(n, *how),
+            Task::Program(who, c) => program::change(who, c),
             Task::Rename(n) => good_name(n) && unsafe { SetComputerNameExW(ComputerNamePhysicalDnsHostname, &HSTRING::from(n)) }.is_ok(),
         }
     }
@@ -105,6 +150,14 @@ impl Task {
             code == 0
         }
     }
+}
+/// Letters written as numbers, so that nothing in them can be taken for something else.
+fn plain(hex: &str) -> Option<String> {
+    let b = hex.as_bytes();
+    if b.is_empty() || !b.len().is_multiple_of(2) || !b.iter().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    String::from_utf8(b.chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap_or("0"), 16).unwrap_or(0)).collect()).ok()
 }
 /// What Windows takes as the name of a computer: letters, digits and hyphens, but not only digits.
 pub fn good_name(n: &str) -> bool {
@@ -148,6 +201,10 @@ mod tests {
             Task::SetClock,
             Task::Rename("LAKE-2".into()),
             Task::Start("52756e2f61".into(), false),
+            Task::Service("Some Service".into(), Turn::Restart),
+            Task::Program(vec![(12, 133_000_000_000_000_000), (7, 5)], Change::Rank(4)),
+            Task::Program(vec![(12, 1)], Change::Cores(u64::MAX)),
+            Task::Program(vec![(12, 1)], Change::End),
         ] {
             let [a, b] = t.args();
             assert_eq!(Task::read(&a, &b), Some(t));
@@ -163,6 +220,12 @@ mod tests {
             ("start", "a b"),
             ("no-start", "../x"),
             ("format", "c:"),
+            ("service-stop", "zz"),
+            ("service-stop", ""),
+            ("program-end", "0:"),
+            ("program-end", "0:12"),
+            ("program-rank", "6:12.1"),
+            ("program-cores", "0:12.1"),
             ("", ""),
         ] {
             assert_eq!(Task::read(a, b), None, "{a} {b}");

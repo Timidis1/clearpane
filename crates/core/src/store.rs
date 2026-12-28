@@ -46,6 +46,24 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
 pub struct Sizes {
     pub tasks: (f32, f32),
     pub prefs: (f32, f32),
+    pub manager: Manager,
+}
+/// How the Task Manager behaves.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Manager {
+    pub on_top: bool,
+    /// Milliseconds between two looks; 0 for none.
+    pub pace: u32,
+    /// The page it opens with.
+    pub first: usize,
+    /// A graph for each logical processor.
+    pub by_core: bool,
+}
+impl Default for Manager {
+    fn default() -> Self {
+        Self { on_top: false, pace: 1000, first: 0, by_core: false }
+    }
 }
 
 pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {

@@ -1,16 +1,19 @@
 //! The Task Manager and the settings of Windows, as windows of their own. Both are programs beside the shell: they
 //! draw with its views and its surface, and end when their window is closed.
 mod display;
+mod meters;
 mod pages;
 mod prefs;
 mod run;
 mod sound;
 mod tasks;
 mod themes;
+mod tools;
 
+pub use meters::Big;
 pub use prefs::demo_prefs;
 pub use run::{run, IDS};
-pub use tasks::demo_tasks;
+pub use tasks::{demo_tasks, Leaf};
 
 use crate::files::frame::TOP;
 use crate::state::*;
@@ -20,6 +23,7 @@ use smooth_core::config::{Config, Theme};
 use smooth_core::i18n::tr;
 use smooth_core::night::Night;
 use smooth_core::procs::{By, Group};
+use smooth_core::store::Manager;
 use smooth_core::{rect, Rect};
 use smooth_platform::admin::Task;
 use smooth_platform::audio::Mics;
@@ -27,10 +31,15 @@ use smooth_platform::chimes::Chimes;
 use smooth_platform::clock::Clock;
 use smooth_platform::gear::{Detail, Fix, Gear, Route};
 use smooth_platform::knobs::{Consent, Knob, Right};
+use smooth_platform::machine::Machine;
 use smooth_platform::pair::Heard;
 use smooth_platform::printers::Printer;
+use smooth_platform::program::{About, Change, Who};
+use smooth_platform::services::{Service, Turn};
+use smooth_platform::sessions::Session as Seat;
 use smooth_platform::space::Space;
 use smooth_platform::updates::Updates;
+use smooth_platform::usage::Used;
 use smooth_platform::{prefs as win_prefs, screens as win_screens, tasks as win_tasks, themes as win_themes};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -163,7 +172,32 @@ pub enum Do {
     Minimize,
     Maximize,
     Find,
-    Sort(By),
+    /// Open the big one of a part, or close it.
+    Big(Option<(Big, usize)>),
+    ByCore(bool),
+    CopyFacts,
+    Leaf(Leaf),
+    /// By which column.
+    Order(usize),
+    More,
+    Eco(bool),
+    Rank(usize),
+    Cores(u64),
+    Pretend(bool),
+    EndTree(u32),
+    Dump(u32),
+    Waits(u32),
+    Properties(String),
+    Online(String),
+    ToDetails(u32),
+    ToServices(u32),
+    Service(String, Turn),
+    Leave(u32),
+    SignOut(u32),
+    Tell,
+    OnTop(bool),
+    Pace(u32),
+    First(usize),
     Pick(String),
     Unfold(String),
     End(String),
@@ -307,9 +341,16 @@ pub enum Busy {
 pub enum News {
     Load(Box<win_tasks::Load>, Vec<Group>, HashMap<u32, String>),
     Names(Vec<(String, String)>),
-    Cards(Vec<(String, u64)>, String),
-    /// What was ended, and what came of it.
-    Ended(String, win_tasks::End),
+    Machine(Box<Machine>),
+    /// Whose process each is, and who is signed in.
+    Owners(HashMap<u32, String>, Vec<Seat>),
+    Services(Vec<Service>),
+    Used(Vec<Used>),
+    Makers(HashMap<String, String>),
+    About(Box<About>),
+    /// What was done to whom, and what came of it.
+    Changed(String, Who, Change, win_tasks::End),
+    Tell(String),
     Facts(Box<Facts>),
     Screens(win_screens::All),
     /// With the number of changes made when they were asked for.
@@ -347,12 +388,26 @@ pub struct Desk {
     pub sure: Option<String>,
 
     pub load: win_tasks::Load,
-    pub history: [VecDeque<f32>; 4],
-    pub cards: Vec<(String, u64)>,
-    pub processor: String,
+    /// The last minute of everything that has a graph.
+    pub past: HashMap<String, VecDeque<f32>>,
+    pub machine: Machine,
+    pub big: Option<(Big, usize)>,
+    pub leaf: Leaf,
+    pub order: HashMap<Leaf, (usize, bool)>,
+    /// All processes in the order of the page with the details: which program, and which of its own.
+    pub flat: Vec<(usize, usize)>,
+    pub owners: HashMap<u32, String>,
+    pub sessions: Vec<Seat>,
+    pub services: Vec<Service>,
+    pub used: Option<Vec<Used>>,
+    /// Who made what starts with Windows.
+    pub makers: HashMap<String, String>,
+    pub about: Option<About>,
+    /// More about what is chosen.
+    pub more: bool,
+    pub manager: Manager,
     pub groups: Vec<Group>,
     pub titles: HashMap<u32, String>,
-    pub by: By,
     pub on: Option<String>,
     pub over: Option<String>,
     pub open: HashSet<String>,
@@ -422,7 +477,7 @@ pub fn title(r: Room) -> &'static str {
 /// The size of a new window.
 pub fn size(r: Room) -> (f32, f32) {
     match r {
-        Room::Tasks => (780.0, 600.0),
+        Room::Tasks => (900.0, 700.0),
         Room::Prefs(_) => (860.0, 700.0),
     }
 }

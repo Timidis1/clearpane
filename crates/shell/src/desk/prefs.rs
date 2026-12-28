@@ -683,10 +683,12 @@ fn apps(l: &mut List) {
     let query = wanted(st);
     let hit = |name: &str| query.as_ref().is_none_or(|q| flat(name).contains(q));
     if d.starting {
-        for (n, s) in d.facts.starters.iter().enumerate().filter(|s| hit(&s.1.name)) {
-            let i = if s.exe.is_empty() { IconRef::Glyph(g::WINDOW) } else { IconRef::App(s.exe.clone()) };
+        for (n, s, (name, i)) in d.facts.starters.iter().enumerate().map(|(n, s)| (n, s, super::tasks::starter_name(st, s))) {
+            if !hit(&name) {
+                continue;
+            }
             // Windows asks before one that starts for everybody is changed.
-            l.switch_of(i, &s.name, if s.shared { tr("For everybody on this PC") } else { "" }, s.on, Act::Desk(Do::Start(n, !s.on)));
+            l.switch_of(i, &name, if s.shared { tr("For everybody on this PC") } else { "" }, s.on, Act::Desk(Do::Start(n, !s.on)));
         }
         return;
     }

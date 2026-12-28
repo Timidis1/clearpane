@@ -1,5 +1,5 @@
 //! Settings of Windows that a program may read and change for the current user, without asking for more rights.
-use crate::util::{reg_bytes, reg_names, reg_set_bytes, reg_set_u32, reg_text, reg_u32};
+use crate::util::{reg_bytes, reg_keys, reg_names, reg_set_bytes, reg_set_u32, reg_text, reg_u32};
 use smooth_core::removal;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -286,11 +286,24 @@ pub fn starters() -> Vec<Starter> {
             out.push(Starter { name, exe: path.to_string_lossy().into_owned(), on: allowed(root, "StartupFolder", &value), shared, list: "StartupFolder", value });
         }
     }
+    // Apps from the Store keep it in a place of their own.
+    for app in reg_keys(HKEY_CURRENT_USER, PACKAGED) {
+        for task in reg_keys(HKEY_CURRENT_USER, &format!(r"{PACKAGED}\{app}")) {
+            let value = format!(r"{app}\{task}");
+            if let Some(state) = reg_u32(HKEY_CURRENT_USER, &format!(r"{PACKAGED}\{value}"), "State") {
+                out.push(Starter { name: app.split('_').next().unwrap_or(&app).into(), exe: String::new(), on: matches!(state, 2 | 4), shared: false, list: STORE, value });
+            }
+        }
+    }
     out.sort_by_key(|s| s.name.to_lowercase());
     out
 }
 /// Those for everybody only an administrator can change.
 pub fn let_start(s: &Starter, on: bool) -> bool {
+    if s.list == STORE {
+        // Off because somebody said so.
+        return reg_set_u32(HKEY_CURRENT_USER, &format!(r"{PACKAGED}\{}", s.value), "State", if on { 2 } else { 1 }).is_ok();
+    }
     let mut b = [0u8; 12];
     b[0] = if on { 2 } else { 3 };
     if !on {
@@ -299,7 +312,13 @@ pub fn let_start(s: &Starter, on: bool) -> bool {
     }
     reg_set_bytes(if s.shared { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER }, &format!(r"{APPROVED}\{}", s.list), &s.value, &b).is_ok()
 }
+const PACKAGED: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+const STORE: &str = "Store";
 impl Starter {
+    /// The family of an app from the Store, and what it calls the part that starts.
+    pub fn package(&self) -> Option<(&str, &str)> {
+        self.value.split_once('\\').filter(|_| self.list == STORE)
+    }
     /// Names it in letters and digits only, so that it can be passed on.
     pub fn key(&self) -> String {
         format!("{}/{}", self.list, self.value).bytes().map(|b| format!("{b:02x}")).collect()

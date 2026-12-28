@@ -102,6 +102,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.drafts.insert(Field::Desk, TextBox::new("e"));
                 }
                 What::Desk(Room::Tasks)
+            } else if let Some(n) = n.strip_prefix("tasks-") {
+                use crate::desk::{Big, Leaf};
+                let d = &mut st.desk;
+                let big = |b| Some((b, 0));
+                match n {
+                    "more" => d.more = true,
+                    "cpu" => d.big = big(Big::Cpu),
+                    "cores" => (d.big, d.manager.by_core) = (big(Big::Cpu), true),
+                    "memory" => d.big = big(Big::Memory),
+                    "disk" => d.big = big(Big::Disk),
+                    "net" => d.big = big(Big::Net),
+                    "gpu" => d.big = big(Big::Gpu),
+                    "history" => (d.leaf, d.on) = (Leaf::History, None),
+                    "startup" => (d.leaf, d.on) = (Leaf::Startup, None),
+                    "users" => {
+                        (d.leaf, d.on, d.more) = (Leaf::Users, Some("session:2".into()), true);
+                        d.open.insert("session:1".into());
+                    }
+                    "details" => d.leaf = Leaf::Details,
+                    "services" => (d.leaf, d.on) = (Leaf::Services, Some("service:Spooler".into())),
+                    "setup" => (d.leaf, d.on) = (Leaf::Setup, None),
+                    _ => return None,
+                }
+                What::Desk(Room::Tasks)
             } else if n == "search" {
                 st.desk.find = true;
                 st.field = Some(Field::Desk);

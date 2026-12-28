@@ -15,6 +15,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - New on the pages that were there: night light, adding and removing Bluetooth devices, printers, touchpad, keyboard, microphones,
   mobile hotspot, flight mode, proxy, the picture on the lock screen, the name of the PC, high contrast and the size of the pointer.
 - Sound has a page of its own that can do everything the old sound window of Windows does: names, balance, quality, speaker setup, spatial sound, enhancements, listening to a microphone, a device for each app and for calls, and the sounds of Windows itself.
+- The Task Manager has everything the one of Windows has: big graphs with all the numbers for CPU, memory, disk, network and GPU, and pages for app history, startup apps, users, details and services.
+- Apps from the Store that start with Windows can be switched, too.
 - Apps that start for everybody on the PC can be switched here, too. Windows asks first.
 
 ### Fixed
