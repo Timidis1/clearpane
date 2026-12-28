@@ -775,3 +775,5 @@ Windows shows these in place of the pill. Apps are listed once they have sent a 
 Card = Kártya
 Where notifications pop up = Ott, ahol az értesítések felugranak
 If Discord does not allow the connection, your channel is read from its window instead. = Ha a Discord nem engedi a kapcsolódást, a csatornádat az ablakából olvassuk ki.
+Only music = Csak zene
+Leaves out videos in a browser, such as YouTube, on the bar too = Kihagyja a böngészőben futó videókat, például a YouTube-ot, a sávon is

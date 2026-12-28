@@ -778,8 +778,6 @@ impl State {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
-            Pill::Media
         } else {
             Pill::Idle
         }
@@ -842,6 +840,28 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_paused_song_leaves_the_pill() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let track = |playing| os::media::Track {
+            app: "x".into(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        };
+        st.track = Some(track(true));
+        assert!(matches!(st.pill(), Pill::Media));
+        st.track = Some(track(false));
+        assert!(matches!(st.pill(), Pill::Idle));
+    }
     #[test]
     fn a_site_goes_by_its_app_or_else_the_browser() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

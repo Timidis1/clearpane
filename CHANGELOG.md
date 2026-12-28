@@ -17,8 +17,13 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 ## 0.2.1
 
+### New
+
+- *Settings → Home panel → Only music* leaves out videos in a browser, such as YouTube and YouTube TV.
+
 ### Better
 
+- A paused song no longer stays in the pill. It still waits in the home panel.
 - Notifications of web apps such as Snapchat show the logo of the app, and those of other sites the one of Edge, instead of a letter.
 
 ### Fixed

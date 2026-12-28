@@ -777,3 +777,5 @@ Windows shows these in place of the pill. Apps are listed once they have sent a 
 Card = カード
 Where notifications pop up = 通知が表示される場所
 If Discord does not allow the connection, your channel is read from its window instead. = Discord が接続を許可しない場合は、代わりにそのウィンドウからチャンネルを読み取ります。
+Only music = 音楽のみ
+Leaves out videos in a browser, such as YouTube, on the bar too = YouTubeなどブラウザーの動画を、バーにも表示しません

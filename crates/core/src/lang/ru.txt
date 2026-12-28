@@ -774,3 +774,5 @@ Windows shows these in place of the pill. Apps are listed once they have sent a 
 Card = Карточка
 Where notifications pop up = Там, где появляются уведомления
 If Discord does not allow the connection, your channel is read from its window instead. = Если Discord не разрешит подключение, ваш канал читается из его окна.
+Only music = Только музыка
+Leaves out videos in a browser, such as YouTube, on the bar too = Не показывает видео из браузера, например YouTube, в том числе на панели

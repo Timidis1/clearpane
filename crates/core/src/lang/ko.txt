@@ -776,3 +776,5 @@ Windows shows these in place of the pill. Apps are listed once they have sent a 
 Card = 카드
 Where notifications pop up = 알림이 표시되는 위치
 If Discord does not allow the connection, your channel is read from its window instead. = Discord가 연결을 허용하지 않으면 대신 Discord 창에서 채널을 읽습니다.
+Only music = 음악만
+Leaves out videos in a browser, such as YouTube, on the bar too = YouTube 같은 브라우저 동영상을 바에서도 제외합니다

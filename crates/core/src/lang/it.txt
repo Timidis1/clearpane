@@ -774,3 +774,5 @@ Windows shows these in place of the pill. Apps are listed once they have sent a 
 Card = Scheda
 Where notifications pop up = Dove compaiono le notifiche
 If Discord does not allow the connection, your channel is read from its window instead. = Se Discord non consente il collegamento, il tuo canale viene letto dalla sua finestra.
+Only music = Solo musica
+Leaves out videos in a browser, such as YouTube, on the bar too = Esclude i video nel browser, come YouTube, anche dalla barra

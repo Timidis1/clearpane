@@ -777,3 +777,5 @@ Windows shows these in place of the pill. Apps are listed once they have sent a 
 Card = 卡片
 Where notifications pop up = 在通知弹出的位置
 If Discord does not allow the connection, your channel is read from its window instead. = 如果 Discord 不允许连接，则改为从其窗口读取你的频道。
+Only music = 仅音乐
+Leaves out videos in a browser, such as YouTube, on the bar too = 不显示浏览器中的视频，例如 YouTube，任务栏上也一样

@@ -778,3 +778,5 @@ Windows shows these in place of the pill. Apps are listed once they have sent a 
 Card = Thẻ
 Where notifications pop up = Nơi thông báo hiện ra
 If Discord does not allow the connection, your channel is read from its window instead. = Nếu Discord không cho phép kết nối, kênh của bạn sẽ được đọc từ cửa sổ của nó.
+Only music = Chỉ âm nhạc
+Leaves out videos in a browser, such as YouTube, on the bar too = Bỏ qua video trong trình duyệt, như YouTube, cả trên thanh
