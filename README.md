@@ -47,7 +47,8 @@ brings up a menu that matches.
 - **Sports:** follow your teams in the NFL, NBA, NHL, MLB, college sports and the big soccer leagues. The bar shows the live score or the next game.
 - **Screens:** drag them to where they stand, and change resolution, refresh rate, scale, HDR and brightness. A change goes back by itself unless you
   keep it.
-- **The bar:** drag the pill and the other islands where you like, or keep the apps or the pill in the middle of the screen.
+- **The bar:** it can lie at the bottom or the top, or stand at the left or the right edge. Drag the pill and the other islands where you like, or choose
+  the layout of Windows, with Start and the apps on the left.
 - **Discord:** your voice channel on the bar, and who joins it. Click it to see who is there, and to mute, deafen, stream or leave. Off until you
   switch it on, and Discord asks you first. If Discord does not allow the connection yet, the names are read from its window, without pictures or controls.
 
@@ -58,12 +59,13 @@ brings up a menu that matches.
 The file explorer, Task Manager, settings, title bars and right-click menu each have a switch. Turn one off under *Look* in the settings, and Windows shows
 its own again.
 
-The home panel, clipboard, search and the rest come from Smooth, whose [readme](https://github.com/fursonek/smooth#what-it-does) shows them.
+The home panel, clipboard, search, lyrics, virtual desktops on the bar and the rest come from Smooth 0.7.1, whose [readme](https://github.com/fursonek/smooth#what-it-does) shows them.
 What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Getting it
 
-Download `clearpane.exe` from the [latest release](https://github.com/Timidis1/clearpane/releases/latest) and open it.
+Download `clearpane.exe` from the [latest release](https://github.com/Timidis1/clearpane/releases/latest) and open it. For a PC with an ARM
+processor, take `clearpane-arm64.exe`.
 The file is not signed, so Windows may say that it protected your PC. *More info* and then *Run anyway* starts it.
 
 A few times a day it asks GitHub whether there is a new version. *Settings → About* has a switch for that.
@@ -77,7 +79,7 @@ clearpane.exe --install    copies it to your programs, with a shortcut
 clearpane.exe --restore    brings the Windows taskbar back
 ```
 
-Needs Windows 11 on x64. To remove it, use *Installed apps* in Windows.
+Needs Windows 11. To remove it, use *Installed apps* in Windows.
 
 If you used Smooth, your settings come along at the first start. Settings are in `%LOCALAPPDATA%\Clearpane`.
 

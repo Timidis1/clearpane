@@ -13,3 +13,4 @@ windows.workspace = true
 windows-core.workspace = true
 windows-collections.workspace = true
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+windows-future.workspace = true

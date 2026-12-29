@@ -13,23 +13,34 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Blocks, so call it on its own thread.
-pub fn file() -> Option<String> {
-    ask(tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"))
-}
-/// The same for a sound.
-pub fn sound() -> Option<String> {
-    ask(tr("Sound"), w!("*.wav"))
-}
-fn ask(what: &str, kinds: PCWSTR) -> Option<String> {
+fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(what);
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: kinds }]).ok()?;
+        let d: IFileDialog = CoCreateInstance(kind, None, CLSCTX_ALL).ok()?;
+        let name = HSTRING::from(name);
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: pattern }]).ok()?;
+        if !suggest.is_null() {
+            d.SetFileName(suggest).ok()?;
+            d.SetDefaultExtension(w!("toml")).ok()?;
+        }
         d.Show(None).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
+}
+pub fn picture() -> Option<String> {
+    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
+}
+pub fn sound() -> Option<String> {
+    ask(&FileOpenDialog, tr("Sound"), w!("*.wav"), PCWSTR::null())
+}
+pub fn program() -> Option<String> {
+    ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null())
+}
+/// A file with settings, to write into or to read from.
+pub fn settings(save: bool) -> Option<String> {
+    let (kind, suggest) = if save { (&FileSaveDialog, w!("Clearpane.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
+    ask(kind, tr("Settings"), w!("*.toml"), suggest)
 }
 
 /// Where the pointer is while a colour is being picked: x above, y below.

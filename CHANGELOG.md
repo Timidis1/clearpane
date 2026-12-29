@@ -3,7 +3,43 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth Clearpane: what they will notice, in plain words.
 
-What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
+What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
+
+## 0.6.0
+
+Everything new in Smooth 0.7.0 and 0.7.1 is in here, next to what Clearpane already had. The
+[changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md) list all of it. Most of it is off until you switch it on.
+
+### New
+
+- The bar can stand upright at the left or the right edge, and has a left and a right end next to its middle. *As in Windows* under
+  *Settings → Bar* puts Start and the apps on the left.
+- With several screens, each one can have a bar or not, hide it by itself, and leave out islands.
+- 40 languages, with Arabic and Persian laid out from right to left. The texts that only Clearpane has are still in English in the 24 new ones.
+- The words of the song, in the pill and in the home panel, and a thin line for how far it is.
+- Virtual desktops on the bar, an island for the graphics card, and the batteries of Bluetooth devices.
+- Badges and progress on the apps of the bar, files can be dropped on them, and a window can be shown whole while you point at its preview.
+- Start has folders, a list with letters, three sizes and three places to open. Win+X opens the tools of Windows.
+- Text from a picture, QR codes for links, a stopwatch, a second calendar, and the weather hour by hour.
+- New tiles in quick settings, such as dark mode, airplane mode, hotspot and VPN, and their order is up to you.
+- Pop-ups can come on the screen you choose, also over programs in full screen, and tell when a window flashes.
+- Settings can go into a file for another PC.
+- There is a version for PCs with an ARM processor, `clearpane-arm64.exe`.
+
+### Better
+
+- What you copied is encrypted on the disk for your Windows account. An older version would start with an empty list.
+- Pop-ups stay quiet while your screen is shared or recorded. *Settings → Notifications* has a switch for that.
+- The size is a slider now, from 70 to 150 %.
+- The settings have more pages, so what stood on long ones is easier to find.
+- It does less while nothing changes, during a game and while Windows saves energy.
+
+### Fixed
+
+- The taskbar of Windows should no longer flash on a second screen, and it comes back whatever happened to Clearpane.
+- Pressing Win over a game or a program that runs as administrator opens our Start instead of the one of Windows.
+- A click on a notification of Discord and similar programs leads to the chat it is about.
+- With a hidden bar at the top, the close button of a maximized window can be clicked again.
 
 ## 0.5.0
 
