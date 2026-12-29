@@ -8,7 +8,7 @@ bars and the right-click menu too. It is all the same glass, and it takes its co
 
 ![The bar, quick settings, home panel and Start](docs/images/dark.jpg)
 
-> **Early.** Version 0.2 is young, so expect rough edges. More screens of Windows are still to come.
+> **Early beta.** Version 0.5 replaces big parts of Windows, so expect rough edges. More screens of Windows are still to come.
 
 ## What it does
 
@@ -17,16 +17,29 @@ bars and the right-click menu too. It is all the same glass, and it takes its co
 Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>E</kbd> and the folders you open go there. A right click on the desktop
 brings up a menu that matches.
 
+- **Gallery:** all photos and videos by day, in their own shape.
+- **Search:** narrow it down by type, date, size and place, look into documents, and save it for later.
+- **Copying, moving and deleting** have windows of their own: how fast it goes, pause, and both files side by side before one is replaced.
+
 ![The file explorer with pictures and their details, and the right-click menu of the desktop](docs/images/files.jpg)
 
 ### Task Manager and settings
 
-- **Task Manager:** what your programs use, with a button to end them.
+- **Task Manager:** big graphs for CPU, memory, disk, network and GPU, and pages for app history, startup apps, users, details and services.
 - **Themes:** every Windows theme with its picture, any accent colour you like, and light or dark for apps and for Start on their own.
-- **Settings:** updates, storage, privacy, Bluetooth, printers, night light and more in one place.
+- **Settings:** updates, storage, privacy, Bluetooth, printers, night light, gaming and more in one place.
 - **Title bars:** the windows of other apps get matching ones.
 
 ![Task Manager, and the page for themes in the settings](docs/images/windows.jpg)
+
+### Music and sound
+
+- **Music:** rest the pointer on the song in the pill to see its cover, pause, skip, shuffle, repeat and change how loud it is.
+- **Fits the player:** Spotify gets its own volume and a heart for liked songs, podcasts and films get buttons to jump back and ahead. Other players
+  get what they offer.
+- **Sound:** devices, a mixer for each app, balance, quality, spatial sound and the sounds of Windows on one page.
+
+![The song that is playing, opened from the pill, and the page for sound in the settings](docs/images/music.jpg)
 
 ### Pop-ups, sports and screens
 
