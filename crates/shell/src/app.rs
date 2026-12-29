@@ -308,6 +308,7 @@ impl App {
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
         win::register()?;
+        crate::files::popup::host();
         let host = win::host()?;
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;

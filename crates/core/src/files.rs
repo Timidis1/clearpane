@@ -30,6 +30,15 @@ pub struct Entry {
     pub note: String,
     /// Of a disk: what is free, and all there is.
     pub space: Option<(u64, u64)>,
+    /// Hidden, and a part of Windows as well.
+    pub system: bool,
+    /// Local seconds, as `modified`.
+    pub created: i64,
+    pub accessed: i64,
+    /// Of a picture: its width for each unit of its height. 0 as long as nobody knows.
+    pub ratio: f32,
+    /// What only a look into the file tells: how it is shown, and a number to sort it by.
+    pub facts: Vec<(By, String, i64)>,
 }
 
 impl Entry {
@@ -39,6 +48,13 @@ impl Entry {
         } else {
             &self.shown
         }
+    }
+    pub fn fact(&self, by: By) -> Option<&(By, String, i64)> {
+        self.facts.iter().find(|f| f.0 == by)
+    }
+    /// When a picture was taken, or as good as that.
+    pub fn shot(&self) -> i64 {
+        self.fact(By::Taken).map_or(self.modified, |f| f.2)
     }
     /// In small letters, without the dot. Folders have none.
     pub fn ext(&self) -> String {
@@ -53,7 +69,7 @@ fn extension(name: &str) -> String {
     name.rsplit_once('.').filter(|(a, _)| !a.is_empty()).map(|(_, e)| e.to_lowercase()).unwrap_or_default()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum By {
     #[default]
@@ -61,6 +77,65 @@ pub enum By {
     Date,
     Size,
     Kind,
+    Created,
+    Accessed,
+    Taken,
+    Dimensions,
+    Length,
+    Title,
+    Artist,
+    Album,
+    Track,
+    Author,
+    Tags,
+    Rating,
+    Version,
+    Company,
+    /// Where it was before it went into the bin.
+    From,
+}
+impl By {
+    pub const ALL: [By; 18] = [
+        By::Name,
+        By::Date,
+        By::Size,
+        By::Kind,
+        By::Created,
+        By::Accessed,
+        By::Taken,
+        By::Dimensions,
+        By::Length,
+        By::Title,
+        By::Artist,
+        By::Album,
+        By::Track,
+        By::Author,
+        By::Tags,
+        By::Rating,
+        By::Version,
+        By::Company,
+    ];
+    /// Only known after a look into every file.
+    pub fn late(self) -> bool {
+        !matches!(self, By::Name | By::Date | By::Size | By::Kind | By::Created | By::Accessed | By::From)
+    }
+    /// The newest and the biggest are what one looks for first.
+    pub fn most_first(self) -> bool {
+        matches!(self, By::Date | By::Size | By::Created | By::Accessed | By::Taken | By::Dimensions | By::Length | By::Rating)
+    }
+    /// Numbers stand at the right of a column.
+    pub fn right(self) -> bool {
+        matches!(self, By::Size | By::Length | By::Track)
+    }
+    fn wide(self) -> f32 {
+        match self {
+            By::From => 220.0,
+            By::Size | By::Track | By::Length | By::Rating => 82.0,
+            By::Dimensions | By::Version => 110.0,
+            By::Date | By::Created | By::Accessed | By::Taken => 158.0,
+            _ => 150.0,
+        }
+    }
 }
 
 /// How a person would order names: without regard to capitals, and 9 before 10.
@@ -107,6 +182,13 @@ pub fn sort(v: &mut [Entry], by: By, down: bool) {
             By::Date => a.modified.cmp(&b.modified),
             By::Size => a.size.cmp(&b.size),
             By::Kind => natural(&a.kind, &b.kind).then_with(|| a.ext().cmp(&b.ext())),
+            By::Created => a.created.cmp(&b.created),
+            By::Accessed => a.accessed.cmp(&b.accessed),
+            By::From => natural(&a.from, &b.from),
+            _ => match (a.fact(by), b.fact(by)) {
+                (Some(a), Some(b)) => a.2.cmp(&b.2).then_with(|| natural(&a.1, &b.1)),
+                (a, b) => a.is_some().cmp(&b.is_some()),
+            },
         };
         let o = o.then_with(|| natural(a.label(), b.label()).then_with(|| natural(&a.name, &b.name)));
         b.folder.cmp(&a.folder).then(if down { o.reverse() } else { o })
@@ -126,7 +208,7 @@ pub fn group(v: &mut [Entry], by: Option<By>, order: (By, bool), today: Date) {
         e.group = name;
         ranks.insert(e.group.clone(), rank);
     }
-    let down = if order.0 == by { order.1 } else { matches!(by, By::Date | By::Size) };
+    let down = if order.0 == by { order.1 } else { by.most_first() };
     v.sort_by(|a, b| {
         let o = ranks[&a.group].cmp(&ranks[&b.group]).then_with(|| natural(&a.group, &b.group));
         if down {
@@ -144,8 +226,17 @@ fn heading(e: &Entry, by: By, today: Date) -> (i64, String) {
             Some(c) if c.is_numeric() => (0, "0 \u{2013} 9".into()),
             _ => (-1, "#".into()),
         },
-        By::Date => {
-            let d = Date::of(e.modified);
+        By::Date | By::Created | By::Accessed | By::Taken => {
+            let at = match by {
+                By::Date => e.modified,
+                By::Created => e.created,
+                By::Accessed => e.accessed,
+                _ => match e.fact(by) {
+                    Some(f) => f.2,
+                    None => return (i64::MIN, tr("Not known").into()),
+                },
+            };
+            let d = Date::of(at);
             match today.days() - d.days() {
                 0 => (i64::MAX, tr("Today").into()),
                 1 => (i64::MAX - 1, tr("Yesterday").into()),
@@ -160,6 +251,26 @@ fn heading(e: &Entry, by: By, today: Date) -> (i64, String) {
             _ => (3, "> 1 GB".into()),
         },
         By::Kind => (!e.folder as i64, if e.kind.is_empty() { e.ext().to_uppercase() } else { e.kind.clone() }),
+        By::From => (0, e.from.clone()),
+        // Numbers are in order already; all of one kind of text belongs together.
+        _ => match e.fact(by) {
+            Some(f) if by.most_first() || by == By::Track => (f.2, f.1.clone()),
+            Some(f) => (0, f.1.clone()),
+            None => (i64::MIN, tr("Not known").into()),
+        },
+    }
+}
+/// Pictures, the newest first: each of the last days by itself, and before that every month.
+pub fn days(v: &mut [Entry], today: Date) {
+    v.sort_by(|a, b| b.shot().cmp(&a.shot()).then_with(|| natural(&b.name, &a.name)).then_with(|| a.path.cmp(&b.path)));
+    for e in v {
+        let d = Date::of(e.shot());
+        e.group = match today.days() - d.days() {
+            0 => tr("Today").into(),
+            1 => tr("Yesterday").into(),
+            2..31 => crate::i18n::capital(&crate::i18n::long_date(d)),
+            _ => crate::i18n::month_year(d),
+        };
     }
 }
 /// The headings of a list, and how many things stand under each. Nothing if there are none.
@@ -177,9 +288,31 @@ pub fn headings(v: &[Entry]) -> Vec<(String, usize)> {
     out
 }
 
-/// Every word somewhere in the name.
+/// What was found out about a file, and what was asked for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Known {
+    pub ratio: f32,
+    pub facts: Vec<(By, String, i64)>,
+    pub by: Vec<By>,
+}
+/// `*` stands for anything, `?` for one letter.
+fn fits(name: &[char], mask: &[char]) -> bool {
+    match mask {
+        [] => name.is_empty(),
+        ['*', rest @ ..] => (0..=name.len()).any(|n| fits(&name[n..], rest)),
+        ['?', rest @ ..] => !name.is_empty() && fits(&name[1..], rest),
+        [c, rest @ ..] => name.first() == Some(c) && fits(&name[1..], rest),
+    }
+}
+/// Every word somewhere in the name, or all of the name if there are stars in what is looked for.
 pub fn matches(name: &str, query: &str) -> bool {
     let n = name.to_lowercase();
+    if query.contains(['*', '?']) {
+        let mut mask: Vec<char> = query.trim().to_lowercase().chars().collect();
+        // Two in a row say no more than one, and would take ages.
+        mask.dedup_by(|a, b| *a == '*' && *b == '*');
+        return fits(&n.chars().collect::<Vec<_>>(), &mask);
+    }
     query.split_whitespace().all(|w| n.contains(&w.to_lowercase()))
 }
 
@@ -194,7 +327,10 @@ pub enum Place {
     Pc,
     /// Other computers.
     Net,
+    /// All pictures and films.
+    Gallery,
 }
+pub const GALLERY: &str = "::{E88865EA-0E1C-4E20-9AA6-EDCD0212C87C}";
 pub const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 pub const HOME: &str = "::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}";
 pub const PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
@@ -208,6 +344,7 @@ impl Place {
             _ if is(BIN) => Place::Bin,
             _ if is(PC) => Place::Pc,
             _ if is(NET) => Place::Net,
+            _ if is(GALLERY) => Place::Gallery,
             _ if path.ends_with(':') => Place::Folder(format!("{path}\\")),
             _ => Place::Folder(path.into()),
         }
@@ -219,6 +356,7 @@ impl Place {
             Place::Home => HOME,
             Place::Pc => PC,
             Place::Net => NET,
+            Place::Gallery => GALLERY,
         }
     }
     pub fn up(&self) -> Option<Place> {
@@ -452,8 +590,46 @@ pub struct Sheet {
     /// Which rows begin below a heading, and which one that is.
     pub heads: Vec<(usize, usize)>,
     pub total: f32,
+    /// Left edge and width of each, where they are not all alike.
+    pub spans: Vec<(f32, f32)>,
 }
 impl Sheet {
+    /// Pictures that keep their shape: every row is as wide as the page, and at most `high`.
+    pub fn shaped(groups: &[usize], head: f32, width: f32, high: f32, gap: f32, ratio: impl Fn(usize) -> f32) -> Sheet {
+        let mut s = Sheet { cols: 2, cell: high, gap, ..Default::default() };
+        let mut y = 0.0;
+        for (n, many) in groups.iter().enumerate().filter(|g| *g.1 > 0) {
+            if head > 0.0 {
+                s.heads.push((s.rows.len(), n));
+                y += head;
+            }
+            let end = s.count + many;
+            while s.count < end {
+                let (from, mut sum, mut h) = (s.count, 0.0, high);
+                while s.count < end {
+                    sum += ratio(s.count).clamp(0.5, 2.6);
+                    s.count += 1;
+                    let room = width - gap * (s.count - from - 1) as f32;
+                    if sum * high >= room {
+                        h = (room / sum).max(1.0);
+                        break;
+                    }
+                }
+                let mut x = 0.0;
+                for i in from..s.count {
+                    let w = ratio(i).clamp(0.5, 2.6) * h;
+                    s.spans.push((x, w));
+                    x += w + gap;
+                }
+                s.rows.push((y, h));
+                s.first.push(from);
+                s.total = y + h;
+                y += h + gap;
+            }
+            y += gap;
+        }
+        s
+    }
     /// `need`: the height one item wants in a cell of the width it is given.
     pub fn new(count: usize, width: f32, least: f32, gap: f32, between: f32, need: impl Fn(usize, f32) -> f32) -> Sheet {
         Sheet::under(&[count], 0.0, width, least, gap, between, need)
@@ -500,6 +676,9 @@ impl Sheet {
     pub fn rect(&self, i: usize) -> Rect {
         let row = self.row_of(i);
         let (y, h) = self.rows.get(row).copied().unwrap_or_default();
+        if let Some((x, w)) = self.spans.get(i) {
+            return crate::rect(*x, y, *w, h);
+        }
         crate::rect((i - self.first.get(row).copied().unwrap_or(i)) as f32 * (self.cell + self.gap), y, self.cell, h)
     }
     pub fn at(&self, x: f32, y: f32) -> Option<usize> {
@@ -512,6 +691,10 @@ impl Sheet {
         let r = self.items(to);
         if to == from || r.is_empty() {
             i
+        } else if !self.spans.is_empty() {
+            // The one that is nearest from side to side.
+            let x = self.rect(i).cx();
+            r.min_by(|a, b| (self.rect(*a).cx() - x).abs().total_cmp(&(self.rect(*b).cx() - x).abs())).unwrap_or(i)
         } else {
             (r.start + i - self.items(from).start).min(r.end - 1)
         }
@@ -555,6 +738,8 @@ pub enum View {
     List,
     Details,
     Tiles,
+    /// Only the pictures, each in its shape.
+    Photos,
 }
 impl View {
     /// From small to big, for the wheel.
@@ -565,7 +750,7 @@ impl View {
     }
     /// Pictures with a name below them.
     pub fn pictures(self) -> bool {
-        matches!(self, View::Largest | View::Large | View::Medium)
+        matches!(self, View::Largest | View::Large | View::Medium | View::Photos)
     }
 }
 
@@ -584,13 +769,45 @@ pub struct Manner {
     /// How wide the columns are, in the order of `COLUMNS`, and which are not wanted.
     pub columns: [f32; 3],
     pub without: Vec<By>,
+    /// The columns somebody has chosen, in their order. It takes the place of the two before.
+    pub shown: Option<Vec<(By, f32)>>,
+    /// The same in the Recycle Bin.
+    pub bin: Vec<(By, f32)>,
+    /// How what was found is shown.
+    pub sought: Option<View>,
+    /// How high the pictures of the gallery are, and the folders they come from.
+    pub photo: f32,
+    pub albums: Vec<String>,
+    /// Only pictures there, or only films.
+    pub photos: Option<bool>,
+    /// What was looked for, the last first.
+    pub searches: Vec<String>,
     pub width: f32,
     pub height: f32,
     pub zoomed: bool,
 }
 impl Default for Manner {
     fn default() -> Self {
-        Manner { list: false, view: None, by: By::Name, down: false, group: None, pane: false, columns: WIDE, without: vec![], width: 1080.0, height: 700.0, zoomed: false }
+        Manner {
+            list: false,
+            view: None,
+            by: By::Name,
+            down: false,
+            group: None,
+            pane: false,
+            columns: WIDE,
+            without: vec![],
+            shown: None,
+            bin: vec![(By::From, 220.0), (By::Date, 158.0), (By::Kind, 150.0), (By::Size, 82.0)],
+            sought: None,
+            photo: 150.0,
+            albums: vec![],
+            photos: None,
+            searches: vec![],
+            width: 1080.0,
+            height: 700.0,
+            zoomed: false,
+        }
     }
 }
 /// The columns beside the name.
@@ -604,33 +821,72 @@ impl Manner {
     pub fn view(&self) -> View {
         self.view.unwrap_or(if self.list { View::Details } else { View::Large })
     }
-    /// The width of the name, and the columns that have room beside it. The date goes last.
+    /// The columns that are wanted.
+    pub fn wanted(&self) -> Vec<(By, f32)> {
+        match &self.shown {
+            Some(v) => v.clone(),
+            None => COLUMNS.into_iter().zip(self.columns).filter(|c| !self.without.contains(&c.0)).collect(),
+        }
+    }
+    /// The width of the name, and the columns that have room beside it. Of the usual ones the date goes last.
     pub fn table(&self, w: f32) -> (f32, Vec<(By, f32)>) {
-        let mut v: Vec<(By, f32)> = COLUMNS.into_iter().zip(self.columns).filter(|c| !self.without.contains(&c.0)).map(|c| (c.0, c.1.clamp(NARROW, 2000.0))).collect();
+        let mut v: Vec<(By, f32)> = self.wanted().into_iter().map(|c| (c.0, c.1.clamp(NARROW, 2000.0))).collect();
         let sum = |v: &[(By, f32)]| v.iter().map(|c| c.1).sum::<f32>();
-        for by in [By::Kind, By::Size, By::Date] {
-            if w - sum(&v) < NAMED {
-                v.retain(|c| c.0 != by);
-            }
+        if v.len() > COLUMNS.len() && w - sum(&v) < NAMED {
+            // Whoever wants many columns wants to see them, if narrower.
+            let part = (w - NAMED).max(0.0) / sum(&v);
+            v.iter_mut().for_each(|c| c.1 = (c.1 * part).floor().max(NARROW));
+        }
+        while w - sum(&v) < NAMED {
+            let last = v.iter().rposition(|c| !COLUMNS.contains(&c.0)).or_else(|| [By::Kind, By::Size, By::Date].into_iter().find_map(|by| v.iter().position(|c| c.0 == by)));
+            let Some(n) = last else { break };
+            v.remove(n);
         }
         (w - sum(&v), v)
     }
     /// The left edge of a column was pulled: it and its neighbour share what they have.
     pub fn pull(&mut self, w: f32, by: By, to: f32) {
-        let (name, v) = self.table(w);
+        let (name, mut v) = self.table(w);
         let Some(n) = v.iter().position(|c| c.0 == by) else { return };
         let (left, before) = if n == 0 { (NAMED, name) } else { (NARROW, v[n - 1].1) };
         let both = before + v[n].1;
-        let mine = (v[n].1 - to).clamp(NARROW, (both - left).max(NARROW));
-        let mut set = |by: By, w: f32| {
-            if let Some(i) = COLUMNS.iter().position(|c| *c == by) {
-                self.columns[i] = w;
-            }
-        };
-        set(by, mine);
+        v[n].1 = (v[n].1 - to).clamp(NARROW, (both - left).max(NARROW));
         if n > 0 {
-            set(v[n - 1].0, both - mine);
+            v[n - 1].1 = both - v[n].1;
         }
+        self.widen(&v);
+    }
+    /// These get the widths they have here; the rest stays.
+    pub fn widen(&mut self, to: &[(By, f32)]) {
+        let mut all = self.wanted();
+        for c in &mut all {
+            c.1 = to.iter().find(|t| t.0 == c.0).map_or(c.1, |t| t.1.max(NARROW));
+        }
+        self.shown = Some(all);
+    }
+    /// Show a column, or no longer.
+    pub fn turn_column(&mut self, by: By) {
+        let mut all = self.wanted();
+        match all.iter().position(|c| c.0 == by) {
+            Some(n) => drop(all.remove(n)),
+            None => all.push((by, by.wide())),
+        }
+        self.shown = Some(all);
+    }
+    /// One place to the left or to the right.
+    pub fn shift_column(&mut self, by: By, left: bool) {
+        let mut all = self.wanted();
+        if let Some(n) = all.iter().position(|c| c.0 == by) {
+            let to = if left { n.saturating_sub(1) } else { (n + 1).min(all.len() - 1) };
+            all.swap(n, to);
+        }
+        self.shown = Some(all);
+    }
+    /// What was looked for, for another time.
+    pub fn remember(&mut self, q: &str) {
+        self.searches.retain(|s| !s.eq_ignore_ascii_case(q));
+        self.searches.insert(0, q.into());
+        self.searches.truncate(10);
     }
 }
 
@@ -797,7 +1053,7 @@ mod tests {
         let up = |p: &str| Place::of(p).up();
         assert_eq!((up(r"C:\a"), up("C:\\"), up(PC)), (Some(Place::of("C:")), Some(Place::Pc), None));
         assert_eq!((up(r"\\nas\films"), up(r"\\nas")), (Some(Place::of(r"\\nas")), Some(Place::Net)));
-        for p in [Place::Home, Place::Pc, Place::Net, Place::Bin, Place::of(r"C:\x")] {
+        for p in [Place::Home, Place::Pc, Place::Net, Place::Bin, Place::Gallery, Place::of(r"C:\x")] {
             assert_eq!(Place::of(p.path()), p);
         }
     }
@@ -814,11 +1070,68 @@ mod tests {
         assert_eq!(m.table(450.0).1.iter().map(|c| c.0).collect::<Vec<_>>(), [By::Date, By::Size]);
         assert_eq!(m.table(200.0).1, []);
         m.pull(1000.0, By::Kind, 40.0);
-        assert_eq!((m.table(1000.0).0, m.columns), (610.0, [198.0, 110.0, 82.0]));
+        assert_eq!(m.table(1000.0), (610.0, vec![(By::Date, 198.0), (By::Kind, 110.0), (By::Size, 82.0)]));
         m.pull(1000.0, By::Date, -9000.0);
         assert_eq!(m.table(1000.0).0, NAMED);
         assert_eq!(View::Details.next(false), View::Details);
         assert_eq!(serde_json::from_str::<Manner>(r#"{"list": true}"#).unwrap().view(), View::Details);
+    }
+    #[test]
+    fn columns_of_ones_own() {
+        let mut m = Manner { without: vec![By::Kind], ..Default::default() };
+        let names = |m: &Manner, w: f32| m.table(w).1.iter().map(|c| c.0).collect::<Vec<_>>();
+        m.turn_column(By::Taken);
+        m.turn_column(By::Rating);
+        assert_eq!(names(&m, 1000.0), [By::Date, By::Size, By::Taken, By::Rating]);
+        assert_eq!(names(&m, 560.0).len(), 4, "narrower, but there");
+        assert_eq!(names(&m, 400.0), [By::Date, By::Size, By::Taken]);
+        m.shift_column(By::Rating, true);
+        m.shift_column(By::Date, true);
+        m.turn_column(By::Size);
+        assert_eq!(names(&m, 1000.0), [By::Date, By::Rating, By::Taken]);
+        [By::Date, By::Rating, By::Taken].into_iter().for_each(|b| m.turn_column(b));
+        assert_eq!(names(&m, 1000.0), [], "none at all is a choice, too");
+        for q in ["a", "b", "A"] {
+            m.remember(q);
+        }
+        assert_eq!(m.searches, ["A", "b"]);
+    }
+    #[test]
+    fn pictures_keep_their_shape() {
+        let ratios = [1.5, 1.5, 1.0, 0.5, 9.0, 1.5];
+        let s = Sheet::shaped(&[5, 1], 30.0, 400.0, 100.0, 10.0, |i| ratios[i]);
+        assert_eq!(s.first, [0, 3, 5]);
+        // 1.5 + 1.5 + 1 share 380.
+        assert_eq!((s.rows[0], s.rect(1)), ((30.0, 95.0), rect(152.5, 30.0, 142.5, 95.0)));
+        assert!((s.rect(2).right() - 400.0).abs() < 0.01);
+        assert_eq!(s.rect(4).w, 260.0, "a panorama is cut");
+        assert_eq!(s.rows[2].1, 100.0, "one alone is not blown up");
+        assert_eq!((s.step(0, 1), s.step(2, 1), s.step(5, -1)), (3, 4, 3));
+        assert_eq!(s.at(200.0, 50.0), Some(1));
+    }
+    #[test]
+    fn days_and_months() {
+        let _alone = crate::i18n::tests::alone();
+        crate::i18n::set_language("en");
+        let today = Date::new(2026, 12, 27);
+        let on = |name: &str, d: Date| Entry { modified: d.at(60), ..e(name, false, 1) };
+        let mut v = vec![on("old", today.add(-100)), on("a", today), on("older", today.add(-101)), on("c", today.add(-1))];
+        v[2].facts.push((By::Taken, String::new(), today.add(-1).at(90)));
+        days(&mut v, today);
+        assert_eq!((names(&v).as_str(), headings(&v).len()), ("a older c old", 3));
+    }
+    #[test]
+    fn sorted_by_what_is_in_them() {
+        let with = |name: &str, n: i64, s: &str| Entry { facts: vec![(By::Length, s.into(), n)], ..e(name, false, 1) };
+        let mut v = [with("a", 90, "1:30"), e("none", false, 1), with("b", 600, "10:00")];
+        sort(&mut v, By::Length, true);
+        assert_eq!(names(&v), "b a none");
+    }
+    #[test]
+    fn stars_stand_for_anything() {
+        assert!(matches("Holiday 1.JPG", "*.jpg") && matches("a.txt", "?.t*") && matches("Holiday 1.jpg", "1 holi"));
+        assert!(!matches("a.jpg.txt", "*.jpg") && !matches("ab.txt", "?.txt"));
+        assert!(!matches(&"a".repeat(200), "**********b"));
     }
     #[test]
     fn is_it_text() {

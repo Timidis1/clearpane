@@ -2,6 +2,8 @@
 mod dnd;
 pub(crate) mod frame;
 mod menu;
+pub(crate) mod popup;
+mod seek;
 mod tabs;
 pub(crate) mod view;
 mod work;
@@ -14,15 +16,17 @@ use menu::{Item, Menu};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Clock, Config, Glass as GlassKind, MotionSpeed, MotionStyle, Theme};
+use smooth_core::date::Date;
 use smooth_core::edit::{Move, TextBox};
-use smooth_core::files::{self, By, Chosen, Entry, Manner, Place, Sheet, Trail, Undo, View};
+use smooth_core::files::{self, By, Chosen, Entry, Known, Manner, Place, Sheet, Trail, Undo, View};
 use smooth_core::i18n::tr;
+use smooth_core::sieve::{Big, Kin, Reach, Sieve, When};
 use smooth_core::{rect, store, Rect};
 use smooth_motion::{Animated, Motion, Speed, Style};
 use smooth_platform::about::{self, About};
 use smooth_platform::extras::{self, Extras, Of};
 use smooth_platform::fileop::{self, Done, Job};
-use smooth_platform::folder::{self, Places};
+use smooth_platform::folder::{self, Habits, Places};
 use smooth_platform::{clipboard, desktop, pack, places, util, wallpaper};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -87,8 +91,45 @@ pub enum Act {
     Admin,
     Eject(String),
     Reveal,
-    Hidden(bool),
-    Endings(bool),
+    Habit(Habits),
+    /// What a search lets through: the menus, and what is in them.
+    KinMenu,
+    WhenMenu,
+    BigMenu,
+    ReachMenu,
+    Kin(Option<Kin>),
+    When(Option<When>),
+    Big(Option<Big>),
+    Reach(Reach),
+    Contents(bool),
+    Packed(bool),
+    /// A month, and the first day if that was chosen already.
+    Days(Date, Option<Date>),
+    Day(Option<Date>, Date),
+    Recents,
+    Seek(String),
+    SaveSeek,
+    OpenSeek(String),
+    ForgetSeeks,
+    Unseek,
+    /// The gallery.
+    PhotoMenu,
+    Photos(Option<bool>),
+    AlbumMenu,
+    Album(Option<String>),
+    AddAlbum,
+    DropAlbum(String),
+    Size,
+    Bigger(bool),
+    SortAll,
+    Shift(By, bool),
+    Fit(Option<By>),
+    /// All of them, or none.
+    Whole,
+    RestoreAll,
+    Map,
+    Unmap,
+    UnmapOne(String),
     All,
     TurnRound,
     Redo,
@@ -149,6 +190,8 @@ enum Grab {
     Tab(usize),
     /// The edge of a column, and where the pointer was.
     Edge(By, f32),
+    /// The slider of the gallery.
+    Size,
     Text,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -160,6 +203,7 @@ enum Tick {
     Reload,
     Tip,
     About,
+    Shape,
 }
 /// What can be done with what is chosen.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -240,8 +284,25 @@ pub struct App {
     busy: bool,
     turn: u64,
     turns: Arc<AtomicU64>,
-    watch: Option<folder::Watch>,
+    watch: Vec<folder::Watch>,
     manner: Manner,
+    habits: Habits,
+    /// What a search lets through, the search that is shown, and the order what was found is put in.
+    sieve: Sieve,
+    looked_for: Option<(String, Sieve)>,
+    seek_by: Option<(By, bool)>,
+    seek_group: Option<By>,
+    days_at: (i32, i32),
+    count: Option<(String, Rect)>,
+    /// The one folder the gallery is about now, and its slider.
+    /// Whether there are searches that were saved.
+    kept: bool,
+    album: Option<String>,
+    album_read: bool,
+    slide: Rect,
+    /// What a look into files has told, and what is being looked for now.
+    known: HashMap<String, Known>,
+    closer: (u64, Vec<By>, HashSet<String>),
     chosen: Chosen,
     cut: HashSet<String>,
     undo: Vec<Undo>,
@@ -380,6 +441,7 @@ fn start(path: &str) -> Result<()> {
         let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = CreateDispatcherQueueController(options)?;
         let _ = OleInitialize(None);
+        popup::host();
         let (app, screen) = App::new(path)?;
         let zoomed = app.manner.zoomed;
         // Once the window is up, so that opening it takes no longer.
@@ -420,9 +482,14 @@ fn start(path: &str) -> Result<()> {
         let app = APP.take();
         if let Some(a) = &app {
             a.keep();
+            a.keep_album();
         }
         drop(app);
         win::destroy(screen);
+        // Whatever is still being copied has a window of its own, and goes on without this one.
+        while fileop::busy() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
     Ok(())
 }
@@ -558,7 +625,20 @@ impl App {
             busy: true,
             turn: 0,
             turns: Default::default(),
-            watch: None,
+            watch: vec![],
+            habits: folder::habits(),
+            sieve: Sieve::default(),
+            looked_for: None,
+            seek_by: None,
+            seek_group: None,
+            days_at: Default::default(),
+            count: None,
+            kept: false,
+            album: None,
+            album_read: false,
+            slide: Rect::default(),
+            known: HashMap::new(),
+            closer: Default::default(),
             chosen: Default::default(),
             cut: Default::default(),
             undo: vec![],
@@ -723,22 +803,40 @@ impl App {
         self.turns.store(self.turn, SeqCst);
         self.busy = true;
         self.trouble = None;
-        self.watch = None;
         self.found = None;
+        self.forget_search();
+        self.habits = folder::habits();
+        if *self.trail.here() == Place::Gallery {
+            self.read_album();
+        }
         self.title = Some(folder::title(self.trail.here().path())).filter(|t| !t.is_empty());
         let name = self.tab_title(self.tab);
         unsafe {
             let _ = SetWindowTextW(util::hwnd(self.win), &HSTRING::from(name));
         }
         self.ask();
-        if let Place::Folder(p) = self.trail.here() {
-            let (link, turn) = (self.link.clone(), self.turn);
-            self.watch = folder::watch(p, move || link.send(Msg::Changed(turn)));
-        }
+        self.look_out();
+    }
+    /// Notice what changes here from now on.
+    fn look_out(&mut self) {
+        let dirs = match self.trail.here() {
+            Place::Folder(p) => vec![p.clone()],
+            Place::Gallery => self.open_albums(),
+            _ => vec![],
+        };
+        let deep = *self.trail.here() == Place::Gallery;
+        let turn = self.turn;
+        self.watch = dirs
+            .iter()
+            .filter_map(|p| {
+                let link = self.link.clone();
+                folder::watch(p, deep, move || link.send(Msg::Changed(turn)))
+            })
+            .collect();
     }
     fn ask(&self) {
-        let (hidden, endings) = folder::habits();
-        work::list(&self.link, self.turn, self.trail.here().clone(), hidden, endings);
+        let photos = (self.open_albums(), self.manner.photos.map(|p| if p { Kin::Picture } else { Kin::Video }));
+        work::list(&self.link, &self.turns, self.turn, self.trail.here().clone(), self.habits, photos);
     }
     fn go(&mut self, to: Place) {
         let was = self.trail.here().clone();
@@ -787,16 +885,10 @@ impl App {
     }
     /// The new list takes the place of the old one, with the same things chosen.
     fn listed(&mut self, mut v: Vec<Entry>) {
-        if self.found.is_none() {
-            if self.free() {
-                files::sort(&mut v, self.manner.by, self.manner.down);
-                files::group(&mut v, self.manner.group, (self.manner.by, self.manner.down), smooth_core::date::Date::of(util::local_now()));
-            } else if *self.trail.here() == Place::Net {
-                files::sort(&mut v, By::Name, false);
-            }
-        }
+        self.put_in_order(&mut v);
         self.busy = false;
         if v == self.entries && self.want.is_empty() {
+            self.look_closer();
             return self.relay();
         }
         let first = self.entries.is_empty();
@@ -815,6 +907,7 @@ impl App {
             None => None,
         };
         self.entries = v;
+        self.look_closer();
         self.widths.borrow_mut().clear();
         // What had no picture before may have one now, or another file may stand for its kind.
         self.pics.retain(|_, p| p.0.is_some());
@@ -868,13 +961,16 @@ impl App {
                 if turn != self.turn || self.found.is_none() {
                     return;
                 }
+                let mut all = self.entries.clone();
+                all.extend(v);
+                self.listed(all);
                 self.busy = !end;
-                self.entries.extend(v);
-                self.relay();
+                self.stale.empty = true;
             }
             Msg::Changed(turn) => {
                 if turn == self.turn && self.found.is_none() {
-                    self.after(Tick::Reload, 60);
+                    // The gallery hears of everything below its folders, and looks through all of them again.
+                    self.after(Tick::Reload, if self.in_gallery() { 1500 } else { 60 });
                 }
             }
             Msg::Places(p) => {
@@ -885,6 +981,9 @@ impl App {
             }
             Msg::Picture(w, p) => {
                 self.asked.retain(|x| *x != w);
+                if let Some(p) = p.as_ref().filter(|p| w.inside && p.h > 0) {
+                    self.shaped(&w.key, p.w as f32 / p.h as f32);
+                }
                 let top = !w.inside && w.px < (24.0 * self.k) as i32;
                 self.pics.insert(w, (p.map(|p| Bitmap::new(p.w, p.h, p.bgra)), self.clock));
                 if top {
@@ -894,6 +993,20 @@ impl App {
                 self.dirty = true;
             }
             Msg::Done(job, done, way) => self.done(job, done, way),
+            Msg::Looked(turn, wanted, v) => self.looked(turn, &wanted, v),
+            Msg::Drives => {
+                self.find_places();
+                if matches!(self.trail.here(), Place::Pc | Place::Net) && self.found.is_none() {
+                    self.ask();
+                }
+            }
+            Msg::Album(p) => {
+                let mut v = self.albums();
+                if !v.iter().any(|a| files::same(a, &p)) {
+                    v.push(p);
+                }
+                self.set_albums(v);
+            }
             Msg::Below(p, v) => {
                 self.tree.insert(p, v);
                 self.relay();
@@ -969,6 +1082,10 @@ impl App {
                 self.dirty = true;
             }
             Tick::Reload => self.ask(),
+            Tick::Shape => {
+                let v = self.entries.clone();
+                self.listed(v);
+            }
             Tick::Search => self.look_for(),
             Tick::Tip => {
                 self.tip = match self.hover {
@@ -1008,7 +1125,7 @@ impl App {
             More::Close => self.quit = true,
             More::Step(forward) => self.step(forward),
             More::Maximize => self.act(Act::Maximize, None),
-            More::Devices => self.find_places(),
+            More::Devices => self.message(Msg::Drives),
             More::Show(_) => {}
             More::Over(at) => {
                 let at = at.map(|(x, y)| self.unit_at(x, y));
@@ -1185,12 +1302,12 @@ impl App {
         let here = self.trail.here();
         // A disk is no file, and what is pinned would be gone from where it really is.
         let away = matches!(here, Place::Folder(p) if places::archive(p));
-        let fixed = away || matches!(here, Place::Pc | Place::Net) || *here == Place::Home && v.iter().any(|e| e.folder);
+        let fixed = away || self.found.is_none() && (matches!(here, Place::Pc | Place::Net) || *here == Place::Home && v.iter().any(|e| e.folder));
         let make = matches!(here, Place::Folder(_)) && !away && self.found.is_none() && self.trouble.is_none();
         Can {
             some,
             change: some && !fixed,
-            copy: some && !matches!(here, Place::Pc | Place::Net),
+            copy: some && (self.found.is_some() || !matches!(here, Place::Pc | Place::Net)),
             share: some && !fixed && v.iter().all(|e| !e.folder),
             unpack: *here != Place::Bin && self.archive().is_some(),
             make,
@@ -1223,6 +1340,11 @@ impl App {
         if let [e] = &v[..] {
             if e.folder || files::packed(&e.ext()) && !packed_away(&e.path) {
                 return self.go(Place::Folder(e.path.clone()));
+            }
+        }
+        if let [e] = &v[..] {
+            if e.ext() == "search-ms" && self.open_search(&e.path.clone()) {
+                return;
             }
         }
         // Nobody wants a hundred programs at once.
@@ -1297,28 +1419,93 @@ impl App {
                     m.extend(all.map(|(v, l)| Item::choice(v == now, l, Act::View(v))));
                     m.push(Item::Line);
                 }
-                let (hidden, endings) = folder::habits();
-                m.push(Item::choice(hidden, tr("Hidden files"), Act::Hidden(!hidden)));
-                m.push(Item::choice(endings, tr("File name extensions"), Act::Endings(!endings)));
+                let h = folder::habits();
+                let mut put = |on: bool, label: &str, to: Habits| m.push(Item::choice(on, label, Act::Habit(to)));
+                put(h.compact, tr("Compact"), Habits { compact: !h.compact, ..h });
+                put(h.boxes, tr("Check boxes"), Habits { boxes: !h.boxes, ..h });
+                put(h.endings, tr("File name extensions"), Habits { endings: !h.endings, ..h });
+                put(h.hidden, tr("Hidden files"), Habits { hidden: !h.hidden, ..h });
+                if h.hidden {
+                    put(h.system, tr("Protected system files"), Habits { system: !h.system, ..h });
+                }
                 self.open_menu(m, at, false);
             }
-            Act::SortMenu => {
-                let by = self.manner.by;
-                let mut m: Vec<Item> = [By::Name, By::Date, By::Size, By::Kind]
-                    .map(|b| {
-                        let mark = (b == by).then_some(if self.manner.down { g::DOWN } else { g::UP });
-                        Item::Row { glyph: mark, pic: None, label: view::column(b).into(), key: "", act: Act::Sort(b) }
-                    })
-                    .into();
-                m.extend([Item::Line, Item::row(glyph::GROUP, tr("Group by"), menu::MORE, Act::GroupMenu)]);
-                self.open_menu(m, at, false);
+            Act::SortMenu => self.sort_menu(false, at),
+            Act::SortAll => self.sort_menu(true, at),
+            Act::GroupMenu => self.group_menu(at),
+            Act::KinMenu | Act::WhenMenu | Act::BigMenu | Act::ReachMenu => self.sieve_menu(&a, at),
+            Act::Kin(k) => self.sift(|s| s.kin = k),
+            Act::When(w) => self.sift(|s| s.when = w),
+            Act::Big(b) => self.sift(|s| s.big = b),
+            // Taking it off takes off all that is in this menu.
+            Act::Reach(Reach::Below) => self.sift(|s| (s.reach, s.contents, s.packed) = (Reach::Below, false, false)),
+            Act::Reach(r) => self.sift(|s| s.reach = r),
+            Act::Contents(on) => self.sift(|s| s.contents = on),
+            Act::Packed(on) => self.sift(|s| s.packed = on),
+            Act::Days(month, from) => self.days_menu(month, from),
+            Act::Day(None, d) => self.days_menu(d, Some(d)),
+            Act::Day(Some(a), b) => {
+                let (a, b) = if a > b { (b, a) } else { (a, b) };
+                self.sift(|s| s.when = Some(When::Between(a, b)));
             }
-            Act::GroupMenu => {
-                let now = self.manner.group;
-                let mut m = vec![Item::choice(now.is_none(), tr("No groups"), Act::Group(None)), Item::Line];
-                m.extend([By::Name, By::Date, By::Size, By::Kind].map(|b| Item::choice(now == Some(b), view::column(b), Act::Group(Some(b)))));
-                self.open_menu(m, at, false);
+            Act::Recents => self.recent_menu(at),
+            Act::Seek(q) => {
+                self.start_edit(What::Search, TextBox::new(&q));
+                self.look_for();
             }
+            Act::SaveSeek => self.save_search(),
+            Act::OpenSeek(p) => drop(self.open_search(&p)),
+            Act::ForgetSeeks => {
+                self.manner.searches.clear();
+                self.relay();
+                self.keep();
+            }
+            Act::Unseek => self.moved(),
+            Act::PhotoMenu => {
+                let now = self.manner.photos;
+                let m = [(None, tr("Everything")), (Some(true), tr("Pictures")), (Some(false), tr("Videos"))].map(|(p, l)| Item::choice(now == p, l, Act::Photos(p)));
+                self.open_menu(m.into(), at, false);
+            }
+            Act::Photos(p) => {
+                self.manner.photos = p;
+                self.keep();
+                self.moved();
+            }
+            Act::AlbumMenu => self.album_menu(at),
+            Act::Album(p) => {
+                self.album = p;
+                self.moved();
+            }
+            Act::AddAlbum => {
+                let (link, from) = (self.link.clone(), folder::pictures());
+                fileop::alone(move || {
+                    if let Some(p) = fileop::choose_folder(win, &from) {
+                        link.send(Msg::Album(p));
+                    }
+                });
+            }
+            Act::DropAlbum(p) => {
+                let mut v = self.albums();
+                v.retain(|a| !files::same(a, &p));
+                self.set_albums(v);
+            }
+            Act::Size => {}
+            Act::Bigger(on) => {
+                self.set_photo(self.photo_part() + if on { 0.125 } else { -0.125 });
+                self.keep();
+            }
+            Act::Shift(by, left) => self.change_columns(|m| m.shift_column(by, left)),
+            Act::Fit(by) => self.fit(by),
+            Act::Whole => {
+                if self.chosen.on.len() == self.entries.len() {
+                    self.chosen.clear();
+                } else {
+                    self.chosen.all(self.entries.len());
+                }
+                self.dirty = true;
+            }
+            Act::RestoreAll => self.restore_all(),
+            Act::Map | Act::Unmap | Act::UnmapOne(_) => self.drives(a),
             Act::NewMenu => {
                 let mut m = vec![Item::row(glyph::NEW_FOLDER, tr("Folder"), "Ctrl+Shift+N", Act::NewFolder), Item::Line];
                 m.extend(self.kinds.iter().map(|(ext, name)| Item::row(g::FILE, name, "", Act::NewFile(ext.clone()))));
@@ -1335,8 +1522,15 @@ impl App {
                 if !m.is_empty() {
                     m.push(Item::Line);
                 }
+                if self.found.is_some() {
+                    m.extend([Item::row(g::ADD, tr("Save this search"), "", Act::SaveSeek), Item::Line]);
+                }
                 if !self.entries.is_empty() {
                     m.extend([Item::row(glyph::SELECT, tr("Select all"), "Ctrl+A", Act::All), Item::row(glyph::SELECT, tr("Invert selection"), "", Act::TurnRound), Item::Line]);
+                }
+                if matches!(self.trail.here(), Place::Pc | Place::Net) {
+                    m.extend(Self::drive_rows());
+                    m.push(Item::Line);
                 }
                 m.push(Item::row(glyph::NEW_WINDOW, tr("New window"), "Ctrl+N", Act::NewWindow));
                 if matches!(self.trail.here(), Place::Folder(_)) {
@@ -1361,20 +1555,8 @@ impl App {
             Act::Window(p) => new_window(p.path()),
             Act::Unfold(p) => self.unfold(p),
             Act::Edge(_) => {}
-            Act::Column(by) => {
-                match self.manner.without.iter().position(|b| *b == by) {
-                    Some(n) => drop(self.manner.without.remove(n)),
-                    None => self.manner.without.push(by),
-                }
-                self.relay();
-                self.keep();
-            }
-            Act::Group(by) => {
-                self.manner.group = by;
-                let v = self.entries.clone();
-                self.listed(v);
-                self.keep();
-            }
+            Act::Column(by) => self.change_columns(|m| m.turn_column(by)),
+            Act::Group(by) => self.group_by(by),
             Act::NewFile(ext) => {
                 if let Place::Folder(to) = self.trail.here().clone() {
                     self.work(Job::NewFile(to, ext));
@@ -1430,8 +1612,12 @@ impl App {
                     }
                 }
             }
-            Act::Hidden(on) => self.habit(Some(on), None),
-            Act::Endings(on) => self.habit(None, Some(on)),
+            Act::Habit(h) => {
+                if h.system && !self.habits.system {
+                    self.say(tr("Windows needs these files. Without them it may not start.").into());
+                }
+                self.set_habits(h);
+            }
             Act::All => {
                 self.chosen.all(self.entries.len());
                 self.dirty = true;
@@ -1449,22 +1635,20 @@ impl App {
             Act::Close => self.quit = true,
             Act::View(_) if !self.free() => {}
             Act::View(v) => {
-                (self.manner.view, self.manner.list) = (Some(v), v == View::Details);
+                if self.found.is_some() {
+                    self.manner.sought = Some(v);
+                } else {
+                    (self.manner.view, self.manner.list) = (Some(v), v == View::Details);
+                }
                 self.relay();
+                self.look_closer();
                 if !self.chosen.on.is_empty() {
                     self.show(self.chosen.at);
                 }
                 self.keep();
             }
             Act::Sort(_) if !self.free() => {}
-            Act::Sort(by) => {
-                // The newest and the biggest are what one looks for.
-                self.manner.down = if self.manner.by == by { !self.manner.down } else { matches!(by, By::Date | By::Size) };
-                self.manner.by = by;
-                let v = self.entries.clone();
-                self.listed(v);
-                self.keep();
-            }
+            Act::Sort(by) => self.sort_by(by),
             Act::Open => self.open(),
             Act::OpenWith => {
                 if let Some(p) = v.into_iter().next() {
@@ -1589,7 +1773,7 @@ impl App {
                 self.asked.clear();
                 self.find_places();
                 if self.found.is_some() {
-                    self.look_for();
+                    self.look_again();
                 } else {
                     self.ask();
                 }
@@ -1620,13 +1804,6 @@ impl App {
             // Whoever stopped it knows.
             link.send(Msg::Packed(r.map(|_| to).map_err(|e| if e.kind() == std::io::ErrorKind::Interrupted { String::new() } else { e.to_string() })));
         });
-        self.relay();
-    }
-    fn habit(&mut self, hidden: Option<bool>, endings: Option<bool>) {
-        places::set_habit(hidden, endings);
-        self.tree.clear();
-        self.forget();
-        self.ask();
         self.relay();
     }
 
@@ -1660,6 +1837,8 @@ impl App {
                 Item::row(glyph::UNDO, tr("Restore"), "", Act::Restore),
                 Item::row(g::DELETE, tr("Delete for good"), "Del", Act::Delete),
                 Item::Line,
+                Item::row(glyph::UNDO, tr("Restore all"), "", Act::RestoreAll),
+                Item::Line,
                 Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties),
             ];
             return self.open_menu(m, at, false);
@@ -1678,7 +1857,7 @@ impl App {
                 Item::row(g::PIN, tr("Pin to the side"), "", Act::Pin(first.path.clone(), true))
             }
         };
-        if matches!(here, Place::Pc | Place::Net) {
+        if matches!(here, Place::Pc | Place::Net) && self.found.is_none() {
             let mut m = vec![Item::row(glyph::OPEN, tr("Open"), "Enter", Act::Open)];
             if only_folders {
                 m.push(beside);
@@ -1689,6 +1868,9 @@ impl App {
             if one && folder::removable(&first.path) {
                 m.push(Item::row(glyph::EJECT, tr("Eject"), "", Act::Eject(first.path.clone())));
             }
+            if one && folder::mapped(&first.path) {
+                m.push(Item::row(g::CLOSE, tr("Disconnect"), "", Act::UnmapOne(first.path.clone())));
+            }
             // Formatting and the like are in there.
             m.extend([Item::row(g::MORE, tr("More options"), menu::MORE, Act::More), Item::Line, Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties)]);
             self.open_menu(m, at, false);
@@ -1697,7 +1879,7 @@ impl App {
         let can = self.can();
         let program = one && matches!(first.ext().as_str(), "exe" | "bat" | "cmd" | "msi");
         let packed = one && files::packed(&first.ext());
-        let elsewhere = one && (here == Place::Home || self.found.is_some());
+        let elsewhere = one && (matches!(here, Place::Home | Place::Gallery) || self.found.is_some());
         let picture = v.iter().all(|e| matches!(e.ext().as_str(), "png" | "jpg" | "jpeg" | "bmp" | "gif" | "tif" | "tiff" | "webp" | "heic"));
         let mut icons = vec![(g::COPY, tr("Copy"), Act::Copy)];
         if can.change {
@@ -1759,7 +1941,7 @@ impl App {
         let mut v: Vec<String> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).map(|e| e.path.clone()).collect();
         let dir = match self.trail.here() {
             Place::Folder(dir) => dir.clone(),
-            Place::Home | Place::Pc | Place::Net => String::new(),
+            Place::Home | Place::Pc | Place::Net | Place::Gallery => String::new(),
             Place::Bin => return,
         };
         if v.is_empty() && dir.is_empty() {
@@ -1803,12 +1985,23 @@ impl App {
         let mut m = vec![];
         if *self.trail.here() == Place::Bin {
             if !self.entries.is_empty() {
+                m.push(Item::row(glyph::UNDO, tr("Restore all"), "", Act::RestoreAll));
                 m.push(Item::row(g::DELETE, tr("Empty Recycle Bin"), "", Act::EmptyBin));
+                m.push(Item::Line);
             }
+            m.extend([Item::row(view::view_glyph(self.view()), tr("View"), menu::MORE, Act::ViewMenu), Item::row(glyph::SORT, tr("Sort by"), menu::MORE, Act::SortMenu)]);
             m.push(Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh));
             return self.open_menu(m, at, false);
         }
         if !matches!(self.trail.here(), Place::Folder(_)) {
+            match self.trail.here() {
+                Place::Gallery => m.extend([Item::row(g::ADD, tr("Add a folder"), "", Act::AddAlbum), Item::Line]),
+                Place::Pc | Place::Net => {
+                    m.extend(Self::drive_rows());
+                    m.push(Item::Line);
+                }
+                _ => {}
+            }
             m.push(Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh));
             m.push(Item::row(glyph::NEW_WINDOW, tr("New window"), "Ctrl+N", Act::NewWindow));
             return self.open_menu(m, at, false);
@@ -1857,6 +2050,9 @@ impl App {
     fn start_edit(&mut self, what: What, t: TextBox) {
         self.stop_edit(true);
         self.dismiss_menu();
+        if what == What::Search {
+            self.kept = seek::any_kept();
+        }
         self.edit = Some(Edit { what, t, from: 0.0 });
         self.focus = None;
         self.paints += matches!(what, What::Rename(_)) as u64;
@@ -1917,41 +2113,6 @@ impl App {
             _ => {}
         }
     }
-    fn look_for(&mut self) {
-        let Some(e) = self.edit.as_ref().filter(|e| e.what == What::Search) else { return };
-        let q = e.t.text.trim().to_string();
-        // From the start page through everything of one's own, from the disks through all of them.
-        let dirs = match self.trail.here() {
-            Place::Folder(dir) => vec![dir.clone()],
-            Place::Home => vec![folder::profile()],
-            Place::Pc => self.places.disks.iter().map(|d| d.0.clone()).collect(),
-            _ => return,
-        };
-        if self.found.as_ref() == Some(&q) {
-            return;
-        }
-        self.turn += 1;
-        self.turns.store(self.turn, SeqCst);
-        self.chosen = Chosen::default();
-        self.forget();
-        self.trouble = None;
-        self.busy = true;
-        self.scroll_to(0.0, false);
-        if q.is_empty() {
-            self.found = None;
-            // Back to what is in the folder; the field stays.
-            let (link, turn) = (self.link.clone(), self.turn);
-            if let Place::Folder(dir) = self.trail.here() {
-                self.watch = folder::watch(dir, move || link.send(Msg::Changed(turn)));
-            }
-            self.ask();
-        } else {
-            self.found = Some(q.clone());
-            let (hidden, endings) = folder::habits();
-            work::search(&self.link, &self.turns, self.turn, dirs, q, hidden, endings);
-        }
-        self.relay();
-    }
     fn typing(&mut self) {
         self.stale.field = true;
         self.dirty = true;
@@ -2008,6 +2169,10 @@ impl App {
                     What::Search => {
                         self.look_for();
                         self.cancel(Tick::Search);
+                        if let Some(q) = self.found.clone().filter(|q| !q.is_empty()) {
+                            self.manner.remember(&q);
+                            self.keep();
+                        }
                         self.stop_edit(false);
                         if !self.entries.is_empty() {
                             self.chosen.only(0);
@@ -2082,12 +2247,15 @@ impl App {
             Ev::Press(w, b, x, y) => self.press(w, b, x, y),
             Ev::Release(w, b, x, y) => self.release(w, b, x, y),
             Ev::Lost => {
-                if matches!(self.grab, Grab::Band(..) | Grab::Bar(_) | Grab::Text | Grab::Tab(_) | Grab::Edge(..)) && !win::captured() {
+                if matches!(self.grab, Grab::Band(..) | Grab::Bar(_) | Grab::Text | Grab::Tab(_) | Grab::Edge(..) | Grab::Size) && !win::captured() {
                     self.let_go();
                 }
             }
             Ev::Wheel(_, d, x, y) => {
                 self.dismiss_menu();
+                if win::held(VK_CONTROL) && self.in_gallery() {
+                    return self.act(Act::Bigger(d > 0), None);
+                }
                 if win::held(VK_CONTROL) {
                     return self.act(Act::View(self.view().next(d > 0)), None);
                 }
@@ -2106,6 +2274,17 @@ impl App {
                 self.hover = self.hover_at(x, y);
             }
             Ev::Active(_, on) => {
+                let now = folder::habits();
+                if on && now != self.habits {
+                    // Changed in another window, or in one of Windows.
+                    self.habits = now;
+                    self.tree.clear();
+                    if self.found.is_none() {
+                        self.ask();
+                    }
+                    self.paints += 1;
+                    self.relay();
+                }
                 if !on {
                     self.dismiss_menu();
                     if self.edit.as_ref().is_some_and(|e| matches!(e.what, What::Rename(_))) {
@@ -2397,7 +2576,8 @@ impl App {
         let r = self.field_rect();
         let a = self.area();
         let r = if matches!(e.what, What::Rename(_)) { r.offset(a.x, a.y - self.scroll.value(Instant::now())) } else { r };
-        r.contains(x, y)
+        // The cross at its end is a button.
+        r.contains(x, y) && !self.spots.iter().any(|s| s.act == Act::Unseek && s.r.contains(x, y))
     }
     fn caret_to(&mut self, x: f32, select: bool) {
         let r = self.field_rect();
@@ -2440,6 +2620,7 @@ impl App {
                 self.scroll_to((uy - by - a.y - 2.0) / room * self.most(), false);
             }
             Grab::Text => self.caret_to(ux, true),
+            Grab::Size => self.set_photo((ux - self.slide.x - 7.0) / (self.slide.w - 14.0)),
             Grab::Spot(_) => {}
             Grab::Tab(n) => {
                 let to = self.spots.iter().find_map(|s| match s.act {
@@ -2456,7 +2637,7 @@ impl App {
             Grab::Edge(by, from) => {
                 let w = self.columns(self.area().w - 30.0).0;
                 let all = self.columns(self.area().w - 30.0).1.iter().map(|c| c.1).sum::<f32>() + w;
-                self.manner.pull(all, by, ux - from);
+                self.with_table(|m| m.pull(all, by, ux - from));
                 self.grab = Grab::Edge(by, ux);
                 self.relay();
             }
@@ -2504,7 +2685,7 @@ impl App {
             let _ = s.band.hide(self.motion.content_out());
         }
         self.cancel(Tick::Pull);
-        if matches!(self.grab, Grab::Edge(..)) {
+        if matches!(self.grab, Grab::Edge(..) | Grab::Size) {
             self.keep();
         }
         self.grab = Grab::None;
@@ -2540,7 +2721,7 @@ impl App {
         }
         let hit = self.hover_at(ux, uy);
         // The magnifying glass closes its own field.
-        let keep = matches!(hit, Hover::Spot(n) if self.spots[n].act == Act::Search);
+        let keep = matches!(hit, Hover::Spot(n) if self.spots[n].act == Act::Search || self.seeking() && (HEAD..HEAD + 40.0).contains(&self.spots[n].r.y) && n < self.side_from);
         if self.edit.is_some() && !keep {
             let search = self.edit.as_ref().is_some_and(|e| e.what == What::Search);
             if search && self.edit.as_ref().is_some_and(|e| e.t.text.trim() != self.found.as_deref().unwrap_or("")) {
@@ -2560,6 +2741,12 @@ impl App {
                     self.grab = Grab::Tab(n);
                     win::capture(Some(self.win));
                 }
+                (Button::Left, Act::Size) => {
+                    self.grab = Grab::Size;
+                    win::capture(Some(self.win));
+                    return self.moves(w, x, y);
+                }
+                (Button::Left, Act::Edge(by)) if self.twice(x, y, None) => self.fit(Some(by)),
                 (Button::Left, Act::Edge(by)) => {
                     self.grab = Grab::Edge(by, ux);
                     win::capture(Some(self.win));
@@ -2584,6 +2771,7 @@ impl App {
             _ => None,
         };
         match (b, item) {
+            (Button::Left, Some(i)) if self.on_tick(i, ux, uy) => self.chosen.click(i, true, false),
             (Button::Left, Some(i)) => {
                 if self.twice(x, y, Some(i)) && !ctrl && !shift {
                     self.chosen.only(i);
@@ -2645,7 +2833,7 @@ impl App {
                         Act::Go(Place::Bin) => vec![Item::row(glyph::OPEN, tr("Open"), "", Act::Go(Place::Bin)), Item::row(g::DELETE, tr("Empty Recycle Bin"), "", Act::EmptyBin)],
                         Act::Tab(n) => return self.tab_menu(*n, (x, y)),
                         // Which columns there are.
-                        Act::Sort(_) | Act::Edge(_) => files::COLUMNS.map(|b| Item::choice(!self.manner.without.contains(&b), view::column(b), Act::Column(b))).into(),
+                        Act::Sort(b) | Act::Edge(b) => return self.column_menu(Some(*b), (x, y)),
                         Act::Go(p) if n >= self.side_from => {
                             let mut m = vec![
                                 Item::row(glyph::OPEN, tr("Open"), "", Act::Go(p.clone())),
@@ -2655,9 +2843,16 @@ impl App {
                             if let Place::Folder(f) = p {
                                 let on = self.places.home.iter().any(|h| files::same(&h.0, f));
                                 m.push(if on { Item::row(g::UNPIN, tr("Unpin"), "", Act::Pin(f.clone(), false)) } else { Item::row(g::PIN, tr("Pin to the side"), "", Act::Pin(f.clone(), true)) });
+                                if folder::mapped(f) {
+                                    m.push(Item::row(g::CLOSE, tr("Disconnect"), "", Act::UnmapOne(f.clone())));
+                                }
                                 if folder::removable(f) {
                                     m.push(Item::row(glyph::EJECT, tr("Eject"), "", Act::Eject(f.clone())));
                                 }
+                            }
+                            if matches!(p, Place::Pc | Place::Net) {
+                                m.push(Item::Line);
+                                m.extend(Self::drive_rows());
                             }
                             m
                         }

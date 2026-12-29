@@ -1,15 +1,18 @@
 //! What the file manager does on other threads, and how the answers come back.
 use smooth_core::color::Color;
-use smooth_core::files::{Entry, Place};
+use smooth_core::files::{By, Entry, Place};
+use smooth_core::sieve::Kin;
 use smooth_platform::about::About;
 use smooth_platform::fileop::{self, Done, Job};
-use smooth_platform::folder::{self, Places};
+use smooth_platform::folder::{self, Habits, Places, Quest};
 use smooth_platform::image::Pixels;
+use smooth_platform::inner;
 use smooth_platform::places;
 use smooth_platform::util::{hwnd, thread};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -17,6 +20,12 @@ pub enum Msg {
     /// The answer to the question with this number.
     Listed(u64, Result<Vec<Entry>, String>),
     Found(u64, Vec<Entry>, bool),
+    /// What a closer look has told, and what it was for.
+    Looked(u64, Vec<By>, Vec<(String, inner::Look)>),
+    /// There may be another drive now, or one less.
+    Drives,
+    /// Another folder for the gallery.
+    Album(String),
     /// Something in the folder is different now.
     Changed(u64),
     Places(Places),
@@ -59,9 +68,9 @@ impl Link {
     }
 }
 
-/// `endings`: files keep the end of their names.
-pub fn list(link: &Link, turn: u64, at: Place, hidden: bool, endings: bool) {
-    let link = link.clone();
+/// `photos`: where the gallery looks, and whether for one kind alone.
+pub fn list(link: &Link, turns: &Arc<AtomicU64>, turn: u64, at: Place, habits: Habits, photos: (Vec<String>, Option<Kin>)) {
+    let (link, turns) = (link.clone(), turns.clone());
     // Archives and the network want the kind of thread that windows have.
     fileop::alone(move || {
         let r = match at {
@@ -70,25 +79,51 @@ pub fn list(link: &Link, turn: u64, at: Place, hidden: bool, endings: bool) {
             Place::Home => places::home().map_err(|e| e.message()),
             Place::Pc => places::pc().map_err(|e| e.message()),
             Place::Net => places::net().map_err(|e| e.message()),
+            Place::Gallery => Ok(folder::gallery(&photos.0, photos.1, habits, || turns.load(SeqCst) != turn)),
         };
         link.send(Msg::Listed(
             turn,
             r.map(|mut v| {
-                v.retain(|e| hidden || !e.hidden);
-                folder::dress(&mut v, endings);
+                v.retain(|e| habits.shows(e));
+                folder::dress(&mut v, habits.endings);
                 v
             }),
         ))
     });
 }
-pub fn search(link: &Link, turns: &Arc<AtomicU64>, turn: u64, dirs: Vec<String>, query: String, hidden: bool, endings: bool) {
+pub fn search(link: &Link, turns: &Arc<AtomicU64>, turn: u64, quest: Quest) {
     let (link, turns) = (link.clone(), turns.clone());
-    thread("search", move || {
-        folder::search(&dirs, &query, hidden, &turns, |mut v, end| {
-            folder::dress(&mut v, endings);
+    // What is in documents and archives is only told to a thread like those with windows.
+    fileop::alone(move || {
+        if turns.load(SeqCst) != turn {
+            return;
+        }
+        folder::search(&quest, &turns, |mut v, end| {
+            folder::dress(&mut v, quest.habits.endings);
             link.send(Msg::Found(turn, v, end))
         })
     });
+}
+/// Look into these, given by what they are known by and where they are, until something else is asked for.
+pub fn look(link: &Link, turns: &Arc<AtomicU64>, turn: u64, v: Vec<(String, String)>, wanted: Vec<By>) {
+    let (v, next) = (Arc::new(v), Arc::new(AtomicUsize::new(0)));
+    for _ in 0..3.min(v.len()) {
+        let (link, turns, v, next, wanted) = (link.clone(), turns.clone(), v.clone(), next.clone(), wanted.clone());
+        fileop::alone(move || {
+            let (mut some, mut last) = (vec![], Instant::now());
+            while turns.load(SeqCst) == turn {
+                let Some((key, path)) = v.get(next.fetch_add(1, SeqCst)) else { break };
+                some.push((key.clone(), inner::look(path, &wanted)));
+                if last.elapsed() > Duration::from_millis(700) {
+                    link.send(Msg::Looked(turn, wanted.clone(), std::mem::take(&mut some)));
+                    last = Instant::now();
+                }
+            }
+            if !some.is_empty() {
+                link.send(Msg::Looked(turn, wanted, some));
+            }
+        });
+    }
 }
 
 /// A picture somebody wants to see.

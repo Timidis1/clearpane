@@ -87,6 +87,7 @@ fn here(t: Topic) -> Vec<&'static str> {
             tr("Transparent windows"),
             tr("Animations"),
             tr("File manager"),
+            tr("Copy and delete popups"),
             tr("Title bars"),
             tr("Task Manager"),
         ],
@@ -371,6 +372,7 @@ fn rows(l: &mut List, t: Topic) {
             l.section(tr("Use these instead of the Windows ones"));
             for (p, name) in [
                 (Part::Files, tr("File manager")),
+                (Part::Popups, tr("Copy and delete popups")),
                 (Part::Tasks, tr("Task Manager")),
                 (Part::Prefs, tr("Settings")),
                 (Part::Menu, tr("Right-click menu")),

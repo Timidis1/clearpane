@@ -130,9 +130,10 @@ pub enum Part {
     Menu,
     /// 0 from the wallpaper, 1 the one of Windows.
     Accent,
+    Popups,
 }
 impl Part {
-    pub const ALL: [Part; 9] = [Part::Taskbar, Part::Files, Part::Tasks, Part::Prefs, Part::TitleBars, Part::Notifications, Part::Theme, Part::Menu, Part::Accent];
+    pub const ALL: [Part; 10] = [Part::Taskbar, Part::Files, Part::Tasks, Part::Prefs, Part::TitleBars, Part::Notifications, Part::Theme, Part::Menu, Part::Accent, Part::Popups];
     pub fn number(self) -> usize {
         Part::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
@@ -146,6 +147,7 @@ impl Part {
             Part::Notifications => c.home.notifications,
             Part::Theme => c.look.sun,
             Part::Menu => c.general.replace_menu,
+            Part::Popups => c.general.replace_popups,
             Part::Accent => c.look.accent == "windows",
         }
     }
@@ -159,6 +161,7 @@ impl Part {
             Part::TitleBars => c.general.title_bars = on,
             Part::Notifications => c.home.notifications = on,
             Part::Menu => c.general.replace_menu = on,
+            Part::Popups => c.general.replace_popups = on,
             Part::Accent => c.look.accent = if on { "windows".into() } else { String::new() },
             // The shell goes along with whatever Windows does.
             Part::Theme => (c.look.sun, c.look.theme) = (v == 2, Theme::Auto),

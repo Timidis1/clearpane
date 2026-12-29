@@ -66,6 +66,8 @@ pub enum More {
 pub struct Map {
     pub scale: f32,
     pub main: isize,
+    /// Its edges do not resize it.
+    pub fixed: bool,
     /// How far down the window can be moved by, in units of the interface.
     pub top: f32,
     /// Everything in the top row that is not for moving the window, in pixels.
@@ -124,7 +126,7 @@ fn what_is_at(h: HWND, x: i32, y: i32) -> u32 {
     MAP.with_borrow(|m| {
         let edge = (EDGE * m.scale) as i32;
         let (fx, fy) = (px as f32, py as f32);
-        if !zoomed(h) {
+        if !zoomed(h) && !m.fixed {
             // A corner is easier to catch than an edge.
             let near = |v: i32, end: i32, by: i32| if v < by { -1 } else { (v >= end - by) as i32 };
             let on = near(px, w, edge) != 0 || near(py, hh, edge) != 0;
@@ -262,7 +264,8 @@ pub fn register(who: Who, icon: HICON) -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let c = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: who.class, hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: icon, ..Default::default() };
-        if RegisterClassW(&c) == 0 {
+        // Several windows of a kind may live in one program, each on a thread of its own.
+        if RegisterClassW(&c) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
             return Err(Error::from_thread());
         }
         Ok(())

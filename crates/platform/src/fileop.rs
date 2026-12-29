@@ -4,6 +4,7 @@ use crate::util::{hwnd, take};
 use smooth_core::files;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
@@ -127,10 +128,39 @@ pub fn alone(f: impl FnOnce() + Send + 'static) {
 }
 /// Does its work on a thread of its own and tells what came of it. `owner`: the window that questions belong to.
 pub fn start(job: Job, owner: isize, done: impl FnOnce(Done) + Send + 'static) {
-    alone(move || done(carry_out(&job, owner)));
+    let busy = Busy::new();
+    alone(move || {
+        done(carry_out(&job, owner));
+        drop(busy);
+    });
+}
+/// Jobs that are not done yet, for a program that wants to end.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
+pub fn busy() -> bool {
+    BUSY.load(SeqCst) > 0
+}
+/// Is more than one under way?
+pub fn several() -> bool {
+    BUSY.load(SeqCst) > 1
+}
+struct Busy;
+impl Busy {
+    fn new() -> Busy {
+        BUSY.fetch_add(1, SeqCst);
+        Busy
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.fetch_sub(1, SeqCst);
+    }
 }
 /// Needs a single-threaded apartment.
 pub fn carry_out(job: &Job, owner: isize) -> Done {
+    let _busy = Busy::new();
+    if let Some(done) = crate::carry::run(job, owner) {
+        return done;
+    }
     let made = Made::default();
     let goes: Vec<(String, String)> = match job {
         Job::Copy(v, to) | Job::Move(v, to) => v.iter().map(|f| (f.clone(), files::join(to, files::last(f)))).collect(),
@@ -248,8 +278,12 @@ fn in_bin(v: &[String], verb: PCSTR, owner: isize) -> Result<()> {
 }
 /// Empty the Recycle Bin. Windows asks first.
 pub fn empty_bin(owner: isize) {
-    alone(move || unsafe {
-        let _ = SHEmptyRecycleBinW(Some(hwnd(owner)), None, 0);
+    let busy = Busy::new();
+    alone(move || {
+        if !crate::carry::empty(owner) {
+            let _ = unsafe { SHEmptyRecycleBinW(Some(hwnd(owner)), None, 0) };
+        }
+        drop(busy);
     });
 }
 
@@ -363,6 +397,21 @@ pub fn everything(paths: &[String], owner: isize, x: i32, y: i32) -> Result<()> 
 }
 
 /// Let a folder be chosen. Blocks, so it needs a thread of its own.
+/// Where to keep something new. `ext` without the dot, with what such files are called.
+pub fn choose_file(owner: isize, from: &str, name: &str, ext: &str, kind: &str) -> Option<String> {
+    unsafe {
+        let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL).ok()?;
+        let (kind, mask, ext) = (HSTRING::from(kind), HSTRING::from(format!("*.{ext}")), HSTRING::from(ext));
+        d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: PCWSTR(mask.as_ptr()) }]).ok()?;
+        d.SetDefaultExtension(&ext).ok()?;
+        d.SetFileName(&HSTRING::from(name)).ok()?;
+        if let Ok(i) = item(from) {
+            let _ = d.SetFolder(&i);
+        }
+        d.Show(Some(hwnd(owner))).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take)
+    }
+}
 pub fn choose_folder(owner: isize, from: &str) -> Option<String> {
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;

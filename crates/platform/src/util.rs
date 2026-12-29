@@ -66,6 +66,12 @@ pub fn to_local(utc: i64) -> i64 {
         ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
     }
 }
+/// The other way round.
+pub fn to_utc(local: i64) -> i64 {
+    // Around the change of the clock the first guess may be an hour off.
+    let near = local - (to_local(local) - local);
+    near + local - to_local(near)
+}
 pub fn local_now() -> i64 {
     to_local(now())
 }

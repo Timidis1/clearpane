@@ -208,6 +208,8 @@ pub struct General {
     pub replace_tasks: bool,
     /// Win+I opens our window for the settings of Windows.
     pub replace_settings: bool,
+    /// What comes up while files are copied, moved or deleted.
+    pub replace_popups: bool,
     /// The right button on the desktop opens our menu.
     pub replace_menu: bool,
     /// Give the windows of other programs title bars and borders that match.
@@ -436,6 +438,7 @@ impl Default for General {
             replace_files: true,
             replace_tasks: true,
             replace_settings: true,
+            replace_popups: true,
             replace_menu: true,
             title_bars: true,
             win_key: true,

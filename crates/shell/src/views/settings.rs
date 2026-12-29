@@ -24,6 +24,7 @@ pub fn part_glyph(p: crate::desk::Part) -> char {
     match p {
         Taskbar => g::APPS,
         Files => g::FOLDER,
+        Popups => g::COPY,
         Tasks => g::SPEED,
         Prefs => g::SETTINGS,
         TitleBars => crate::desk::glyph::TITLE_BAR,
@@ -273,6 +274,7 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open in Clearpane Files"), cfg.general.replace_files, |c| c.general.replace_files ^= true);
+            l.toggle(tr("Replace the file popups"), tr("Copying, moving and deleting get windows from Clearpane"), cfg.general.replace_popups, |c| c.general.replace_popups ^= true);
             l.toggle(tr("Replace the Task Manager"), tr("Ctrl+Shift+Esc opens the one from Clearpane"), cfg.general.replace_tasks, |c| c.general.replace_tasks ^= true);
             l.toggle(tr("Replace the Windows settings"), tr("Win+I opens the window from Clearpane"), cfg.general.replace_settings, |c| c.general.replace_settings ^= true);
             l.toggle(tr("Match the right-click menu"), tr("On the desktop. Hold Shift for the one from Windows"), cfg.general.replace_menu, |c| c.general.replace_menu ^= true);

@@ -23,18 +23,19 @@ use windows_numerics::Vector2;
 
 pub const CORNER: f32 = 22.0;
 /// Between the edge and the list of places.
-const MARGIN: f32 = 13.0;
-const SIDE_ROW: f32 = 36.0;
+pub const MARGIN: f32 = 13.0;
 /// Room around the things in the list, for the ring and the highlight.
-const AIR: f32 = 8.0;
+pub const AIR: f32 = 8.0;
 const SOFT: f32 = 14.0;
-const NAME: f32 = 13.0;
+pub const NAME: f32 = 13.0;
 const LINE: f32 = 18.0;
 /// The row of tabs with the way below it, the row of buttons, the line at the bottom, a heading in the list.
 pub const HEAD: f32 = 86.0;
 const BAR: f32 = 42.0;
 const FOOT: f32 = 30.0;
 const TITLE: f32 = 38.0;
+/// A day in the gallery.
+const DAY: f32 = 46.0;
 /// What is known about the chosen thing, at the right.
 const PANE: f32 = 282.0;
 
@@ -66,6 +67,7 @@ pub mod glyph {
     pub const SELECT: char = '\u{E8B3}';
     pub const TILES: char = '\u{F0E2}';
     pub const NEW: char = '\u{E710}';
+    pub const WIDTH: char = '\u{E9A6}';
 }
 
 /// Something to press outside of the list.
@@ -83,6 +85,8 @@ pub struct Spot {
     pub arrow: bool,
     /// How far a folder in the tree is moved in.
     pub dent: f32,
+    /// One of the round buttons above what was found: 1 as it is, 2 when something was chosen, 3 the cross in it.
+    pub pill: u8,
 }
 impl Spot {
     /// Says its name when the pointer rests on it, because it does not show it.
@@ -243,19 +247,12 @@ fn fold(v: &mut Vec<Spot>, row: Rect, path: &str, open: bool, name: &str) {
         text: false,
         arrow: false,
         dent: 0.0,
+        pill: 0,
     });
 }
 /// Small ones are rounded up: only what is empty has nothing.
-fn size(n: u64) -> String {
+pub fn size(n: u64) -> String {
     ui::bytes(if n < 1_000_000 { n.div_ceil(1024) * 1024 } else { n })
-}
-pub fn column(by: By) -> &'static str {
-    match by {
-        By::Name => tr("Name"),
-        By::Date => tr("Date"),
-        By::Kind => tr("Type"),
-        By::Size => tr("Size"),
-    }
 }
 pub fn view_glyph(v: View) -> char {
     match v {
@@ -279,6 +276,7 @@ fn key_of(a: &Act) -> &'static str {
         Act::Rename => "F2",
         Act::Delete => "Del",
         Act::Pane => "Alt+P",
+        Act::Unseek => "Esc",
         _ => "",
     }
 }
@@ -331,6 +329,16 @@ fn picture(p: &Painter, b: &Bitmap, a: Rect, inside: bool, shade: f32, air: f32)
     }
 }
 
+fn draw_tick(p: &Painter, pal: &Palette, r: Rect, on: bool) {
+    if on {
+        p.fill(r, 6.0, pal.accent);
+        p.icon(g::CHECK, r, 11.0, pal.on_accent);
+    } else {
+        p.fill(r, 6.0, pal.solid.alpha(0.55));
+        p.stroke(r.inset(0.6, 0.6), 5.4, 1.2, pal.text.alpha(0.6));
+    }
+}
+
 impl App {
     pub fn name_height(&self, s: &str, w: f32) -> f32 {
         if short(s, w) {
@@ -351,21 +359,22 @@ impl App {
     /// The start page and the disks always look the same; what was found needs room for where it is.
     pub fn view(&self) -> View {
         match self.trail.here() {
-            _ if self.found.is_some() => View::Details,
+            _ if self.found.is_some() => self.manner.sought.unwrap_or(View::Details),
+            Place::Gallery => View::Photos,
             Place::Home | Place::Pc | Place::Net => View::Tiles,
             _ => self.manner.view(),
         }
     }
     /// Can it be shown and sorted in other ways?
     pub fn free(&self) -> bool {
-        self.found.is_none() && matches!(self.trail.here(), Place::Folder(_) | Place::Bin)
+        self.found.is_some() || matches!(self.trail.here(), Place::Folder(_) | Place::Bin)
     }
-    fn unit(&self) -> (f32, f32) {
+    pub fn unit(&self) -> (f32, f32) {
         (self.size.0 as f32 / self.k, self.size.1 as f32 / self.k)
     }
     fn side_width(&self) -> f32 {
         let p = &self.places;
-        let all = p.home.iter().chain(&p.disks).map(|p| p.1.as_str()).chain([p.bin.as_str(), p.pc.as_str(), p.home_name.as_str(), p.net.as_str()]);
+        let all = p.home.iter().chain(&p.disks).map(|p| p.1.as_str()).chain([p.bin.as_str(), p.pc.as_str(), p.home_name.as_str(), p.net.as_str(), p.gallery.as_str()]);
         let w = all.map(|s| self.gfx.shared.measure(s, NAME, 600, None).0).fold(0.0, f32::max);
         (w.ceil() + 44.0 + 34.0).clamp(168.0, 250.0)
     }
@@ -393,7 +402,7 @@ impl App {
             View::Medium => (104.0, 10.0, 62.0),
             View::List => (210.0, 8.0, 0.0),
             View::Tiles => (236.0, 10.0, 0.0),
-            View::Details => (0.0, 0.0, 0.0),
+            View::Details | View::Photos => (0.0, 0.0, 0.0),
         }
     }
     /// How big an icon is.
@@ -403,8 +412,11 @@ impl App {
             View::Large => 72.0,
             View::Medium => 46.0,
             View::Tiles => 40.0,
+            View::Details if self.habits.compact => 20.0,
             View::Details => 26.0,
+            View::List if self.habits.compact => 17.0,
             View::List => 20.0,
+            View::Photos => 48.0,
         }
     }
     /// The height of the picture in a cell.
@@ -420,7 +432,7 @@ impl App {
     }
     /// The width of the name in a table, and the columns beside it.
     pub fn columns(&self, w: f32) -> (f32, Vec<(By, f32)>) {
-        self.manner.table(w - 48.0 - 8.0)
+        self.table().table(w - self.lead() - 8.0)
     }
     fn below(&self, e: &Entry) -> Option<String> {
         self.found.as_ref()?;
@@ -444,6 +456,21 @@ impl App {
             self.name_height(s, (w / 8.0).floor() * 8.0)
         }
     }
+    /// How high a place at the side is, and how much of that is no text.
+    fn side_row(&self) -> f32 {
+        if self.habits.compact {
+            28.0
+        } else {
+            36.0
+        }
+    }
+    fn title_height(&self) -> f32 {
+        if self.view() == View::Photos {
+            DAY
+        } else {
+            TITLE
+        }
+    }
     pub fn arrange(&mut self) {
         self.side_w = self.side_width();
         // Whatever is at the top stays there.
@@ -458,7 +485,8 @@ impl App {
         let n = self.entries.len();
         let view = self.view();
         let heads = files::headings(&self.entries);
-        let (groups, title) = if heads.is_empty() { (vec![n], 0.0) } else { (heads.iter().map(|h| h.1).collect(), TITLE) };
+        let (groups, title) = if heads.is_empty() { (vec![n], 0.0) } else { (heads.iter().map(|h| h.1).collect(), self.title_height()) };
+        let (tight, pad) = (self.habits.compact, self.pad());
         self.heads = heads;
         let (least, gap, _) = self.cells();
         self.sheet = match view {
@@ -467,14 +495,15 @@ impl App {
                 Sheet::under(&groups, title, w, 0.0, 0.0, 2.0, |i, _| {
                     let e = &self.entries[i];
                     let sub = self.below(e).map_or(0.0, |s| self.name_height(&s, name));
-                    (self.label_height(i, name) + sub + 16.0).max(36.0)
+                    (self.label_height(i, name) + sub + if tight { 7.0 } else { 16.0 }).max(if tight { 26.0 } else { 36.0 })
                 })
             }
-            View::List => Sheet::under(&groups, title, w, least, gap, 2.0, |i, cell| (self.label_height(i, cell - 48.0) + 14.0).max(32.0)),
+            View::List => Sheet::under(&groups, title, w, least, gap, 2.0, |i, cell| (self.label_height(i, cell - 48.0 - pad) + if tight { 5.0 } else { 14.0 }).max(if tight { 24.0 } else { 32.0 })),
+            View::Photos => Sheet::shaped(&groups, title, w, self.manner.photo, 7.0, |i| Some(self.entries[i].ratio).filter(|r| *r > 0.0).unwrap_or(1.5)),
             View::Tiles => Sheet::under(&groups, title, w, least, gap, 8.0, |i, cell| {
                 let e = &self.entries[i];
                 let more = if e.space.is_some() { 26.0 } else { self.line_below(e).map_or(0.0, |s| self.name_height(&s, cell - 74.0)) };
-                (self.label_height(i, cell - 74.0) + more + 20.0).max(62.0)
+                (self.label_height(i, cell - 74.0 - pad) + more + 20.0).max(62.0)
             }),
             _ => {
                 // A row of folders does without the room for pictures.
@@ -515,7 +544,7 @@ impl App {
     pub fn spots(&mut self) {
         let (w, h) = self.unit();
         let mut v: Vec<Spot> = vec![];
-        let spot = |r, act, label: &str, alive| Spot { r, act, label: label.into(), radius: 9.0, on: false, alive, glyph: None, text: false, arrow: false, dent: 0.0 };
+        let spot = |r, act, label: &str, alive| Spot { r, act, label: label.into(), radius: 9.0, on: false, alive, glyph: None, text: false, arrow: false, dent: 0.0, pill: 0 };
         let icon = |r, act, glyph, label: &str, alive| Spot { glyph: Some(glyph), ..spot(r, act, label, alive) };
         let here = self.trail.here().clone();
         // The window.
@@ -599,9 +628,18 @@ impl App {
         // The rest of the lane is for typing.
         v.push(Spot { radius: 10.0, ..spot(self.lane, Act::Path, tr("Folder"), true) });
         if seek > 0.0 {
+            if self.found.is_some() {
+                v.push(icon(rect(self.seek.right() - 29.0, 50.0, 26.0, 26.0), Act::Unseek, g::CLOSE, tr("Stop searching"), true));
+            }
             v.push(Spot { radius: 10.0, ..spot(self.seek, Act::Search, tr("Search"), true) });
         }
-        self.buttons(&mut v);
+        if self.seeking() {
+            self.pills(&mut v);
+        } else if self.in_gallery() {
+            self.gallery_row(&mut v);
+        } else {
+            self.buttons(&mut v);
+        }
         // The line at the bottom.
         let y = h - FOOT + 1.0;
         if self.packing.is_some() {
@@ -622,7 +660,7 @@ impl App {
                 continue;
             };
             let dent = (deep as f32 * 14.0).min(70.0);
-            let high = self.name_height(&name, self.side_w - 44.0 - 34.0 - dent) + SIDE_ROW - LINE;
+            let high = self.name_height(&name, self.side_w - 44.0 - 34.0 - dent) + self.side_row() - LINE;
             let a = rect(MARGIN, y, self.side_w, high);
             if let (true, Place::Folder(p)) = (folds, &to) {
                 let open = self.tree.contains_key(&p.to_lowercase());
@@ -641,18 +679,21 @@ impl App {
             let a = self.area();
             let w = a.w - 2.0 * AIR - 14.0;
             let (name, all) = self.columns(w);
-            let x = a.x + AIR + 48.0;
+            let x = a.x + AIR + self.lead();
             let y = a.y - 27.0;
-            let sorts = self.found.is_none();
+            if self.habits.boxes {
+                let on = self.chosen.on.len() == self.entries.len();
+                v.push(Spot { on, radius: 6.0, ..spot(rect(a.x + AIR + 9.0, y + 3.0, 18.0, 18.0), Act::Whole, tr("Select all"), true) });
+            }
             let mut to = x + name;
             for (by, w) in &all {
                 v.push(Spot { radius: 3.0, ..spot(rect(to - 4.0, y + 3.0, 7.0, 18.0), Act::Edge(*by), "", true) });
                 to += w;
             }
-            v.push(Spot { radius: 7.0, ..spot(rect(x - 8.0, y, name, 24.0), Act::Sort(By::Name), tr("Name"), sorts) });
+            v.push(Spot { radius: 7.0, ..spot(rect(x - 8.0, y, name, 24.0), Act::Sort(By::Name), tr("Name"), true) });
             let mut to = x + name;
             for (by, w) in all {
-                v.push(Spot { radius: 7.0, ..spot(rect(to, y, w - 2.0, 24.0), Act::Sort(by), column(by), sorts) });
+                v.push(Spot { radius: 7.0, ..spot(rect(to, y, w - 2.0, 24.0), Act::Sort(by), self.column(by), true) });
                 to += w;
             }
         }
@@ -673,6 +714,7 @@ impl App {
         let bin = *self.trail.here() == Place::Bin;
         if bin {
             all.push(Some((Act::EmptyBin, g::DELETE, tr("Empty Recycle Bin"), true, false, !self.entries.is_empty())));
+            all.push(Some((Act::RestoreAll, glyph::UNDO, tr("Restore all"), true, false, !self.entries.is_empty())));
             all.push(Some((Act::Restore, glyph::UNDO, tr("Restore"), true, false, c.some)));
             all.push(Some((Act::Delete, g::DELETE, tr("Delete for good"), false, false, c.some)));
         } else {
@@ -712,7 +754,19 @@ impl App {
             let w = wide(b, named);
             if let Some((act, g, label, text, arrow, alive)) = b {
                 let on = *act == Act::Pane && self.manner.pane;
-                v.push(Spot { r: rect(x, y, w, 32.0), act: act.clone(), label: label.to_string(), radius: 9.0, on, alive: *alive, glyph: Some(*g), text: *text && named, arrow: *arrow, dent: 0.0 });
+                v.push(Spot {
+                    r: rect(x, y, w, 32.0),
+                    act: act.clone(),
+                    label: label.to_string(),
+                    radius: 9.0,
+                    on,
+                    alive: *alive,
+                    glyph: Some(*g),
+                    text: *text && named,
+                    arrow: *arrow,
+                    dent: 0.0,
+                    pill: 0,
+                });
             }
             w
         };
@@ -756,7 +810,7 @@ impl App {
             Place::Folder(p) if self.found.is_none() => Some(p.clone()),
             _ => None,
         };
-        MAP.set(frame::Map { scale: k, main, top: HEAD, solid, maximize, drops, here });
+        MAP.set(frame::Map { scale: k, main, top: HEAD, solid, maximize, drops, here, ..Default::default() });
     }
 
     fn icon_of(&self, path: &str, px: f32) -> Option<Rc<Bitmap>> {
@@ -773,9 +827,14 @@ impl App {
         if !own {
             icon.key = if e.folder { "*\\".into() } else { format!("*.{ext}") };
         }
-        let cell = if self.view() == View::Tiles { 72.0 } else { self.sheet.cell * 1.35 };
-        let cell = (cell * self.k).round().clamp(64.0, 512.0) as i32;
-        ((inside && !e.folder).then(|| Want { key: format!("{} {}", e.path, e.modified), from: e.path.clone(), inside: true, px: cell }), icon)
+        let cell = match self.view() {
+            View::Tiles => 72.0,
+            // In steps, so that the slider does not ask for all of them again and again.
+            View::Photos => ((self.manner.photo * 1.7 * self.k / 256.0).ceil() * 256.0) / self.k,
+            _ => self.sheet.cell * 1.35,
+        };
+        let cell = (cell * self.k).round().clamp(64.0, 768.0) as i32;
+        ((inside && !e.folder).then(|| Want { key: super::seek::key_of(e), from: e.path.clone(), inside: true, px: cell }), icon)
     }
 
     pub fn paint(&mut self) -> Result<()> {
@@ -797,7 +856,7 @@ impl App {
         if can != self.could {
             self.could = can;
             self.spots();
-            (self.stale.top, self.stale.foot, self.stale.pane) = (true, true, true);
+            (self.stale.top, self.stale.foot, self.stale.pane, self.stale.head) = (true, true, true, true);
         }
         let tabs: Vec<Want> = (0..self.tabs.len()).map(|n| self.want_icon(self.tab_place(n).path(), 18.0)).collect();
         // The rows at the top.
@@ -816,16 +875,41 @@ impl App {
                             Some(q) => (q.as_str(), pal.text),
                             None => (tr("Search"), pal.dim),
                         };
-                        let long = p.measure(said, NAME, 400) > self.seek.w - 44.0;
-                        p.text(said, rect(self.seek.x + 34.0, self.seek.y, self.seek.w - 42.0, self.seek.h), Ui::style(if long { 10.0 } else { NAME }, 400, col, Align::Left));
+                        let more = if self.found.is_some() { 24.0 } else { 0.0 };
+                        let long = p.measure(said, NAME, 400) > self.seek.w - 44.0 - more;
+                        p.text(said, rect(self.seek.x + 34.0, self.seek.y, self.seek.w - 42.0 - more, self.seek.h), Ui::style(if long { 10.0 } else { NAME }, 400, col, Align::Left));
                     }
                 }
                 // The tab in front first: the button that closes it lies on it.
                 if let Some(x) = self.spots.iter().find(|x| x.on && matches!(x.act, Act::Tab(_))) {
                     p.fill(x.r, x.radius, pal.raised);
                 }
-                for x in &self.spots[..self.side_from] {
-                    let col = if x.alive { pal.text } else { faint };
+                for x in self.spots[..self.side_from].iter().filter(|x| x.pill == 1 || x.pill == 2) {
+                    let on = x.pill == 2;
+                    p.fill(x.r, x.radius, if on { pal.accent } else { pal.raised });
+                    p.text(&x.label, rect(x.r.x + 13.0, x.r.y, x.r.w - 30.0, x.r.h), Ui::style(NAME, 600, if on { pal.on_accent } else { pal.text }, Align::Left));
+                    if x.arrow {
+                        p.icon(g::DOWN, rect(x.r.right() - 25.0, x.r.y + 1.0, 14.0, x.r.h), 8.0, pal.dim);
+                    }
+                }
+                if let Some((t, r)) = self.count.as_ref().filter(|_| self.seeking()) {
+                    p.text(t, *r, Ui::style(12.5, 400, pal.dim, Align::Left));
+                }
+                if self.slide.w > 0.0 && self.in_gallery() && !self.seeking() {
+                    let line = rect(self.slide.x, self.slide.cy() - 2.0, self.slide.w, 4.0);
+                    let at = line.x + 7.0 + (line.w - 14.0) * self.photo_part();
+                    p.fill(line, 2.0, pal.track);
+                    p.fill(Rect { w: at - line.x, ..line }, 2.0, pal.accent);
+                    p.fill(rect(at - 7.0, line.cy() - 7.0, 14.0, 14.0), 7.0, smooth_core::color::rgb(0xffffff));
+                }
+                for x in self.spots[..self.side_from].iter().filter(|x| x.pill != 1 && x.pill != 2) {
+                    let col = if x.pill == 3 {
+                        pal.on_accent
+                    } else if x.alive {
+                        pal.text
+                    } else {
+                        faint
+                    };
                     if let Act::Tab(n) = x.act {
                         let narrow = x.r.w < 50.0;
                         if let Some(b) = icons.get(n).and_then(|b| b.as_ref()) {
@@ -852,7 +936,10 @@ impl App {
                     }
                     let size = match x.act {
                         Act::Minimize | Act::Maximize | Act::Close => 10.5,
-                        Act::CloseTab(_) => 9.5,
+                        Act::CloseTab(_) | Act::Unseek => 9.5,
+                        Act::Bigger(false) => 12.0,
+                        Act::Bigger(true) => 18.0,
+                        _ if x.pill == 3 => 9.5,
                         _ => 15.0,
                     };
                     if x.text {
@@ -909,7 +996,7 @@ impl App {
                     }
                     p.text(
                         &breakable(&x.label),
-                        rect(r.x + 44.0 + x.dent, r.y + (SIDE_ROW - LINE) / 2.0, r.w - 44.0 - 32.0 - x.dent, r.h),
+                        rect(r.x + 44.0 + x.dent, r.y + (self.side_row() - LINE) / 2.0, r.w - 44.0 - 32.0 - x.dent, r.h),
                         smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, if x.dent > 0.0 { 400 } else { 600 }, pal.text, Align::Left) },
                     );
                 }
@@ -978,16 +1065,25 @@ impl App {
                 Scene::at(&s.head.visual, a.x, a.y - 27.0, k)?;
                 s.head.paint(a.w, 26.0, k, |p| {
                     for x in &self.spots {
+                        if x.act == Act::Whole {
+                            draw_tick(p, &pal, x.r.offset(-a.x, 27.0 - a.y), x.on);
+                        }
                         if let Act::Sort(by) = &x.act {
                             let r = x.r.offset(-a.x, 27.0 - a.y);
-                            let on = self.found.is_none() && *by == self.manner.by;
-                            let right = *by == By::Size;
+                            let order = self.order().0.filter(|o| o.0 == *by);
+                            let on = order.is_some();
+                            let right = by.right();
                             let col = if on { pal.text } else { pal.dim };
                             let tw = p.measure(&x.label, 12.0, 400);
+                            if tw + if on { 18.0 } else { 0.0 } > r.w - 10.0 {
+                                // Better small than cut off.
+                                self.narrow(p, &x.label, rect(r.x + 8.0, r.y, r.w - 12.0, r.h), &pal, Align::Left);
+                                continue;
+                            }
                             let at = if right { r.right() - 8.0 - tw } else { r.x + 8.0 };
                             p.text(&x.label, rect(at, r.y, tw + 4.0, r.h), Ui::style(12.0, 400, col, Align::Left));
                             if on {
-                                let arrow = if self.manner.down { g::DOWN } else { g::UP };
+                                let arrow = if order.is_some_and(|o| o.1) { g::DOWN } else { g::UP };
                                 p.icon(arrow, rect(if right { at - 18.0 } else { at + tw + 2.0 }, r.y, 16.0, r.h), 9.0, pal.dim);
                             }
                         }
@@ -1022,8 +1118,14 @@ impl App {
             let items = self.sheet.items(n);
             let title = self.sheet.heads.iter().find(|h| h.0 == n).and_then(|h| self.heads.get(h.1));
             // The heading is painted with the row below it.
-            let lift = if title.is_some() { TITLE } else { 0.0 };
+            let lift = if title.is_some() { self.title_height() } else { 0.0 };
             let mut look = std::hash::DefaultHasher::new();
+            // The box to tick is there as long as the pointer is.
+            let lit = match self.hover {
+                Hover::Item(i) if items.contains(&i) && (self.habits.boxes || view == View::Photos) => Some(i),
+                _ => None,
+            };
+            (lit, (!self.sheet.spans.is_empty()).then(|| items.clone().map(|i| self.sheet.rect(i).w.to_bits()).collect::<Vec<_>>())).hash(&mut look);
             (self.paints, view, title, self.tall.get(items.start).copied(), self.columns_look(), self.sheet.cell.to_bits(), self.sheet.rows[n].1.to_bits(), renamed.filter(|i| items.contains(i)))
                 .hash(&mut look);
             let mut pics = vec![];
@@ -1042,7 +1144,8 @@ impl App {
                         None => asked.push(w),
                     }
                 }
-                (&e.path, &e.shown, e.modified, e.size, e.space, &e.note, self.chosen.has(i), self.cut.contains(&e.path), found.as_ref().map(|f| (Rc::as_ptr(&f.0) as usize, f.1))).hash(&mut look);
+                (&e.path, &e.shown, &e.facts, e.modified, e.size, e.space, &e.note, self.chosen.has(i), self.cut.contains(&e.path), found.as_ref().map(|f| (Rc::as_ptr(&f.0) as usize, f.1)))
+                    .hash(&mut look);
                 pics.push(found);
             }
             let look = look.finish();
@@ -1060,9 +1163,16 @@ impl App {
                 row.layer.paint(a.w, lift + rh + 2.0 * AIR, k, |p| {
                     if let Some((name, many)) = title {
                         let y = if n == 0 { 4.0 } else { 9.0 };
-                        let tw = p.measure(name, NAME, 600);
-                        p.text(name, rect(AIR + 10.0, y, a.w - 40.0, 24.0), Ui::style(NAME, 600, pal.text, Align::Left));
-                        p.text(&many.to_string(), rect(AIR + 20.0 + tw, y, 60.0, 24.0), Ui::style(12.0, 400, pal.faint, Align::Left));
+                        if view == View::Photos {
+                            let tw = p.measure(name, 20.0, 600);
+                            p.text(name, rect(AIR, y + 4.0, a.w - 40.0, 30.0), Ui::style(20.0, 600, pal.text, Align::Left));
+                            p.text(&many.to_string(), rect(AIR + 10.0 + tw, y + 7.0, 80.0, 28.0), Ui::style(13.0, 400, pal.faint, Align::Left));
+                        }
+                        let small = if view == View::Photos { "" } else { name.as_str() };
+                        let many = if small.is_empty() { String::new() } else { many.to_string() };
+                        let tw = p.measure(small, NAME, 600);
+                        p.text(small, rect(AIR + 10.0, y, a.w - 40.0, 24.0), Ui::style(NAME, 600, pal.text, Align::Left));
+                        p.text(&many, rect(AIR + 20.0 + tw, y, 60.0, 24.0), Ui::style(12.0, 400, pal.faint, Align::Left));
                     }
                     for (i, pic) in items.clone().zip(&pics) {
                         let r = self.sheet.rect(i).offset(AIR, AIR + lift - base);
@@ -1070,7 +1180,12 @@ impl App {
                             View::Details => self.draw_line(p, &pal, i, r, pic),
                             View::List => self.draw_name(p, &pal, i, r, pic),
                             View::Tiles => self.draw_tile(p, &pal, i, r, pic),
+                            View::Photos => self.draw_photo(p, &pal, i, r, pic),
                             _ => self.draw_cell(p, &pal, i, r, pic, renamed == Some(i)),
+                        }
+                        let on = self.chosen.has(i);
+                        if let Some(b) = self.tick_box(r).filter(|_| on || lit == Some(i)) {
+                            draw_tick(p, &pal, b, on);
                         }
                     }
                 })?;
@@ -1082,15 +1197,22 @@ impl App {
                 soft_edges(&self.gfx, &row.layer, &s.scroller.cast()?, at, edge.0, edge.1, SOFT * k)?;
             }
         }
-        if self.pics.len() > 700 {
-            // Whatever has not been seen for the longest time.
-            let mut old: Vec<u64> = self.pics.values().map(|p| p.1).collect();
-            old.sort_unstable();
-            let line = old[old.len() - 400];
+        // Whatever has not been seen for the longest time. Big pictures count for more.
+        let weight = |b: &Option<Rc<Bitmap>>| 1 + b.as_ref().map_or(0, |b| (b.w * b.h) as usize / 40_000);
+        if self.pics.values().map(|p| weight(&p.0)).sum::<usize>() > 1400 {
+            let mut old: Vec<(u64, usize)> = self.pics.values().map(|p| (p.1, weight(&p.0))).collect();
+            old.sort_unstable_by(|a, b| b.cmp(a));
+            let mut room = 900usize;
+            let line = old.iter().find(|o| {
+                room = room.saturating_sub(o.1);
+                room == 0
+            });
+            // Never what is on the screen now.
+            let line = line.map_or(0, |l| l.0).min(self.clock.saturating_sub(1));
             self.pics.retain(|_, p| p.1 >= line);
         }
         match self.hover {
-            Hover::Item(i) if i < self.entries.len() && !self.chosen.has(i) => {
+            Hover::Item(i) if i < self.entries.len() && !self.chosen.has(i) && view != View::Photos => {
                 let r = self.sheet.rect(i);
                 let r = if view.pictures() { r.inset(-6.0, -6.0) } else { r };
                 s.hover.go(r.offset(AIR, AIR).scale(k), if view.pictures() { 15.0 } else { 10.0 } * k, None, self.motion.content_in())?;
@@ -1113,7 +1235,7 @@ impl App {
             let text = match &self.trouble {
                 Some(t) => Some((g::INFO, t.clone())),
                 None if !self.entries.is_empty() || self.busy => None,
-                None if self.found.is_some() => Some((g::SEARCH, tr("Nothing found").to_string())),
+                None if self.found.is_some() || *self.trail.here() == Place::Gallery => Some((g::SEARCH, tr("Nothing found").to_string())),
                 None if *self.trail.here() == Place::Bin => Some((g::DELETE, tr("The Recycle Bin is empty").to_string())),
                 None => Some((g::FOLDER, tr("This folder is empty").to_string())),
             };
@@ -1163,8 +1285,10 @@ impl App {
         if self.chosen.has(i) {
             p.fill(r, 10.0, pal.raised);
         }
+        let pad = self.pad();
         if let Some((b, _)) = pic {
-            p.image_fit(b, rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), shade);
+            let z = self.icon_size();
+            p.image_fit(b, rect(r.x + pad + 23.0 - z / 2.0, r.cy() - z / 2.0, z, z), shade);
         }
         let (name, all) = self.columns(r.w);
         let text = pal.text.alpha(pal.text.a * shade);
@@ -1172,18 +1296,16 @@ impl App {
         let h = self.label_height(i, name);
         let low = sub.as_ref().map_or(0.0, |s| self.name_height(s, name));
         let y = r.cy() - (h + low) / 2.0;
-        p.text(&breakable(e.label()), rect(r.x + 48.0, y, name, h + 2.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 600, text, Align::Left) });
+        p.text(&breakable(e.label()), rect(r.x + 48.0 + pad, y, name, h + 2.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 600, text, Align::Left) });
         if let Some(s) = sub {
-            p.text(&breakable(&s), rect(r.x + 48.0, y + h, name, low + 2.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME - 1.0, 400, pal.dim, Align::Left) });
+            p.text(&breakable(&s), rect(r.x + 48.0 + pad, y + h, name, low + 2.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME - 1.0, 400, pal.dim, Align::Left) });
         }
-        let mut x = r.x + 48.0 + name;
+        let mut x = r.x + 48.0 + pad + name;
         for (by, w) in all {
             let a = rect(x + 8.0, r.y, w - 16.0, r.h);
-            match by {
-                By::Date => self.narrow(p, &self.when(e.modified), a, pal, Align::Left),
-                By::Kind => self.narrow(p, &e.kind, a, pal, Align::Left),
-                By::Size if !e.folder => self.narrow(p, &size(e.size), a, pal, Align::Right),
-                _ => {}
+            let s = self.cell(e, by);
+            if !s.is_empty() {
+                self.narrow(p, &s, a, pal, if by.right() { Align::Right } else { Align::Left });
             }
             x += w;
         }
@@ -1198,9 +1320,8 @@ impl App {
         let high = p.height(&t, size, 400, a.w).min(a.h);
         p.text(&t, rect(a.x, a.cy() - high / 2.0, a.w, high + 1.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(size, 400, pal.dim, align) });
     }
-    fn columns_look(&self) -> [u32; 4] {
-        let c = self.manner.columns;
-        [c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), self.manner.without.len() as u32]
+    fn columns_look(&self) -> Vec<(By, u32)> {
+        self.table().wanted().iter().map(|c| (c.0, c.1.to_bits())).collect()
     }
     fn draw_name(&self, p: &Painter, pal: &Palette, i: usize, r: Rect, pic: &Option<(Rc<Bitmap>, bool)>) {
         let e = &self.entries[i];
@@ -1208,13 +1329,15 @@ impl App {
         if self.chosen.has(i) {
             p.fill(r, 10.0, pal.raised);
         }
+        let pad = self.pad();
         if let Some((b, _)) = pic {
-            p.image_fit(b, rect(r.x + 10.0, r.cy() - 10.0, 20.0, 20.0), shade);
+            let z = self.icon_size();
+            p.image_fit(b, rect(r.x + pad + 20.0 - z / 2.0, r.cy() - z / 2.0, z, z), shade);
         }
-        let h = self.label_height(i, r.w - 48.0);
+        let h = self.label_height(i, r.w - 48.0 - pad);
         p.text(
             &breakable(e.label()),
-            rect(r.x + 38.0, r.cy() - h / 2.0, r.w - 48.0, h + 2.0),
+            rect(r.x + 38.0 + pad, r.cy() - h / 2.0, r.w - 48.0 - pad, h + 2.0),
             smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 400, pal.text.alpha(pal.text.a * shade), Align::Left) },
         );
     }
@@ -1243,12 +1366,12 @@ impl App {
             }
         }
         let a = rect(r.x + 64.0, r.y, r.w - 74.0, r.h);
-        let h = self.label_height(i, a.w);
+        let h = self.label_height(i, a.w - self.pad());
         let below = self.line_below(e);
         let more = if e.space.is_some() { 26.0 } else { below.as_ref().map_or(0.0, |s| self.name_height(s, a.w)) };
         let y = r.cy() - (h + more) / 2.0;
         let wrapped = |size, weight, col| smooth_compose::TextStyle { wrap: true, ..Ui::style(size, weight, col, Align::Left) };
-        p.text(&breakable(e.label()), rect(a.x, y, a.w, h + 2.0), wrapped(NAME, 600, pal.text.alpha(pal.text.a * shade)));
+        p.text(&breakable(e.label()), rect(a.x, y, a.w - self.pad(), h + 2.0), wrapped(NAME, 600, pal.text.alpha(pal.text.a * shade)));
         let Some(s) = below else { return };
         match e.space {
             Some((free, all)) => {
@@ -1261,7 +1384,29 @@ impl App {
             None => p.text(&breakable(&s), rect(a.x, y + h, a.w, more + 2.0), wrapped(12.0, 400, pal.dim)),
         }
     }
-    fn when(&self, t: i64) -> String {
+    fn draw_photo(&self, p: &Painter, pal: &Palette, i: usize, r: Rect, pic: &Option<(Rc<Bitmap>, bool)>) {
+        let e = &self.entries[i];
+        let shade = if self.cut.contains(&e.path) || e.hidden { 0.5 } else { 1.0 };
+        match pic {
+            Some((b, true)) => p.image(b, r, 10.0, shade),
+            _ => {
+                p.fill(r, 10.0, pal.raised.alpha(pal.raised.a * 0.5));
+                if let Some((b, _)) = pic {
+                    p.image_fit(b, r.center(48.0, 48.0), 0.5);
+                }
+            }
+        }
+        if let Some((_, t, _)) = e.fact(By::Length) {
+            let w = p.measure(t, 11.5, 600).ceil() + 14.0;
+            let a = rect(r.right() - w - 7.0, r.bottom() - 27.0, w, 20.0);
+            p.fill(a, 7.0, smooth_core::color::rgb(0).alpha(0.6));
+            p.text(t, a, Ui::style(11.5, 600, smooth_core::color::rgb(0xffffff), Align::Center));
+        }
+        if self.chosen.has(i) {
+            p.stroke(r.inset(1.3, 1.3), 9.0, 2.6, pal.accent);
+        }
+    }
+    pub fn when(&self, t: i64) -> String {
         if t <= 0 {
             return String::new();
         }
@@ -1278,10 +1423,13 @@ impl App {
                 let a = self.area();
                 let r = self.sheet.rect(i).offset(AIR, AIR);
                 let most = a.w - 2.0 * AIR - 6.0;
-                if !self.view().pictures() {
+                if self.view() == View::Photos {
+                    let w = need.max(180.0).min(most);
+                    rect((r.cx() - w / 2.0).clamp(AIR - 4.0, (AIR + most - w).max(AIR - 4.0)), r.bottom() - 36.0, w, 30.0)
+                } else if !self.view().pictures() {
                     let (x, name) = match self.view() {
-                        View::Details => (38.0, self.columns(r.w).0),
-                        View::List => (28.0, r.w - 40.0),
+                        View::Details => (38.0 + self.pad(), self.columns(r.w).0),
+                        View::List => (28.0 + self.pad(), r.w - 40.0 - self.pad()),
                         _ => (54.0, r.w - 66.0),
                     };
                     let w = need.max(name * 0.6).min(name + 8.0);

@@ -1,7 +1,10 @@
 //! Looking into folders: what is in them, the places everybody has, small pictures of files, and noticing changes.
 use crate::image::{self, Pixels};
 use crate::util::{reg_u32, take, to_local};
-use smooth_core::files::{self, Entry};
+use smooth_core::ask::{Ask, Subject};
+use smooth_core::date::Date;
+use smooth_core::files::{self, By, Entry};
+use smooth_core::sieve::{self, Kin, Reach, Sieve};
 use std::os::windows::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
@@ -21,9 +24,31 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
 const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
-/// What File Explorer is set to: whether hidden files are shown, and the endings of names.
-pub fn habits() -> (bool, bool) {
-    (reg_u32(HKEY_CURRENT_USER, EXPLORER, "Hidden") == Some(1), reg_u32(HKEY_CURRENT_USER, EXPLORER, "HideFileExt") == Some(0))
+/// What File Explorer is set to. It is one setting for everything in Windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Habits {
+    pub hidden: bool,
+    /// Hidden files that are a part of Windows, if the other hidden ones are shown.
+    pub system: bool,
+    /// Files keep the end of their names.
+    pub endings: bool,
+    /// Boxes to tick.
+    pub boxes: bool,
+    /// Less room between the rows.
+    pub compact: bool,
+}
+impl Habits {
+    pub fn shows(&self, e: &Entry) -> bool {
+        !e.hidden || self.hidden && (self.system || !e.system)
+    }
+}
+pub fn habits() -> Habits {
+    let is = |name: &str, n: u32| reg_u32(HKEY_CURRENT_USER, EXPLORER, name) == Some(n);
+    Habits { hidden: is("Hidden", 1), system: is("ShowSuperHidden", 1), endings: is("HideFileExt", 0), boxes: is("AutoCheckSelect", 1), compact: is("UseCompactMode", 1) }
+}
+/// Nothing but File Explorer itself looks at this one, whenever it opens a window.
+pub fn set_compact(on: bool) {
+    let _ = crate::util::reg_set_u32(HKEY_CURRENT_USER, EXPLORER, "UseCompactMode", on as u32);
 }
 
 /// Does Windows know what files with this ending are? Only then it hides the ending.
@@ -102,19 +127,21 @@ fn made_of(path: &std::path::Path, m: &std::fs::Metadata) -> Option<Entry> {
     let a = m.file_attributes();
     let is = |f: FILE_FLAGS_AND_ATTRIBUTES| a & f.0 != 0;
     let folder = is(FILE_ATTRIBUTE_DIRECTORY);
+    let local = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| to_local(d.as_secs() as i64));
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
     Some(Entry {
         special: if folder { is(FILE_ATTRIBUTE_READONLY) || is(FILE_ATTRIBUTE_SYSTEM) } else { false },
-        // What is both hidden and part of the system is nobody's business.
         hidden: is(FILE_ATTRIBUTE_HIDDEN),
+        system: is(FILE_ATTRIBUTE_HIDDEN) && is(FILE_ATTRIBUTE_SYSTEM),
+        created: local(m.created()),
+        accessed: local(m.accessed()),
         folder,
         size: if folder { 0 } else { m.file_size() },
-        modified: m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| to_local(d.as_secs() as i64)),
+        modified: local(m.modified()),
         path: path.to_string_lossy().into_owned(),
         name,
         ..Default::default()
     })
-    .filter(|e| !(e.hidden && is(FILE_ATTRIBUTE_SYSTEM)))
 }
 
 pub(crate) fn item(path: &str) -> Result<IShellItem> {
@@ -144,6 +171,7 @@ pub struct Places {
     pub home_name: String,
     pub pc: String,
     pub net: String,
+    pub gallery: String,
 }
 pub use files::BIN;
 
@@ -156,7 +184,9 @@ pub fn places() -> Places {
     known.extend(cloud.map(named));
     let pins: Vec<_> = crate::places::pins().into_iter().map(named).collect();
     let home = if pins.is_empty() { known.clone() } else { pins };
-    Places { home, known, disks: disks().into_iter().map(named).collect(), bin: title(BIN), home_name: title(files::HOME), pc: title(files::PC), net: title(files::NET) }
+    // Windows 10 has no such page.
+    let gallery = Some(title(files::GALLERY)).filter(|t| !t.starts_with(':')).unwrap_or_else(|| smooth_core::i18n::tr("Gallery").into());
+    Places { gallery, home, known, disks: disks().into_iter().map(named).collect(), bin: title(BIN), home_name: title(files::HOME), pc: title(files::PC), net: title(files::NET) }
 }
 /// Disks with something in them. A drive that is empty or out of reach is left out.
 pub(crate) fn disks() -> Vec<String> {
@@ -169,6 +199,14 @@ pub(crate) fn disks() -> Vec<String> {
     })
     .collect()
 }
+/// A folder on another computer that has a letter here.
+pub fn mapped(path: &str) -> bool {
+    path.len() == 3 && unsafe { GetDriveTypeW(&HSTRING::from(path)) } == 4
+}
+/// Where the gallery begins.
+pub fn pictures() -> String {
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) }.map(take).unwrap_or_else(|_| profile())
+}
 /// Can it be taken out? A stick, a card, a disc.
 pub fn removable(path: &str) -> bool {
     path.len() <= 3 && matches!(unsafe { GetDriveTypeW(&HSTRING::from(path)) }, 2 | 5)
@@ -179,6 +217,15 @@ pub fn short_date(d: smooth_core::date::Date) -> String {
     let mut b = [0u16; 40];
     unsafe { GetDateFormatEx(None, DATE_SHORTDATE, Some(&t), None, Some(&mut b), None) };
     crate::util::text(&b)
+}
+/// Whether the region writes the month before the day.
+pub fn month_first() -> bool {
+    let s = short_date(Date::new(2026, 11, 22));
+    s.find("11").zip(s.find("22")).is_some_and(|(m, d)| m < d)
+}
+/// Where Windows keeps searches.
+pub fn searches() -> String {
+    unsafe { SHGetKnownFolderPath(&FOLDERID_SavedSearches, KF_FLAG_CREATE, None) }.map(take).unwrap_or_else(|_| files::join(&profile(), "Searches"))
 }
 pub fn profile() -> String {
     std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into())
@@ -210,6 +257,14 @@ pub fn bin() -> Result<Vec<Entry>> {
         Ok(())
     })?;
     Ok(v)
+}
+/// What Windows calls a place, such as `SSD (C:)`.
+pub fn called(path: &str) -> Option<String> {
+    unsafe { item(path).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }
+}
+/// Where something in the Recycle Bin was before.
+pub(crate) fn was_in(i: &IShellItem) -> Option<String> {
+    unsafe { i.cast::<IShellItem2>().ok()?.GetString(&displaced(2)).ok().map(take) }
 }
 pub(crate) fn each_in_bin(mut f: impl FnMut(&IShellItem, String) -> Result<()>) -> Result<()> {
     unsafe {
@@ -279,40 +334,134 @@ pub fn shortcut_folder(path: &str) -> Option<String> {
     }
 }
 
+/// What to look for, and where.
+#[derive(Clone, Debug, Default)]
+pub struct Quest {
+    pub dirs: Vec<String>,
+    pub query: String,
+    /// The same if there is more to it than words.
+    pub ask: Option<Ask>,
+    pub sieve: Sieve,
+    /// Which day it is, and with which one a week begins.
+    pub today: Date,
+    pub monday: bool,
+    pub habits: Habits,
+}
+impl Quest {
+    /// `real`: it can be opened, and is not only named in an archive.
+    fn wants(&self, e: &Entry, real: bool) -> bool {
+        let Some(ask) = &self.ask else {
+            return files::matches(&e.name, &self.query) || real && self.sieve.contents && !e.folder && crate::inner::says(&e.path, &self.query);
+        };
+        // Whatever took long is asked for once.
+        let known = std::cell::RefCell::new(vec![]);
+        let text = std::cell::OnceCell::new();
+        let fact = |by| {
+            if !real || e.folder {
+                return None;
+            }
+            if let Some(k) = known.borrow().iter().find(|k: &&(By, Option<(String, i64)>)| k.0 == by) {
+                return k.1.clone();
+            }
+            let f = crate::inner::look(&e.path, &[by]).facts.into_iter().next().map(|f| (f.1, f.2));
+            known.borrow_mut().push((by, f.clone()));
+            f
+        };
+        let read = || text.get_or_init(|| if real { crate::inner::text(&e.path).map(std::rc::Rc::from) } else { None }).clone();
+        ask.passes(&Subject { e, contents: self.sieve.contents, fact: &fact, text: &read })
+    }
+}
 /// Look for names in a folder and everything below it, the nearest first. Reports a few at a time; ends as soon as `turn` is no
 /// longer the number it was started with.
-pub fn search(dirs: &[String], query: &str, hidden: bool, turn: &Arc<AtomicU64>, mut found: impl FnMut(Vec<Entry>, bool)) {
-    const MOST: usize = 2000;
+pub fn search(q: &Quest, turn: &Arc<AtomicU64>, mut found: impl FnMut(Vec<Entry>, bool)) {
+    const MOST: usize = 5000;
     let mine = turn.load(SeqCst);
-    let mut left = std::collections::VecDeque::from(dirs.to_vec());
+    let over = || turn.load(SeqCst) != mine;
+    let mut left = std::collections::VecDeque::from(q.dirs.clone());
     let (mut some, mut n, mut last) = (vec![], 0, Instant::now());
     while let Some(d) = left.pop_front() {
         let Ok(all) = std::fs::read_dir(&d) else { continue };
         for f in all.flatten() {
-            if turn.load(SeqCst) != mine {
+            if over() {
                 return;
             }
-            let Some(e) = entry(&f).filter(|e| hidden || !e.hidden) else { continue };
+            let Some(e) = entry(&f).filter(|e| q.habits.shows(e)) else { continue };
             // A link may lead back to where it is.
             let link = f.metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0);
-            if e.folder && !link {
+            if e.folder && !link && q.sieve.reach != Reach::Here {
                 left.push_back(e.path.clone());
             }
-            if files::matches(&e.name, query) {
+            if q.sieve.packed && !e.folder && files::packed(&e.ext()) {
+                let mut inside = vec![];
+                packed_in(&e.path, q, &over, &mut inside);
+                n += inside.len();
+                some.extend(inside);
+            }
+            // Reading a file takes longest, so it comes last.
+            if q.sieve.passes(&e, q.today, q.monday) && q.wants(&e, true) {
                 some.push(e);
                 n += 1;
             }
             if n >= MOST {
                 return found(some, true);
             }
-        }
-        if !some.is_empty() && last.elapsed() > Duration::from_millis(250) {
-            found(std::mem::take(&mut some), false);
-            last = Instant::now();
+            if !some.is_empty() && last.elapsed() > Duration::from_millis(250) {
+                found(std::mem::take(&mut some), false);
+                last = Instant::now();
+            }
         }
     }
     found(some, true);
 }
+fn packed_in(dir: &str, q: &Quest, over: &impl Fn() -> bool, v: &mut Vec<Entry>) {
+    for mut e in crate::places::inside(dir).unwrap_or_default() {
+        if over() || v.len() > 500 {
+            return;
+        }
+        if e.folder {
+            packed_in(&e.path, q, over, v);
+        }
+        if e.kind.is_empty() {
+            e.kind = kind(&e.ext(), e.folder);
+        }
+        if q.sieve.passes(&e, q.today, q.monday) && q.wants(&e, false) {
+            v.push(e);
+        }
+    }
+}
+/// All pictures and films in these folders and below. `only`: just one of the two.
+pub fn gallery(dirs: &[String], only: Option<Kin>, habits: Habits, over: impl Fn() -> bool) -> Vec<Entry> {
+    const MOST: usize = 50_000;
+    let mut left: Vec<String> = dirs.to_vec();
+    let (mut v, mut seen) = (vec![], std::collections::HashSet::new());
+    while let Some(d) = left.pop() {
+        // One of the folders may be in another one.
+        if !seen.insert(d.trim_end_matches('\\').to_lowercase()) {
+            continue;
+        }
+        let Ok(all) = std::fs::read_dir(&d) else { continue };
+        for f in all.flatten() {
+            if over() || v.len() >= MOST {
+                return v;
+            }
+            let Some(e) = entry(&f).filter(|e| habits.shows(e)) else { continue };
+            if e.folder {
+                if f.metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 || m.file_attributes() & CLOUD != 0) {
+                    left.push(e.path);
+                }
+                continue;
+            }
+            let ext = e.ext();
+            let is = sieve::kin(&ext).filter(|k| matches!(k, Kin::Picture | Kin::Video) && !matches!(ext.as_str(), "svg" | "psd"));
+            if is.is_some() && only.is_none_or(|o| is == Some(o)) {
+                v.push(e);
+            }
+        }
+    }
+    v
+}
+/// Folders of OneDrive look like links, but lead nowhere else.
+const CLOUD: u32 = 0x0010_0000 | 0x0008_0000 | 0x0040_0000;
 
 /// Tells when something in a folder changes, until it is dropped.
 pub struct Watch(isize);
@@ -324,13 +473,14 @@ impl Drop for Watch {
         }
     }
 }
-pub fn watch(dir: &str, changed: impl Fn() + Send + 'static) -> Option<Watch> {
+/// `deep`: also in the folders below.
+pub fn watch(dir: &str, deep: bool, changed: impl Fn() + Send + 'static) -> Option<Watch> {
     let stop = unsafe { CreateEventW(None, true, false, None) }.ok()?;
     let (dir, handle) = (dir.to_string(), stop.0 as isize);
     crate::util::thread("folder", move || unsafe {
         let stop = HANDLE(handle as _);
         let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES;
-        if let Ok(news) = FindFirstChangeNotificationW(&HSTRING::from(dir), false, what) {
+        if let Ok(news) = FindFirstChangeNotificationW(&HSTRING::from(dir), deep, what) {
             while WaitForMultipleObjects(&[news, stop], false, INFINITE) == WAIT_OBJECT_0 {
                 changed();
                 // A long copy would tell of every piece.
@@ -359,6 +509,13 @@ mod tests {
         }
     }
     #[test]
+    fn who_sees_hidden_files() {
+        let e = |hidden, system| Entry { hidden, system, ..Default::default() };
+        let h = |hidden, system| Habits { hidden, system, ..Default::default() };
+        assert!(h(false, true).shows(&e(false, false)) && !h(false, true).shows(&e(true, false)));
+        assert!(h(true, false).shows(&e(true, false)) && !h(true, false).shows(&e(true, true)) && h(true, true).shows(&e(true, true)));
+    }
+    #[test]
     fn a_folder_and_what_is_below_it() {
         let dir = std::env::temp_dir().join(format!("clearpane-list-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Holiday/Photos")).unwrap();
@@ -370,11 +527,84 @@ mod tests {
         files::sort(&mut v, files::By::Name, false);
         assert_eq!(v.iter().map(|e| (e.name.as_str(), e.folder, e.size)).collect::<Vec<_>>(), [("Holiday", true, 0), ("other.txt", false, 5), ("Photo 1.txt", false, 5)]);
         assert!((v[1].modified - crate::util::local_now()).abs() < 60);
-        let (mut got, turn) = (vec![], Arc::new(AtomicU64::new(1)));
-        search(std::slice::from_ref(&d), "PHOTO", false, &turn, |v, _| got.extend(v.into_iter().map(|e| e.name)));
-        got.sort();
-        assert_eq!(got, ["Photo 1.txt", "Photos", "photo 2.txt"]);
+        let look = |query: &str, sieve: Sieve| {
+            let (mut got, turn) = (vec![], Arc::new(AtomicU64::new(1)));
+            let q = Quest { dirs: vec![d.clone()], query: query.into(), sieve, today: Date::of(crate::util::local_now()), ..Default::default() };
+            search(&q, &turn, |v, _| got.extend(v.into_iter().map(|e| e.name)));
+            got.sort();
+            got
+        };
+        let any = Sieve::default();
+        assert_eq!(look("PHOTO", any), ["Photo 1.txt", "Photos", "photo 2.txt"]);
+        assert_eq!(look("photo", Sieve { reach: Reach::Here, ..any }), ["Photo 1.txt"]);
+        assert_eq!(look("", Sieve { kin: Some(Kin::Folder), ..any }), ["Holiday", "Photos"]);
+        assert_eq!(look("234", any).len(), 0);
+        assert_eq!(look("234", Sieve { contents: true, ..any }).len(), 4);
+        std::fs::write(dir.join("Holiday/a.jpg"), "").unwrap();
+        std::fs::write(dir.join("Holiday/b.mp4"), "").unwrap();
+        // The same folder twice shows everything once.
+        let g = |only| gallery(&[d.clone(), format!("{d}\\Holiday")], only, Habits::default(), || false).len();
+        assert_eq!((g(None), g(Some(Kin::Video))), (2, 1));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(list(&d).is_err());
+    }
+    /// Whatever I save must mean the same to Windows as to me.
+    #[test]
+    #[ignore = "asks the search of Windows, which is not on every PC"]
+    fn windows_opens_our_searches() {
+        use smooth_core::{ask, saved};
+        let d = std::env::temp_dir().join(format!("clearpane-saved-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("in/below")).unwrap();
+        for (n, size) in [("Beach one.jpg", 90_000), ("Beach two.jpg", 10), ("Lake.png", 2_000_000), ("Notes beach.txt", 500), ("below/Song.mp3", 40_000), ("below/Lake old.txt", 7)] {
+            std::fs::write(d.join("in").join(n), vec![b' '; size]).unwrap();
+        }
+        let dir = std::fs::canonicalize(d.join("in")).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let clock = ask::Clock { today: Date::of(crate::util::local_now()), monday: true, month_first: true };
+        let turn = Arc::new(AtomicU64::new(1));
+        for q in [
+            "size:>1KB",
+            "size:<=500",
+            "ext:jpg",
+            "NOT ext:jpg",
+            "ext:png OR ext:mp3",
+            "kind:picture size:<1KB",
+            "date:today",
+            "date:<today",
+            "date:yesterday..today",
+            "name:~<lake",
+            "name:~>jpg",
+            "name:=lake.png",
+            "\"beach\"",
+            "size:10..600",
+        ] {
+            let asked = ask::parse(q, clock).unwrap();
+            let at = d.join("a.search-ms");
+            std::fs::write(&at, saved::write(&Default::default(), std::slice::from_ref(&asked), std::slice::from_ref(&dir), &crate::util::to_utc)).unwrap();
+            let mut ours = vec![];
+            search(&Quest { dirs: vec![dir.clone()], query: q.into(), ask: Some(asked), today: clock.today, monday: true, ..Default::default() }, &turn, |v, _| {
+                ours.extend(v.into_iter().map(|e| e.name))
+            });
+            let path = at.to_string_lossy().into_owned();
+            let (tell, told) = std::sync::mpsc::channel();
+            crate::fileop::alone(move || {
+                let all = || -> Result<Vec<String>> {
+                    let list: IEnumShellItems = unsafe { item(&path)?.BindToHandler(None, &BHID_EnumItems)? };
+                    let mut v = vec![];
+                    loop {
+                        let mut one = [None];
+                        let _ = unsafe { list.Next(&mut one, None) };
+                        let Some(i) = one[0].take() else { return Ok(v) };
+                        v.push(unsafe { take(i.GetDisplayName(SIGDN_PARENTRELATIVEPARSING)?) });
+                    }
+                };
+                let _ = tell.send(all().map(|v| v.iter().map(|p| files::last(p).to_string()).collect::<Vec<_>>()));
+            });
+            let mut theirs = told.recv().unwrap().unwrap_or_else(|e| panic!("{q}: {e}"));
+            ours.sort();
+            theirs.sort();
+            println!("{q}: {ours:?}");
+            assert_eq!(ours, theirs, "{q}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

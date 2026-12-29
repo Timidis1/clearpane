@@ -15,12 +15,13 @@ pub struct Tab {
     entries: Vec<Entry>,
     chosen: Chosen,
     found: Option<String>,
+    sieve: smooth_core::sieve::Sieve,
     scroll: f32,
 }
 impl Tab {
     pub fn new(at: Place) -> Tab {
         let title = Some(folder::title(at.path())).filter(|t| !t.is_empty());
-        Tab { trail: Trail::new(at), title, entries: vec![], chosen: Chosen::default(), found: None, scroll: 0.0 }
+        Tab { trail: Trail::new(at), title, entries: vec![], chosen: Chosen::default(), found: None, sieve: Default::default(), scroll: 0.0 }
     }
 }
 /// More would not find room, not even without their names.
@@ -58,6 +59,7 @@ impl App {
             entries: std::mem::take(&mut self.entries),
             chosen: std::mem::take(&mut self.chosen),
             found: self.found.take(),
+            sieve: self.sieve,
             scroll: self.scroll.target(),
         };
     }
@@ -83,7 +85,8 @@ impl App {
         (self.title, self.entries, self.chosen) = (t.title.or(self.title.take()), t.entries, t.chosen);
         if t.found.is_some() {
             // What was found stays; the list that is on its way is not wanted.
-            self.found = t.found;
+            self.looked_for = t.found.clone().map(|q| (q, t.sieve));
+            (self.found, self.sieve) = (t.found, t.sieve);
             self.busy = false;
             self.turn += 1;
             self.turns.store(self.turn, std::sync::atomic::Ordering::SeqCst);
@@ -149,9 +152,9 @@ impl App {
             return self.relay();
         }
         let link = self.link.clone();
-        let hidden = folder::habits().0;
+        let habits = self.habits;
         util::thread("tree", move || {
-            let v = places::below(&path, hidden);
+            let v = places::below(&path, habits);
             link.send(Msg::Below(path.to_lowercase(), v));
         });
     }
@@ -159,7 +162,7 @@ impl App {
     /// it. `None` is a space.
     pub fn side(&self) -> Vec<Option<(Place, String, usize, bool)>> {
         let p = &self.places;
-        let mut v = vec![Some((Place::Home, p.home_name.clone(), 0, false)), None];
+        let mut v = vec![Some((Place::Home, p.home_name.clone(), 0, false)), Some((Place::Gallery, p.gallery.clone(), 0, false)), None];
         v.extend(p.home.iter().map(|(p, n)| Some((Place::Folder(p.clone()), n.clone(), 0, false))));
         v.push(None);
         v.push(Some((Place::Pc, p.pc.clone(), 0, false)));

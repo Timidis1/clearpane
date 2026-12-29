@@ -18,6 +18,13 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - The Task Manager has everything the one of Windows has: big graphs with all the numbers for CPU, memory, disk, network and GPU, and pages for app history, startup apps, users, details and services.
 - Apps from the Store that start with Windows can be switched, too.
 - Apps that start for everybody on the PC can be switched here, too. Windows asks first.
+- The file explorer has a gallery: all photos and videos by day, in their own shape, as big or small as you like, from the folders you choose.
+- A search in the file explorer can be narrowed down by type, date, size and place, look into documents and archives, and remembers what you searched for.
+- It understands the words Windows knows, such as `size:>10MB`, `date:last week` or `cat OR dog`, and a search can be saved and opened again, here and in Windows.
+- Many more columns to show and sort by in the file explorer, such as date taken, artist or file version. They can be moved and fitted.
+- Check boxes on files, a compact view, protected system files, network drives and *Restore all* in the Recycle Bin.
+- Copying, moving and deleting have windows of their own: how fast it goes and what is left, pause, both files side by side before one
+  is replaced, and which program still has a file open. Those of Windows come back with a switch under *Look*.
 
 ### Fixed
 

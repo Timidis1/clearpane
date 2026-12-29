@@ -4,6 +4,7 @@ use crate::ui::Ui;
 use smooth_compose::parts::Frame;
 use smooth_compose::{Align, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Palette;
+use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use std::rc::Rc;
@@ -23,6 +24,18 @@ pub enum Item {
         act: Act,
     },
     Line,
+    /// A title between two arrows, a row of short words, and a row of days.
+    Head(String, Act, Act),
+    Words(Vec<String>),
+    Cells(Vec<(String, Act, Look)>),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look {
+    Plain,
+    Faint,
+    Today,
+    Between,
+    On,
 }
 impl Item {
     pub fn row(glyph: char, label: &str, key: &'static str, act: Act) -> Item {
@@ -40,6 +53,8 @@ const PAD: f32 = 8.0;
 const ROW: f32 = 35.0;
 const ICONS: f32 = 44.0;
 const LINE: f32 = 9.0;
+const CELL: f32 = 38.0;
+const WORDS: f32 = 24.0;
 const SIZE: f32 = 13.0;
 const CORNER: f32 = 16.0;
 
@@ -50,6 +65,8 @@ pub struct Menu {
     glow: Frame,
     layer: Layer,
     items: Vec<Item>,
+    /// How far down each of them is.
+    tops: Vec<f32>,
     /// Everything that can be chosen, in units of the interface.
     pub spots: Vec<(Rect, Act, String)>,
     pub at: Option<usize>,
@@ -72,10 +89,14 @@ impl Menu {
                     let tail = if key.is_empty() { 0.0 } else { wide(key, 11.0) + 28.0 };
                     w = w.max(2.0 * PAD + 38.0 + wide(label, SIZE).ceil() + tail + 14.0)
                 }
-                Item::Line => {}
+                Item::Cells(v) => w = w.max(v.len() as f32 * CELL + 2.0 * PAD),
+                Item::Head(s, ..) => w = w.max(wide(s, 14.0) + 110.0),
+                Item::Words(_) | Item::Line => {}
             }
         }
+        let mut tops = vec![];
         for i in &items {
+            tops.push(h);
             match i {
                 Item::Icons(v) => {
                     let each = (w - 2.0 * PAD) / v.len() as f32;
@@ -87,6 +108,17 @@ impl Menu {
                     h += ROW;
                 }
                 Item::Line => h += LINE,
+                Item::Head(_, back, on) => {
+                    spots.push((rect(PAD, h, 34.0, ROW), back.clone(), tr("Back").into()));
+                    spots.push((rect(w - PAD - 34.0, h, 34.0, ROW), on.clone(), tr("Forward").into()));
+                    h += ROW + 3.0;
+                }
+                Item::Words(_) => h += WORDS,
+                Item::Cells(v) => {
+                    let each = (w - 2.0 * PAD) / v.len() as f32;
+                    spots.extend(v.iter().enumerate().map(|(n, (s, act, _))| (rect(PAD + n as f32 * each + 2.0, h + 1.0, each - 4.0, 32.0), act.clone(), s.clone())));
+                    h += 34.0;
+                }
             }
         }
         h += PAD;
@@ -115,7 +147,7 @@ impl Menu {
         smooth_compose::parts::glide(&layer.visual, room, room, None)?;
         glass.content.Children()?.InsertAtTop(&glow.visual)?;
         glass.content.Children()?.InsertAtTop(&layer.visual)?;
-        let mut m = Menu { win, _target: target, glass, glow, layer, items, spots, at: None, origin: (room, room), size: (w, h), scale: k };
+        let mut m = Menu { win, _target: target, glass, glow, layer, items, tops, spots, at: None, origin: (room, room), size: (w, h), scale: k };
         m.paint(pal)?;
         crate::win::visible(win, true);
         let from = (at.0 as f32 - x + room, at.1 as f32 - y + room);
@@ -128,7 +160,7 @@ impl Menu {
         self.layer.paint(w, h, self.scale, |p| {
             let mut n = 0;
             let style = |size, col, align| Ui::style(size, 400, col, align);
-            for i in &self.items {
+            for (i, top) in self.items.iter().zip(&self.tops) {
                 match i {
                     Item::Icons(v) => {
                         for (g, ..) in v {
@@ -154,8 +186,40 @@ impl Menu {
                         n += 1;
                     }
                     Item::Line => {
-                        let y = self.spots.get(n).map_or(h - PAD, |s| s.0.y) - LINE / 2.0;
+                        let y = top + LINE / 2.0;
                         p.fill(rect(PAD + 10.0, y - 0.5, w - 2.0 * PAD - 20.0, 1.0), 0.0, pal.line);
+                    }
+                    Item::Head(s, ..) => {
+                        p.icon(crate::ui::g::BACK, self.spots[n].0, 12.0, pal.text);
+                        p.icon(super::glyph::FORWARD, self.spots[n + 1].0, 12.0, pal.text);
+                        p.text(s, rect(PAD, *top, w - 2.0 * PAD, ROW), Ui::style(14.0, 600, pal.text, Align::Center));
+                        n += 2;
+                    }
+                    Item::Words(v) => {
+                        let each = (w - 2.0 * PAD) / v.len() as f32;
+                        for (n, s) in v.iter().enumerate() {
+                            p.text(s, rect(PAD + n as f32 * each, *top, each, WORDS), style(11.0, pal.dim, Align::Center));
+                        }
+                    }
+                    Item::Cells(v) => {
+                        for (s, _, look) in v {
+                            let r = self.spots[n].0;
+                            let (weight, col) = match look {
+                                Look::On => {
+                                    p.fill(r, 10.0, pal.accent);
+                                    (600, pal.on_accent)
+                                }
+                                Look::Between => {
+                                    p.fill(r, 10.0, pal.accent.alpha(0.25));
+                                    (400, pal.text)
+                                }
+                                Look::Today => (600, pal.accent),
+                                Look::Faint => (400, pal.faint),
+                                Look::Plain => (400, pal.text),
+                            };
+                            p.text(s, r, Ui::style(SIZE, weight, col, Align::Center));
+                            n += 1;
+                        }
                     }
                 }
             }

@@ -34,7 +34,7 @@ pub fn ours(s: &Seen) -> Option<String> {
     if crate::places::QUICK.strip_prefix("shell:") == Some(&at) {
         return Some(files::HOME.into());
     }
-    if [files::HOME, files::PC, files::NET, files::BIN].contains(&at.as_str()) {
+    if [files::HOME, files::PC, files::NET, files::BIN, files::GALLERY].contains(&at.as_str()) {
         return Some(at);
     }
     let dir = std::path::Path::new(&s.at);

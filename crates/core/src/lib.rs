@@ -1,5 +1,6 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
 pub mod agents;
+pub mod ask;
 pub mod bubble;
 pub mod calc;
 pub mod cards;
@@ -23,8 +24,10 @@ pub mod quickadd;
 pub mod release;
 pub mod removal;
 pub mod right;
+pub mod saved;
 pub mod screens;
 pub mod search;
+pub mod sieve;
 pub mod sports;
 pub mod stash;
 pub mod store;

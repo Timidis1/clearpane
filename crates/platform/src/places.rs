@@ -1,11 +1,12 @@
 //! Places that only the shell of Windows knows: what is pinned and was used last, the disks, the network, and the inside of archives.
 use crate::fileop;
-use crate::folder::{self, item};
+use crate::folder::{self, item, Habits};
 use crate::util::{take, to_local};
 use smooth_core::files::{self, Entry};
 use smooth_core::i18n::tr;
 use windows::core::*;
-use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::{PROPERTYKEY, WIN32_ERROR};
+use windows::Win32::NetworkManagement::WNet::{WNetCancelConnection2W, WNetConnectionDialog, WNetDisconnectDialog, CONNECT_UPDATE_PROFILE};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_DateModified, PKEY_ItemTypeText, PKEY_Size};
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
 use windows::Win32::System::SystemServices::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_STREAM};
@@ -139,29 +140,61 @@ pub(crate) fn inside(dir: &str) -> Result<Vec<Entry>> {
 }
 
 /// The folders in a folder, in order: path and name.
-pub fn below(dir: &str, hidden: bool) -> Vec<(String, String)> {
+pub fn below(dir: &str, habits: Habits) -> Vec<(String, String)> {
     let mut v = folder::list(dir).unwrap_or_default();
-    v.retain(|e| e.folder && (hidden || !e.hidden));
+    v.retain(|e| e.folder && habits.shows(e));
     folder::dress(&mut v, true);
     files::sort(&mut v, files::By::Name, false);
     v.into_iter().map(|e| (e.path.clone(), e.label().to_string())).collect()
 }
 
-/// Whether hidden files are shown, and the endings of names: one setting for everything in Windows.
-pub fn set_habit(hidden: Option<bool>, endings: Option<bool>) {
+/// One setting for everything in Windows, so its own windows follow at once.
+pub fn set_habits(was: Habits, now: Habits) {
     let mut s = SHELLSTATEA::default();
+    // In the order of the fields: fShowAllObjects, fShowExtensions, fShowSuperHidden, and in the second half fAutoCheckSelect.
+    let all = [
+        (SSF_SHOWALLOBJECTS, 1, 0, was.hidden != now.hidden, now.hidden),
+        (SSF_SHOWEXTENSIONS, 1 << 1, 0, was.endings != now.endings, now.endings),
+        (SSF_SHOWSUPERHIDDEN, 1 << 15, 0, was.system != now.system, now.system),
+        (SSF_AUTOCHECKSELECT, 0, 1 << 3, was.boxes != now.boxes, now.boxes),
+    ];
     let mut mask = SSF_MASK(0);
-    // fShowAllObjects and fShowExtensions are the first two bits.
-    unsafe { SHGetSetSettings(Some(&mut s), SSF_SHOWALLOBJECTS | SSF_SHOWEXTENSIONS, false) };
-    let mut bit = |n: i32, on: Option<bool>, what: SSF_MASK| {
-        if let Some(on) = on {
+    for (what, one, two, changed, on) in all {
+        if changed {
             mask |= what;
-            s._bitfield1 = if on { s._bitfield1 | n } else { s._bitfield1 & !n };
+            if on {
+                s._bitfield1 |= one;
+                s._bitfield2 |= two;
+            }
         }
-    };
-    bit(1, hidden, SSF_SHOWALLOBJECTS);
-    bit(2, endings, SSF_SHOWEXTENSIONS);
-    unsafe { SHGetSetSettings(Some(&mut s), mask, true) };
+    }
+    if mask != SSF_MASK(0) {
+        unsafe { SHGetSetSettings(Some(&mut s), mask, true) };
+    }
+    if was.compact != now.compact {
+        folder::set_compact(now.compact);
+    }
+}
+
+const DISK: u32 = 1;
+fn answer(r: WIN32_ERROR) -> Result<()> {
+    // Whoever cancels gets -1.
+    if r.0 == 0 || r.0 == u32::MAX {
+        Ok(())
+    } else {
+        Err(Error::from_hresult(r.to_hresult()))
+    }
+}
+/// The window of Windows that gives a folder on another computer a letter, or takes it away.
+pub fn map_drive(owner: isize) -> Result<()> {
+    answer(unsafe { WNetConnectionDialog(crate::util::hwnd(owner), DISK) })
+}
+pub fn unmap_drive(owner: isize) -> Result<()> {
+    answer(unsafe { WNetDisconnectDialog(Some(crate::util::hwnd(owner)), DISK) })
+}
+/// Take away one letter. Files that are open there keep it.
+pub fn unmap(disk: &str) -> Result<()> {
+    answer(unsafe { WNetCancelConnection2W(&HSTRING::from(disk.trim_end_matches('\\')), CONNECT_UPDATE_PROFILE, false) })
 }
 
 #[cfg(test)]
