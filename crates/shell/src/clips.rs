@@ -285,6 +285,9 @@ impl App {
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
+                if keys::CARRY.load(std::sync::atomic::Ordering::Relaxed) && keys::on_icons() && smooth_platform::clipboard::has_files() {
+                    return self.key(keys::Key::Paste);
+                }
                 return keys::paste();
             }
         }

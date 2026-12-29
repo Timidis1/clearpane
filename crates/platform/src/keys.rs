@@ -30,6 +30,10 @@ pub enum Key {
     Settings,
     /// The menu key, or Shift+F10, on the desktop.
     Context,
+    /// Ctrl+V or Shift+Insert on the desktop, with files to paste.
+    Paste,
+    /// Del or Ctrl+D on the desktop. With Shift: for good.
+    Delete(bool),
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -57,6 +61,8 @@ pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static SETTINGS: AtomicBool = AtomicBool::new(false);
 /// Whether the menu of the desktop is ours.
 pub static CONTEXT: AtomicBool = AtomicBool::new(false);
+/// Whether what copies and deletes files shows our windows.
+pub static CARRY: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -132,6 +138,10 @@ struct On {
     settings: bool,
     /// This is about the desktop, and its menu is ours.
     context: bool,
+    /// The icons of the desktop have the keyboard, and what happens to files is ours.
+    icons: bool,
+    /// There are files to paste.
+    paste: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -273,6 +283,18 @@ impl Machine {
         if on.context && !self.win && !self.alt && (v == VK_APPS && !self.shift || v == VK_F10 && self.shift) {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Context) };
         }
+        if on.icons && !self.win && !self.alt {
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            let k = match (v, ctrl, self.shift) {
+                (VK_V, true, false) | (VK_INSERT, false, true) if on.paste => Some(Key::Paste),
+                (VK_DELETE, false, _) => Some(Key::Delete(self.shift)),
+                (VK_D, true, false) => Some(Key::Delete(false)),
+                _ => None,
+            };
+            if let Some(k) = k {
+                return Verdict { swallow: true, mask: false, key: (down && !was).then_some(k) };
+            }
+        }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
@@ -342,6 +364,18 @@ thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
 
+/// Do the icons of the desktop have the keyboard? Not while one of them is being renamed.
+pub fn on_icons() -> bool {
+    unsafe {
+        let h = GetForegroundWindow();
+        if !crate::desktop::is_desktop(h) {
+            return false;
+        }
+        let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        GetGUIThreadInfo(GetWindowThreadProcessId(h, None), &mut g).is_ok() && crate::desktop::is_desktop(g.hwndFocus)
+    }
+}
+
 const OURS: usize = 0x534d_4f4f;
 
 /// False if Windows did not take it.
@@ -371,7 +405,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
+                let icons = down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_V | VK_D | VK_INSERT | VK_DELETE) && CARRY.load(Relaxed) && on_icons();
                 let on = On {
+                    icons,
+                    paste: icons && crate::clipboard::has_files(),
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
@@ -466,8 +503,22 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, settings: false, context: false, switching: false, deaf: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        notes: true,
+        files: false,
+        tasks: false,
+        settings: false,
+        context: false,
+        icons: false,
+        paste: false,
+        switching: false,
+        deaf: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -482,6 +533,23 @@ mod tests {
         assert!(v.iter().all(|v| !v.swallow));
     }
     #[test]
+    fn files_on_the_desktop() {
+        let (ctrl, shift, v, del) = (VK_LCONTROL.0, VK_LSHIFT.0, VK_V.0, VK_DELETE.0);
+        let on = On { icons: true, paste: true, ..ALL };
+        let one = |on: &On, keys: &[(u16, bool)]| run(&mut Machine::default(), on, keys).pop().unwrap();
+        assert_eq!(one(&on, &[(ctrl, true), (v, true)]), Verdict { swallow: true, mask: false, key: Some(Key::Paste) });
+        assert_eq!(one(&on, &[(del, true)]).key, Some(Key::Delete(false)));
+        assert_eq!(one(&on, &[(shift, true), (del, true)]).key, Some(Key::Delete(true)));
+        // Held down it is still one, and Windows sees neither end of it.
+        assert_eq!(one(&on, &[(del, true), (del, true)]), Verdict { swallow: true, ..Default::default() });
+        assert!(one(&on, &[(del, true), (del, false)]).swallow);
+        // A letter, something other than files, Ctrl+Alt+Del, or another window.
+        assert_eq!(one(&on, &[(v, true)]), Verdict::default());
+        assert_eq!(one(&On { icons: true, ..ALL }, &[(ctrl, true), (v, true)]), Verdict::default());
+        assert_eq!(one(&on, &[(ctrl, true), (ALT, true), (del, true)]), Verdict::default());
+        assert_eq!(one(&ALL, &[(ctrl, true), (v, true)]), Verdict::default());
+    }
+    #[test]
     fn windows_shortcuts_stay_with_windows() {
         // Win+E, Win+Shift+S
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
@@ -490,8 +558,22 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on =
-            On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, settings: false, context: false, switching: false, deaf: false };
+        let on = On {
+            win_only: true,
+            win: false,
+            alt_tab: false,
+            volume: false,
+            clips: false,
+            notes: false,
+            files: false,
+            tasks: false,
+            settings: false,
+            context: false,
+            icons: false,
+            paste: false,
+            switching: false,
+            deaf: false,
+        };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -540,7 +622,22 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, settings: false, context: false, switching: false, deaf: false };
+            let on = On {
+                win_only,
+                win: false,
+                alt_tab: true,
+                volume: false,
+                clips: false,
+                notes: false,
+                files: false,
+                tasks: false,
+                settings: false,
+                context: false,
+                icons: false,
+                paste: false,
+                switching: false,
+                deaf: false,
+            };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

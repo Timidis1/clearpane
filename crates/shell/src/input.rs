@@ -278,7 +278,7 @@ impl App {
             }
             // On its way across the pill it is not asking for the music.
             if let (Some((_, Slot::Bar(Island::Pill), _)), Some((_, a, b)), Some((x, y))) = (hit, before, at) {
-                if (x - a).abs().max((y - b).abs()) > 1.5 && self.shown.panel.is_none() && self.waiting(Tick::Tip) && self.st.plays() {
+                if (x - a).abs().max((y - b).abs()) > 1.5 && self.shown.panel.is_none() && self.waiting(Tick::Tip) && self.st.points() {
                     self.later(Tick::Tip, self.rest(SONG));
                 }
             }
@@ -358,9 +358,9 @@ impl App {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
         };
-        let song = matches!(hit, Some((_, Slot::Bar(Island::Pill), Some(_)))) && self.st.plays();
+        let song = matches!(hit, Some((_, Slot::Bar(Island::Pill), Some(_)))) && self.st.points();
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = hit.is_some_and(|h| self.in_panel(h.1));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -382,6 +382,10 @@ impl App {
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
+    }
+    /// Does this belong to the panel that is open, or to the island it grew from?
+    fn in_panel(&self, s: Slot) -> bool {
+        s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i))
     }
     /// How long to rest on something. Whoever has just called the bar is still looking for something, not pointing at it.
     fn rest(&self, ms: u64) -> u64 {
@@ -450,11 +454,11 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
-        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && self.st.plays() {
+        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && self.st.points() {
             return self.open_soft(What::Player, mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
-            if self.soft {
+            if self.soft && !self.in_panel(slot) {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
@@ -657,6 +661,19 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Volume(v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Player => {
+                let mut to = v;
+                if let Some(exe) = self.st.song_sound().map(|s| s.exe.clone()) {
+                    let rest;
+                    (to, rest) = self.st.player.split(v);
+                    self.slide_to(&Slide::App(exe), rest);
+                }
+                if self.st.player.volume != Some(to) {
+                    self.st.player.volume = Some(to);
+                    let _ = self.to.player.send(smooth_platform::player::Cmd::Volume(to));
+                }
+                self.dirty |= topic::MEDIA;
+            }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
                     (x.volume, x.muted) = (v, false);
@@ -797,8 +814,11 @@ impl App {
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
-                match self.st.song_sound().filter(|_| player).map(|s| (s.exe.clone(), if s.muted { 0.0 } else { s.volume })) {
-                    Some((exe, v)) => self.slide_to(&Slide::App(exe), (v + steps as f32 / 100.0).clamp(0.0, 1.0)),
+                match self.st.loudness().filter(|_| player) {
+                    Some((v, muted, s)) => {
+                        let by = steps as f32 / 100.0;
+                        self.slide_to(&s, (if muted { 0.0 } else { v } + by).clamp(0.0, 1.0));
+                    }
                     None => self.volume(steps),
                 }
             }
@@ -833,6 +853,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Settings(_) => Some(Field::Settings),
             _ => None,
         }
     }
@@ -998,7 +1019,7 @@ impl App {
             }
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1248,6 +1269,11 @@ impl App {
                 });
             }
             Key::Context => smooth_platform::desktop::ask(self.link.post(crate::jobs::Msg::Desktop)),
+            Key::Paste | Key::Delete(_) => {
+                use smooth_platform::desktop::{act, Do};
+                let link = self.link.clone();
+                act(if let Key::Delete(forever) = k { Do::Delete(forever) } else { Do::Paste }, (0, 0), move |e| link.send(crate::jobs::Msg::Refused(e)));
+            }
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {

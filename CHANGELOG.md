@@ -5,12 +5,15 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.6.0.
 
-## Unreleased
+## 0.5.0
 
 ### New
 
-- Point at the song in the pill to pause it, skip it, go to another part of it or change how loud it is, without
-  the rest of the computer. A click still opens the home panel.
+- Rest the pointer on the song in the pill to see its cover and control it: pause, skip, go to another part, shuffle, repeat, and
+  jump back or ahead in podcasts and films. A click still opens the home panel. A switch under *Home panel* turns it off.
+- The volume next to the song is the one of the player itself, for Spotify and others that show it, and a heart likes the song there.
+- Buttons that are only a picture say what they do when you point at them.
+- The settings of Clearpane can be searched: just start typing.
 - The settings have pages of their own for Windows Update, storage, privacy, time and typing, and gaming.
 - New on the pages that were there: night light, adding and removing Bluetooth devices, printers, touchpad, keyboard, microphones,
   mobile hotspot, flight mode, proxy, the picture on the lock screen, the name of the PC, high contrast and the size of the pointer.

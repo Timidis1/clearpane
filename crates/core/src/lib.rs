@@ -19,6 +19,7 @@ pub mod looks;
 pub mod marks;
 pub mod music;
 pub mod night;
+pub mod players;
 pub mod procs;
 pub mod quickadd;
 pub mod release;

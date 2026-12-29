@@ -3,10 +3,14 @@
 /// Every browser says that it plays music, whatever is in the page.
 const BROWSERS: [&str; 9] = ["chrome", "msedge", "microsoftedge", "firefox", "308046b0af4a39cb", "brave", "opera", "vivaldi", "youtube"];
 
+pub fn is_browser(name: &str) -> bool {
+    BROWSERS.iter().any(|b| name.contains(b))
+}
+
 /// Whether an app plays music. Songs in a browser come with their album; films, TV and most other videos have none.
 pub fn is_music(app: &str, video: bool, album: &str) -> bool {
     let app = app.to_lowercase();
-    !video && (!album.trim().is_empty() || !BROWSERS.iter().any(|b| app.contains(b)))
+    !video && (!album.trim().is_empty() || !is_browser(&app))
 }
 
 #[cfg(test)]

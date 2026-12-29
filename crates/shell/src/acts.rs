@@ -185,6 +185,15 @@ impl App {
                         self.dirty |= topic::MEDIA;
                     }
                 }
+                if let Some(t) = &mut self.st.track {
+                    match c {
+                        media::Cmd::Seek(to) => (t.position, t.at) = (to, Instant::now()),
+                        media::Cmd::Shuffle(on) => t.shuffle = Some(on),
+                        media::Cmd::Repeat(r) => t.repeat = Some(r),
+                        _ => {}
+                    }
+                    self.dirty |= topic::MEDIA;
+                }
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(s, false),
@@ -365,6 +374,23 @@ impl App {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
+            }
+            Act::MutePlayer => {
+                let now = self.st.loudness().filter(|l| !l.1).map_or(0.0, |l| l.0);
+                if now > 0.0 {
+                    self.st.louder = now;
+                }
+                self.slide_to(&Slide::Player, if now > 0.0 { 0.0 } else { self.st.louder });
+            }
+            Act::Like => {
+                // Once it is liked, the player opens what can be done about it.
+                if self.st.player.liked == Some(false) {
+                    self.st.player.liked = Some(true);
+                } else {
+                    self.close(false);
+                }
+                let _ = self.to.player.send(smooth_platform::player::Cmd::Like);
+                self.dirty |= topic::MEDIA;
             }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
@@ -636,7 +662,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Desk | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::Desk | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

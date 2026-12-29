@@ -300,6 +300,8 @@ pub struct Home {
     pub media: bool,
     /// Leave out videos in a browser, everywhere.
     pub only_music: bool,
+    /// Resting on the song in the pill is enough to open the music.
+    pub point: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -496,7 +498,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, only_music: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, opens_with: OpensWith::Last }
+        Self { media: true, only_music: false, point: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, opens_with: OpensWith::Last }
     }
 }
 impl Default for WeatherCfg {

@@ -172,7 +172,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Settings(p) => ("settings".into(), if settings::looking(st).is_some() { "search".into() } else { format!("{p:?}") }),
         What::Desk(crate::desk::Room::Prefs(t)) => ("desk".into(), format!("{t:?}{}", st.desk.starting)),
         What::Menu(Menu::Desktop(Part::More(_))) => (format!("{w:?}"), format!("{}", st.extras.len())),
         w => (format!("{w:?}"), String::new()),

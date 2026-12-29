@@ -1522,6 +1522,10 @@ mod tests {
         assert!(matches!(&heard[..], [Ask::Trouble { what: Trouble::Gone, .. }]), "{heard:?}");
         let (_, heard) = go(Job::Move(vec![d.p("dir")], d.p("dir\\in")), vec![]);
         assert!(matches!(&heard[..], [Ask::Trouble { what: Trouble::Inside, .. }]), "{heard:?}");
+        if crate::wins::elevated(std::process::id()) {
+            // An administrator may do the rest, and it would really happen.
+            return;
+        }
         let win = std::env::var("SystemRoot").unwrap();
         let (_, heard) = go(Job::Copy(vec![d.p("a.txt")], win.clone()), vec![]);
         assert!(matches!(&heard[..], [Ask::Trouble { what: Trouble::Admin, .. }]), "{heard:?}");

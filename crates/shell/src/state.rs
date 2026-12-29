@@ -202,6 +202,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in the settings.
+    Settings,
     /// The search in a window beside the shell.
     Desk,
     /// A new name for the computer.
@@ -219,6 +221,8 @@ pub enum Slide {
     Volume,
     Brightness(isize),
     App(String),
+    /// How loud the player is in its own window.
+    Player,
     Seek,
     Tint,
     IconSize,
@@ -327,6 +331,9 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    /// Quiet, or as loud as before, in the player's own window.
+    MutePlayer,
+    Like,
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -542,6 +549,9 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
+    pub player: os::player::Own,
+    /// How loud the player was before it was muted.
+    pub louder: f32,
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
@@ -652,6 +662,8 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
+            player: Default::default(),
+            louder: 0.5,
             mixer: false,
             net: Default::default(),
             battery: None,
@@ -727,6 +739,10 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    /// Does resting on the pill open the music?
+    pub fn points(&self) -> bool {
+        self.cfg.home.point && self.plays()
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -868,6 +884,19 @@ impl State {
         let exe = smooth_core::tasks::media_sound(&self.track.as_ref()?.app, windows, &sounds)?;
         self.sound.sessions.iter().find(|s| s.exe == exe)
     }
+    /// What the player says in its own window, as long as it is the one that plays.
+    pub fn own(&self) -> Option<&os::player::Own> {
+        self.track.as_ref().filter(|t| t.app == self.player.app).map(|_| &self.player)
+    }
+    /// How loud the song is, and what changes that: the slider of the player itself, or else its share in the mixer of Windows.
+    pub fn loudness(&self) -> Option<(f32, bool, Slide)> {
+        if let Some(v) = self.own().and_then(|o| o.volume) {
+            // Quieter still in the mixer, for a player that only takes steps.
+            let (rest, muted) = self.song_sound().map_or((1.0, false), |s| (s.volume, s.muted));
+            return Some((os::player::Own::joined(v, rest), muted || v == 0.0, Slide::Player));
+        }
+        self.song_sound().map(|s| (s.volume, s.muted, Slide::App(s.exe.clone())))
+    }
     /// What pops up does so in the pill.
     pub fn in_pill(&self) -> bool {
         self.cfg.alerts.place == Corner::Pill && self.drag.is_none()
@@ -947,6 +976,8 @@ mod tests {
             at: Instant::now(),
             can_next: false,
             can_prev: false,
+            shuffle: None,
+            repeat: None,
             can_seek: false,
             sources: 1,
         };

@@ -32,6 +32,7 @@ pub mod notify;
 pub mod pack;
 pub mod pair;
 pub mod places;
+pub mod player;
 pub mod power;
 pub mod prefs;
 pub mod printers;

@@ -147,7 +147,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "home" => What::Home,
-        "player" => {
+        "player" | "podcast" => {
+            if name == "podcast" {
+                if let Some(t) = &mut st.track {
+                    (t.duration, t.position) = (4980.0, 1330.0);
+                }
+            } else {
+                st.player = os::player::Own { app: "MSEdge".into(), volume: Some(0.2), step: 0.1, liked: Some(false) };
+            }
             st.sound.sessions[0].exe = r"C:\Edge\msedge.exe".into();
             What::Player
         }
@@ -371,7 +378,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
-            Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("settings", p)) => What::Settings(page(p).or_else(|| {
+                st.drafts.insert(Field::Settings, TextBox::new(p));
+                st.field = Some(Field::Settings);
+                Some(Page::General)
+            })?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if !matches!(mode, "music" | "song") {
@@ -757,6 +768,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
+        shuffle: Some(true),
+        repeat: Some(os::media::Repeat::Off),
         sources: 2,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };

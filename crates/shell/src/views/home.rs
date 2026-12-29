@@ -12,9 +12,16 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 const MEDIA: f32 = 116.0;
-const PLAYER: f32 = 500.0;
+/// The music alone, with its corners and the length of its volume.
+/// The music alone, the whole cover on top, and how much is below the cover.
+const PLAYER: f32 = 272.0;
+const BELOW: f32 = 188.0;
+/// From the side of a small button to its picture.
+const EDGE: f32 = 6.0;
 /// Back, pause and on.
 const KEYS: f32 = 128.0;
+/// With a button more on both sides.
+const WIDE: f32 = 184.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -83,7 +90,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(MEDIA), 18.0, true);
+        media(ui, a.cut_top(MEDIA), 18.0);
         a.cut_top(10.0);
     }
     if h.timer {
@@ -145,44 +152,109 @@ pub fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
-/// Only the music, which the pill grows into.
+/// Only the music, which the pill grows into. On a low screen the cover gives way.
 pub fn player_size(ctx: Ctx) -> (f32, f32) {
-    (PLAYER.min(ctx.w - 24.0), MEDIA)
+    let w = PLAYER.min(ctx.w - 24.0);
+    (w, (w - 24.0 + BELOW).min(ctx.h - 90.0))
 }
 pub fn player(ui: &mut Ui) {
-    let a = ui.p.area();
+    use smooth_platform::media::Cmd;
+    let (st, c) = (ui.st, ui.c);
+    let area = ui.p.area();
     // Beside the controls a click does what it does on the pill.
-    ui.spot(a, tr("Home"), 28.0, Act::Toggle(What::Home)).glow = None;
-    media(ui, a, 28.0, false);
+    ui.spot(area, tr("Home"), 28.0, Act::Toggle(What::Home)).glow = None;
+    let Some(t) = &st.track else { return };
+    let tint = music_color(st);
+    ui.p.fill_gradient(area, 28.0, &[(0.0, tint.alpha(0.20)), (1.0, tint.alpha(0.05))], false);
+    let mut a = area.inset(12.0, 12.0);
+    let cover = a.cut_top(area.h - BELOW);
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, cover, 18.0, 1.0),
+        None => {
+            ui.p.fill(cover, 18.0, c.track);
+            ui.picture(&IconRef::App(t.app.clone()), cover.center(72.0, 72.0));
+        }
+    }
+    let a = a.inset(6.0, 0.0);
+    let row = |y: f32, h: f32| rect(a.x, a.y + y, a.w, h);
+
+    let mut top = row(12.0, 40.0);
+    top.w += EDGE;
+    let mut place = || {
+        let b = top.cut_right(30.0);
+        rect(b.x + 2.0, b.cy() - 14.0, 28.0, 28.0)
+    };
+    if let Some(liked) = st.own().and_then(|o| o.liked) {
+        let (glyph, label) = if liked { (g::HEART_FULL, tr("Liked. Change it in the player")) } else { (g::HEART, tr("Like")) };
+        switch(ui, place(), glyph, label, liked, tint, Act::Like);
+    }
+    if t.sources > 1 {
+        ui.icon_button(place(), g::CAST, tr("Another player"), Act::Media(Cmd::Other));
+    }
+    let title = rect(top.x, top.y, top.w - 8.0, 22.0);
+    let style = Ui::style(15.5, 600, c.text, smooth_compose::painter::Align::Left);
+    if st.cfg.look.marquee && st.look.animations && ui.p.measure(&t.title, 15.5, 600) > title.w {
+        ui.out.marquee = Some((title, t.title.clone(), style));
+    } else {
+        ui.p.text(&t.title, title, style);
+    }
+    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
+    ui.text(artist, rect(top.x, top.y + 21.0, top.w - 8.0, 18.0), 12.5, 400, c.dim);
+
+    if t.duration > 0.0 {
+        position(ui, row(58.0, 14.0), t, tint);
+        let times = row(71.0, 16.0);
+        ui.text(&countdown(t.now() as i64), times, 11.0, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), times, 11.0, 400, c.dim);
+    }
+    let keys = row(88.0, 40.0);
+    // The pictures at the ends stand under the ends of the line.
+    let far = a.w / 2.0 - 8.0;
+    beside(ui, keys, far, t, tint);
+    transport_keys(ui, keys, far / 2.0, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    song_volume(ui, row(136.0, 24.0));
 }
 
-/// How loud the song is, without the rest of the computer.
+/// How loud the song is, without the rest of the computer. Always in the same place.
 fn song_volume(ui: &mut Ui, mut r: Rect) {
-    let (c, tint) = (ui.c, music_color(ui.st));
-    let Some(s) = ui.st.song_sound() else { return };
-    let v = if s.muted { 0.0 } else { s.volume };
-    let b = r.cut_left(28.0).center(28.0, 28.0);
-    let label = if s.muted { tr("Unmute") } else { tr("Mute") };
-    ui.icon_button(b, super::bar::loudness(s.volume, s.muted), label, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
-    r.cut_left(6.0);
-    let line = r.center(r.w, 24.0);
-    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    let c = ui.c;
+    let Some((volume, muted, slide)) = ui.st.loudness() else { return };
+    let v = if muted { 0.0 } else { volume };
+    let mute = if let Slide::App(exe) = &slide { Act::MuteApp(exe.clone(), !muted) } else { Act::MutePlayer };
+    let b = r.cut_left(28.0 - EDGE);
+    let label = if muted { tr("Unmute") } else { tr("Mute") };
+    ui.icon_button(rect(b.x - EDGE, b.cy() - 14.0, 28.0, 28.0), super::bar::loudness(volume, muted), label, mute).role = Role::Toggle(muted);
+    r.cut_left(8.0);
+    let bar = rect(r.x, r.cy() - 2.0, r.w, 4.0);
     ui.p.fill(bar, 2.0, c.track);
-    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-    let x = ui.spot(line, tr("Volume"), 0.0, Act::Slide(Slide::App(s.exe.clone())));
+    ui.p.fill(rect(bar.x, bar.y, bar.w * v, 4.0), 2.0, c.dim);
+    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, c.text);
+    let x = ui.spot(r, tr("Volume"), 0.0, Act::Slide(slide));
     (x.role, x.glow, x.value) = (Role::Slider, None, v);
 }
 
-/// `links`: the picture and the title lead to the app that plays.
-fn media(ui: &mut Ui, r: Rect, radius: f32, links: bool) {
+/// Where the song is, and a way to somewhere else in it.
+fn position(ui: &mut Ui, line: Rect, t: &smooth_platform::media::Track, color: smooth_core::color::Color) {
+    let v = (t.now() / t.duration) as f32;
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    ui.p.fill(bar, 2.0, ui.c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, color);
+    if t.can_seek {
+        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, color.mix(ui.c.text, 0.3));
+        let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+        (s.role, s.glow, s.value) = (Role::Slider, None, v);
+    }
+}
+
+/// The picture and the title lead to the app that plays.
+fn media(ui: &mut Ui, r: Rect, radius: f32) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app).filter(|_| links);
+    let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, radius, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
+    let cover = a.cut_left(a.h);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
         None => {
@@ -200,6 +272,11 @@ fn media(ui: &mut Ui, r: Rect, radius: f32, links: bool) {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
+    if let Some(liked) = st.own().and_then(|o| o.liked) {
+        let b = top.cut_right(30.0);
+        let (glyph, label) = if liked { (g::HEART_FULL, tr("Liked. Change it in the player")) } else { (g::HEART, tr("Like")) };
+        switch(ui, rect(b.x, b.y, 28.0, 28.0), glyph, label, liked, tint, Act::Like);
+    }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
@@ -210,41 +287,52 @@ fn media(ui: &mut Ui, r: Rect, radius: f32, links: bool) {
         s.detail = t.title.clone();
     }
     let mut keys = a.cut_bottom(32.0);
-    let now = t.now();
+    let more = t.jumps() || t.shuffle.is_some() || t.repeat.is_some();
+    let (taken, near) = if more { (WIDE, 39.0) } else { (KEYS, 48.0) };
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
-        let (now, whole) = (countdown(now as i64), countdown(t.duration as i64));
-        if links {
-            let w = 56.0;
-            ui.text(&now, keys.cut_left(w), 11.5, 400, c.dim);
-            ui.right(&whole, keys.cut_right(w), 11.5, 400, c.dim);
-        } else {
-            let left = rect(keys.x, keys.y, (keys.w - KEYS) / 2.0 - 6.0, keys.h);
-            ui.text(&format!("{now} / {whole}"), left, 11.5, 400, c.dim);
-        }
+        let w = ((keys.w - taken) / 2.0).min(56.0);
+        ui.text(&countdown(t.now() as i64), keys.cut_left(w), 11.5, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        position(ui, rect(a.x, a.y + 3.0, a.w, 14.0), t, tint);
     }
-    if !links {
-        let w = (keys.w - KEYS) / 2.0 - 6.0;
-        song_volume(ui, rect(keys.right() - w, keys.y, w, keys.h));
-    }
+    beside(ui, keys, (WIDE - 32.0) / 2.0, t, tint);
     use smooth_platform::media::Cmd;
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    transport_keys(ui, keys, near, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// A small button that stays on.
+fn switch(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: bool, tint: smooth_core::color::Color, act: Act) {
+    if on {
+        ui.p.icon(glyph, r, 15.0, tint);
+        let s = ui.spot(r, label, r.h / 2.0, act);
+        (s.role, s.tip) = (Role::Toggle(on), Some(label.into()));
+    } else {
+        ui.icon_button(r, glyph, label, act).role = Role::Toggle(on);
+    }
+}
+/// What this player offers besides: shuffle and repeat for songs, a jump back or ahead for what is long.
+fn beside(ui: &mut Ui, keys: Rect, far: f32, t: &smooth_platform::media::Track, tint: smooth_core::color::Color) {
+    use smooth_platform::media::{Cmd, Repeat};
+    let [l, r] = [-far, far].map(|x| rect(keys.cx() - 16.0 + x, keys.cy() - 16.0, 32.0, 32.0));
+    if t.jumps() {
+        let now = t.now();
+        ui.icon_button(l, g::BACK_10, tr("Back 10 seconds"), Act::Media(Cmd::Seek((now - 10.0).max(0.0))));
+        ui.icon_button(r, g::AHEAD_30, tr("Ahead 30 seconds"), Act::Media(Cmd::Seek((now + 30.0).min(t.duration))));
+        return;
+    }
+    if let Some(on) = t.shuffle {
+        switch(ui, l, g::SHUFFLE, tr("Shuffle"), on, tint, Act::Media(Cmd::Shuffle(!on)));
+    }
+    if let Some(now) = t.repeat {
+        let (glyph, label) = if now == Repeat::One { (g::REPEAT_ONE, tr("Repeat this song")) } else { (g::REPEAT, tr("Repeat")) };
+        switch(ui, r, glyph, label, now != Repeat::Off, tint, Act::Media(Cmd::Repeat(now.next())));
+    }
 }
 
 pub(super) fn transport_keys(
     ui: &mut Ui,
     keys: Rect,
+    near: f32,
     playing: bool,
     prev: Option<smooth_platform::media::Cmd>,
     toggle: Option<smooth_platform::media::Cmd>,
@@ -252,7 +340,7 @@ pub(super) fn transport_keys(
 ) {
     let c = ui.c;
     let m = keys.center(KEYS, 32.0);
-    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
+    let [p, k, n] = [-near, 0.0, near].map(|x| rect(m.cx() - 16.0 + x, m.y, 32.0, 32.0));
     if let Some(cmd) = prev {
         ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));
     }
@@ -260,7 +348,7 @@ pub(super) fn transport_keys(
         ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
         let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
         ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
-        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
+        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd)).tip = Some(if playing { tr("Pause") } else { tr("Play") }.into());
     }
     if let Some(cmd) = next {
         ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd));

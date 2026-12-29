@@ -53,6 +53,11 @@ fn page(p: Page) -> (char, &'static str) {
     }
 }
 
+/// What is being looked for, if anything.
+pub fn looking(st: &State) -> Option<&str> {
+    Some(st.draft(Field::Settings).trim()).filter(|q| !q.is_empty())
+}
+
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
@@ -62,10 +67,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(6.0);
+    nav.cut_top(4.0);
+    ui.field(nav.cut_top(36.0), Field::Settings, tr("Search the settings"), Some(g::SEARCH), 13.0);
+    nav.cut_top(8.0);
+    let find = looking(ui.st);
+    let each = (nav.h / Page::ALL.len() as f32).min(40.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
+        let r = nav.cut_top(each).inset(0.0, 1.5);
+        let on = x == p && find.is_none();
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -83,32 +92,78 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    ui.text(if find.is_some() { tr("Search") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
-        rows(&mut l, p);
+        let mut l = List::new(ui, rect(0.0, 0.0, a.w, 1e5), true);
+        l.all(p);
         1e5 - l.a.h
     };
+    if let Some(q) = find.filter(|_| h == 0.0) {
+        return ui.empty(a, g::SEARCH, tr("Nothing found"), q);
+    }
     ui.out.body = Some((a, h + 12.0));
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    List::new(ui, a, false).all(p);
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    /// Only what fits this is there.
+    find: Option<String>,
+    /// The page and the section the next row is in.
+    page: &'static str,
+    part: String,
+    /// The page has been named above its first row.
+    named: bool,
+    /// What else the next row says, such as its choices.
+    also: String,
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
-impl List<'_, '_, '_> {
+impl<'u, 'a, 'p> List<'u, 'a, 'p> {
+    fn new(ui: &'u mut Ui<'a, 'p>, a: Rect, dry: bool) -> Self {
+        let find = looking(ui.st).map(String::from);
+        Self { ui, a, dry, find, page: "", part: String::new(), named: false, also: String::new() }
+    }
+    /// One page, or what was found on all of them.
+    fn all(&mut self, p: Page) {
+        if self.find.is_none() {
+            return rows(self, p);
+        }
+        for p in Page::ALL {
+            (self.page, self.named) = (page(p).1, false);
+            self.part.clear();
+            rows(self, p);
+        }
+    }
+    /// Is this row to be left out? The first that is not brings the name of its page along.
+    fn passes(&mut self, title: &str, sub: &str) -> bool {
+        let also = std::mem::take(&mut self.also);
+        let Some(q) = &self.find else { return false };
+        if !smooth_core::search::begins(q, &[self.page, &self.part, title, sub, &also].join(" ")) {
+            return true;
+        }
+        if !std::mem::replace(&mut self.named, true) {
+            self.head(self.page);
+        }
+        false
+    }
     fn section(&mut self, s: &str) {
+        if self.find.is_some() {
+            self.part = s.into();
+        } else {
+            self.head(s);
+        }
+    }
+    fn head(&mut self, s: &str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -120,6 +175,9 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        if self.passes(title, sub) {
+            return None;
+        }
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -150,6 +208,7 @@ impl List<'_, '_, '_> {
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        self.also = items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(" ");
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let from = self.ui.out.spots.len();
@@ -160,6 +219,7 @@ impl List<'_, '_, '_> {
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
         let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
+        self.also = label.into();
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
@@ -167,6 +227,7 @@ impl List<'_, '_, '_> {
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
+        self.also = label.into();
         if let Some(q) = self.row(title, sub, w) {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
@@ -207,6 +268,9 @@ impl List<'_, '_, '_> {
         }
     }
     fn note(&mut self, s: &str) {
+        if self.find.is_some() {
+            return;
+        }
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -260,7 +324,9 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             // The page that opens first, so nobody has to go looking for it.
-            l.newer();
+            if l.find.is_none() {
+                l.newer();
+            }
             l.section(tr("Basics"));
             let all = smooth_core::i18n::locales();
             let label = smooth_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
@@ -358,6 +424,9 @@ fn rows(l: &mut List, p: Page) {
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
+            if cfg.home.media {
+                l.toggle(tr("Open the music on hover"), tr("When the pointer rests on the song in the pill"), cfg.home.point, |c| c.home.point ^= true);
+            }
             l.toggle(tr("Only music"), tr("Leaves out videos in a browser, such as YouTube, on the bar too"), cfg.home.only_music, |c| c.home.only_music ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
@@ -461,6 +530,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
             ] {
+                l.also = k.into();
                 if let Some(q) = l.row(t, "", 190.0) {
                     let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
                     let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);

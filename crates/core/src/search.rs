@@ -20,6 +20,16 @@ pub fn fold(c: char) -> char {
     }
 }
 
+/// Does every word of `query` begin a word in `text`? Where nothing stands between the words, as in Japanese, it may be anywhere.
+pub fn begins(query: &str, text: &str) -> bool {
+    let low: Vec<char> = text.chars().map(fold).collect();
+    query.split_whitespace().all(|w| {
+        let q: Vec<char> = w.chars().map(fold).collect();
+        let anywhere = q[0] >= '\u{2e80}';
+        low.windows(q.len()).enumerate().any(|(i, x)| x == q && (anywhere || i == 0 || !low[i - 1].is_alphanumeric()))
+    })
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let name: Vec<char> = name.chars().collect();
@@ -125,6 +135,11 @@ mod tests {
     use super::*;
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
+    #[test]
+    fn words_begin_somewhere() {
+        assert!(begins("mus pill", "What the pill opens Music") && begins("UBER", "Über") && begins("設定", "音の設定"));
+        assert!(!begins("ai", "On the main screen") && !begins("music dark", "Music"));
     }
     #[test]
     fn ranks() {

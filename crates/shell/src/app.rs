@@ -166,6 +166,7 @@ struct Passing {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    pub player: Sender<os::player::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -325,6 +326,7 @@ impl App {
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(st.cfg.home.only_music, link.post(Msg::Track), link.post(Msg::Players)),
+            player: os::player::start(link.post(Msg::Player)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
@@ -1094,6 +1096,8 @@ impl App {
                     None => st.cover = None,
                 }
                 st.track = t;
+                let app = st.track.as_ref().filter(|_| st.cfg.home.media).map_or(String::new(), |t| t.app.clone());
+                let _ = self.to.player.send(os::player::Cmd::App(app));
                 self.dirty |= topic::MEDIA;
                 self.song();
                 if self.st.track.is_none() && self.panel() == Some(&What::Player) {
@@ -1109,9 +1113,19 @@ impl App {
                     s.levels(&v, Duration::from_millis(60));
                 }
             }
+            Msg::Player(mut p) => {
+                // While the slider is being dragged it knows better.
+                if matches!(&self.grab, crate::input::Grab::Slide(Slide::Player, ..)) && p.app == st.player.app {
+                    p.volume = st.player.volume;
+                }
+                if st.player != p {
+                    st.player = p;
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
-                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
+                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_) | Slide::Player, ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
@@ -1562,6 +1576,7 @@ impl App {
         keys::TASKS.store(on && g.replace_tasks, Relaxed);
         keys::SETTINGS.store(on && g.replace_settings, Relaxed);
         keys::CONTEXT.store(on && g.replace_menu, Relaxed);
+        keys::CARRY.store(on && g.replace_popups, Relaxed);
         // In a game nothing of ours is in the way of the mouse.
         if on && g.replace_menu {
             os::desktop::start(self.link.post(Msg::Desktop));
@@ -1570,7 +1585,7 @@ impl App {
             os::desktop::stop();
             os::extras::stop();
         }
-        if win_only || alt_tab || files || on && (g.replace_tasks || g.replace_settings || g.replace_menu) || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || files || on && (g.replace_tasks || g.replace_settings || g.replace_menu || g.replace_popups) || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1966,6 +1981,8 @@ impl App {
         self.st.monitor = monitor;
         self.focus = None;
         self.set_field(None);
+        // Choosing a page ends the search, also the one that was open before it.
+        self.st.drafts.remove(&Field::Settings);
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
@@ -1995,6 +2012,7 @@ impl App {
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         if what == What::Player {
             let _ = self.to.audio.send(audio::Cmd::Watch(true));
+            let _ = self.to.player.send(os::player::Cmd::Watch(true));
         }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
@@ -2006,6 +2024,7 @@ impl App {
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
+        let _ = self.to.player.send(os::player::Cmd::Watch(matches!(w, What::Home | What::Player)));
         match w {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -2078,6 +2097,7 @@ impl App {
             self.set(|c| c.general.welcomed = true);
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        let _ = self.to.player.send(os::player::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;

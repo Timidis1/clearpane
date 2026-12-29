@@ -302,6 +302,8 @@ pub enum Do {
     MoveTo(Vec<String>),
     EmptyBin,
     Paste,
+    /// Whatever is selected. `true`: for good.
+    Delete(bool),
     NewFolder(String),
     /// By its ending.
     NewFile(String),
@@ -344,10 +346,13 @@ fn carry_out(what: &Do, at: (i32, i32)) -> Result<()> {
         };
         let flag = |f: FOLDERFLAGS, on: bool| d.view.SetCurrentFolderFlags(f.0 as u32, if on { f.0 as u32 } else { 0 });
         match what {
-            Do::Verb(Verb::Delete) if crate::carry::wanted() && things(&d.view).iter().all(|t| t.delete) => {
+            // The Recycle Bin and the like are nothing we could delete.
+            Do::Delete(_) if things(&d.view).iter().any(|t| !t.delete) => d.view.InvokeVerbOnSelection(s!("delete")),
+            Do::Verb(Verb::Delete) if crate::carry::wanted() => carry_out(&Do::Delete(false), at),
+            Do::Delete(forever) => {
                 let v = things(&d.view).into_iter().map(|t| t.path).collect::<Vec<_>>();
                 if !v.is_empty() {
-                    crate::fileop::carry_out(&crate::fileop::Job::Delete(v, false), id(d.win));
+                    crate::fileop::carry_out(&crate::fileop::Job::Delete(v, *forever), id(d.win));
                 }
                 Ok(())
             }
