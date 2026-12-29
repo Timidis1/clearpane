@@ -8,7 +8,7 @@ bars and the right-click menu too. It is all the same glass, and it takes its co
 
 ![The bar, quick settings, home panel and Start](docs/images/dark.jpg)
 
-> **Early beta.** Version 0.5 replaces big parts of Windows, so expect rough edges. More screens of Windows are still to come.
+> **Early beta.** Version 0.6 replaces big parts of Windows, so expect rough edges. More screens of Windows are still to come.
 
 ## What it does
 
