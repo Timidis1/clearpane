@@ -557,7 +557,7 @@ fn looks(l: &mut List) {
     let now = if st.cfg.look.sun { 2 } else { st.desk.facts.dark as u8 };
     for (n, (r, name)) in rect(r.x, r.y + 5.0, r.w, h).columns(3, 16.0).into_iter().zip([tr("Light"), tr("Dark"), tr("Follow the sun")]).enumerate() {
         let on = now == n as u8;
-        match &st.wallpaper {
+        match st.desktops.values().next() {
             Some(b) => l.ui.p.image(b, r, 11.0, 1.0),
             None => l.ui.p.fill(r, 11.0, c.track),
         }

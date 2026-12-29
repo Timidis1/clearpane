@@ -344,7 +344,7 @@ mod tests {
     use super::*;
     use crate::ask::Clock;
     use crate::sieve::{Kin, When};
-    const CLOCK: Clock = Clock { today: Date { y: 2026, m: 12, d: 28 }, monday: true, month_first: true };
+    const CLOCK: Clock = Clock { today: Date { y: 2026, m: 12, d: 28 }, first: 0, month_first: true };
     // Two hours ahead of UTC.
     const AHEAD: i64 = 7200;
     fn foreign(q: &str) -> Option<Saved> {

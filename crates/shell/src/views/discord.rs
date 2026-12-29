@@ -104,8 +104,11 @@ fn channel(f: &mut Flow, st: &State) {
     } else {
         f.icon(g::VOLUME[2], 13.0, c.dim);
     }
-    f.gap(5.0);
-    short(f, room(st), 13.0, 600, c.text, 180.0);
+    // An upright bar has no room for names.
+    if !f.down {
+        f.gap(5.0);
+        short(f, room(st), 13.0, 600, c.text, 180.0);
+    }
 }
 fn short(f: &mut Flow, s: &str, size: f32, weight: u16, col: Color, most: f32) {
     let w = f.sh.measure(s, size, weight, None).0.ceil() + 1.0;
@@ -115,6 +118,9 @@ fn person(f: &mut Flow, st: &State) {
     let (Some(who), Some(p)) = (who(st), st.discord.joined.as_ref().and_then(|j| j.people.last())) else { return };
     let c = f.c;
     f.add(PIC, |ui, a| picture(ui, &p.face, &p.name, a.center(PIC, PIC), PIC / 2.0));
+    if f.down {
+        return;
+    }
     f.gap(8.0);
     // The name stands out, wherever the language has it.
     let (before, after) = tr("{} joined").split_once("{}").unwrap_or(("", ""));
@@ -145,7 +151,8 @@ pub fn island(f: &mut Flow, st: &State) {
     if news && joins == Joins::Slide {
         f.gap(11.0);
         let c = f.c;
-        f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 9.0, 1.0, 18.0), 0.0, c.track));
+        let line = if f.down { (18.0, 1.0) } else { (1.0, 18.0) };
+        f.add(1.0, |ui, r| ui.p.fill(r.center(line.0, line.1), 0.0, c.track));
         f.gap(10.0);
         person(f, st);
     }
@@ -158,13 +165,13 @@ fn above(f: &mut Flow, st: &State) {
     f.gap(13.0);
 }
 pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H, down: false };
     above(&mut f, st);
     (f.x.ceil(), H)
 }
 pub fn draw(ui: &mut Ui) {
     let (st, c, sh) = (ui.st, ui.c, ui.p.shared());
-    above(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: H }, st);
+    above(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: H, down: false }, st);
 }
 
 const HEAD: f32 = 42.0;

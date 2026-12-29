@@ -1,0 +1,610 @@
+50% quieter
+80% quieter
+A folder cannot go into itself
+A sound for Caps Lock and Num Lock
+Above normal
+Account
+Account info
+Active time
+Add
+Add a device
+Add a folder
+Add a printer
+Add a team
+Adjust the level by itself
+Administrator
+Advanced options
+Ahead 30 seconds
+Album
+Align icons to a grid
+All files
+All folders
+All permissions
+Allow apps to use this
+Also on battery
+Always on top
+Always on while you play; games may run a little slower
+Analyze wait chain
+Any size
+Any time
+Any type
+App history
+Archives
+Arrange icons by themselves
+Artists
+At sunset
+Audio enhancements
+Authors
+Available
+Back 10 seconds
+Backup
+Base speed
+Below normal
+Bigger pictures
+Boost
+Bottom left
+Bottom middle
+Bottom right
+Browse…
+Built-in screen
+Cached
+Call
+Calls
+Camera
+Cameras
+Cancelled
+Cancelling…
+Capacity
+Captions
+Card
+Center
+Change
+Change the ending of the name?
+Changed
+Check boxes
+Check for updates
+Choose a file
+Choose dates
+Choose the first day
+Choose the last day
+Choose the teams you want to follow
+Clean up
+Clean up automatically
+Close it in {}, then try again.
+Close it, then try again.
+Close other tabs
+Close tab
+Colour filters
+Command line
+Committed
+Company
+Compress to ZIP
+Compressed
+Connect it, then try again.
+Connection
+Connects by itself once it is
+Contacts
+Contrast themes
+Copy and delete popups
+Copying {}
+Copying, moving and deleting get windows from Clearpane
+Cores
+Correct misspelled words
+Create dump file
+Ctrl+Shift+Esc opens the one from Clearpane
+Cut
+Date created
+Date deleted
+Date modified
+Date opened
+Date taken
+Deafen
+Dedicated memory
+Default printer
+Defaults
+Delay before a key repeats
+Delete for good
+Delete for good?
+Delete this scheme
+Deleting {}
+Description
+Desktop
+Desktop apps
+Details
+Dimensions
+Disconnect network drive
+Disconnected
+Discord asks you once for permission
+Discord has not approved Clearpane yet. Your channel is read from its window instead.
+Discord has not approved this. Its terms forbid scraping and do not say whether reading your own window counts, so using it is at your own risk. An update of Discord can break it.
+Discord is not open
+Disk Cleanup
+Display settings
+Do this for all {}
+Does the device show the same number?
+Driver
+Driver date
+Edit in Paint
+Effects
+Email
+Email and accounts
+Emails
+Empty
+Empty the Recycle Bin after
+Empty the Recycle Bin?
+End process tree
+Ends at
+Even
+Every day
+Every month
+Every week
+Everything
+Exclusive use
+Extend the desktop
+Extra large icons
+Extract
+Fewer details
+File contents
+File name extensions
+File version
+Filter keys
+Final
+Fit all columns
+Fit this column
+Flight mode
+Folders
+Folders and Win+E open in Clearpane Files
+Follow
+Follow the sun
+For every app; the pill shows them instead
+For everybody on this PC
+Forget these
+Form factor
+Formats
+Formatted
+Forward
+Front left
+Front right
+Full-range speakers
+Gallery
+Game Mode
+Games come before background apps
+Gaming
+Getting ready…
+Gigantic
+Go on without encryption?
+Go on without its extra details?
+Go to services
+Goes back by itself in {} s
+Graphics
+Group
+Group by
+Handles
+Hardware reserved
+Hidden files
+High
+High contrast
+How often
+Hue
+Huge
+Identify
+If Discord does not allow the connection, your channel is read from its window instead.
+In a bubble above the island
+In place of the channel
+In the middle of the screen
+In the order they were opened, not the last one used first
+In the pill
+In use
+Input
+Inside archives
+Installing updates…
+Internet
+Invert selection
+It cannot be restored.
+It does not wait for another program
+It is already there
+It is asking for your permission
+It is stuck: it waits for something that waits for it
+It may have been moved or renamed.
+It waits for {}
+Joins are only noticed while Discord shows the server of your channel.
+Keep both
+Keep the change
+Keep window previews in place
+Kept at hand: {}
+Kernel
+Landscape
+Landscape, flipped
+Large icons
+Large ones that play deep sounds themselves
+Last BIOS time: {} seconds
+Last checked: {}
+Last month
+Last used
+Last week
+Last year
+Leave
+Leave them alone
+Leave this folder out
+Leaves out videos in a browser, such as YouTube, on the bar too
+Length
+Light or dark
+Like
+Liked. Change it in the player
+Lines per notch of the wheel
+Links
+Listen to this device
+Live captions
+Live now
+Location
+Logical processors
+Look
+Looking for devices…
+Looking for updates…
+Looking…
+Low
+Magnifier
+Make default
+Manage accounts
+Map network drive
+Mark misspelled words
+Match the right-click menu
+Match title bars
+Maximize
+Medium
+Medium icons
+Merge
+Message
+Messages
+Metered
+Mic off
+Mic on
+Minimize
+Mobile hotspot
+Mono
+Mono sound
+More
+More details
+More in Windows
+More options
+Mouse pointer
+Mouse speed
+Move to folder
+Move to the Recycle Bin?
+Move to the left
+Move to the right
+Moving {}
+Mute all other sounds
+Name
+Name of this PC
+Narrator
+Network adapters
+Network use in the last {} days
+New
+New one
+New tab
+Newer
+Next to the channel
+No
+No devices found
+No game scheduled
+No groups
+No microphone
+No teams yet
+Non-paged pool
+None
+Not enough space on {}
+Not known
+Not plugged in
+Not responding
+Nothing else is heard then
+Nothing to clean up
+Off or unplugged
+On for {}
+On now
+On the desktop. Hold Shift for the one from Windows
+On-screen keyboard
+One that is there
+Online speech recognition
+Only an administrator may do this
+Only letters, digits and hyphens, at most 15
+Only music
+Only while Start and the taskbar are dark
+Only while you are in a voice channel
+Open Discord
+Open in Terminal
+Open in new tab
+Open in new window
+Open services
+Open the Game Bar with a controller
+Open the Windows Task Manager
+Open the music on hover
+Open with
+Opens with
+Optimize drives
+Options
+Or drag one to where you want it
+Orientation
+Original location
+Other
+Other sounds during a call
+Other users
+Output
+Overall
+Page file
+Paged pool
+Pause updates
+Paused until {}
+Pending
+Per core
+Personalize
+Personalized ads in apps
+Picture on the lock screen
+Pin to the side
+Pinch to zoom
+Play the startup sound
+Pointer precision
+Pointer size
+Pop up
+Portrait
+Portrait, flipped
+Postponed
+Press Shift, Ctrl, Alt and Win one after another
+Priority
+Processes
+Processors
+Programs may use it alone
+Promised to programs: {}
+Properties
+Protected system files
+Proxy
+Proxy address
+Publisher
+Quadraphonic
+Quality
+Quality and exclusive use
+Queue
+Rating
+Read
+Really?
+Realtime
+Rear left
+Rear right
+Received
+Recent searches
+Recently installed
+Recommended: {}
+Record recent gameplay
+Redo
+Refresh rate
+Remember which apps you open
+Remove for good?
+Remove temporary files
+Repeat
+Repeat speed
+Repeat this song
+Replace
+Replace File Explorer
+Replace the Task Manager
+Replace the Windows settings
+Replace the file popups
+Resolution
+Resource Monitor
+Response time
+Restart now?
+Restart to finish the updates
+Restore
+Restore all
+Restoring {}
+Right-click menu
+Running
+Run…
+Saturation
+Save
+Save as a new scheme
+Save this search
+Saved as {}
+Saved search
+Saving…
+Say something and watch the bar
+Say yes in Discord
+Scale
+Schedule
+Scores, schedules and logos come from ESPN once you follow a team. Its list of teams is loaded when you search for one.
+Screen off after
+Scroll with two fingers
+Search for a team
+Search online
+Search saved
+Search the settings
+Seeing
+Select all
+Send
+Sent
+Set as wallpaper
+Set the time automatically
+Set the time manually
+Set the time zone automatically
+Set times
+Several screens
+Share
+Shared memory
+Short or repeated presses do not count
+Show # before rankings
+Show desktop icons
+Show it on Start and the taskbar
+Show it on title bars and borders
+Show my voice channel
+Show new songs
+Show notifications
+Show the name
+Show the same on all
+Shuffle
+Side left
+Side right
+Signal
+Skip
+Skip the ones that are the same ({})
+Sleep after
+Slide out
+Slots used
+Slow movements are more exact
+Small icons
+Smaller pictures
+Sockets
+Something went wrong
+Sort by
+Sound devices
+Sound scheme
+Spatial sound
+Speaker setup
+Speech
+Sports
+Start and taskbar
+Starts at
+Status
+Stereo
+Sticky keys
+Stop
+Stop searching
+Stopped
+Storage Sense
+Stream
+Subwoofer
+Suggest words while typing
+Suspended
+Swap
+Swap the mouse buttons
+Switch it on and make it visible first
+Switch off
+Switch on
+Switched off for everybody on this PC
+Sync now
+Sync the clock with the internet
+System
+System disk
+Tags
+Take it from the wallpaper
+Take this filter off
+Takes effect after a restart
+Tap to click
+Teams
+Temporary files older than a week
+Test
+Text size
+The Recycle Bin is empty
+The clock is synced
+The drive can no longer be reached
+The drive is write-protected
+The file may no longer open.
+The name is too long
+The new name takes effect after a restart
+Themes
+There is already a file called this
+There is already a folder called this
+There is no Recycle Bin for this drive.
+They are different
+They cannot be restored.
+They pop up here now
+This can take a while. You can go on using your PC.
+This folder
+This folder is empty
+This month
+This week
+This year
+Those programs go first
+Threads
+Tiles
+Time and typing
+Time zone
+Tiny
+Tips and ads from your diagnostic data
+Title
+Title bars
+Toggle keys
+Too big for the Recycle Bin.
+Too big for this drive
+Top left
+Top middle
+Top right
+Track
+Transparent windows
+Troubleshooting
+Turn Windows banners back on for
+Turn off Windows banners
+Turned off
+Turned on
+Type
+Type this on the device
+Typing
+UAC virtualization
+Undeafen
+Undo
+Uninstalled {}
+Unpacking {}
+Up
+Up time
+Update speed
+Updates
+Updates are ready
+Use for calls
+Use for everything
+Use only this one
+Use these instead of the Windows ones
+Use this one
+User
+Users
+Video decoding
+Video encoding
+Videos
+View
+Virtualization
+Voice access
+Warmth
+Ways to sign in
+Websites may see your languages
+What apps may use
+Whatever is in use
+When somebody joins
+When space runs low
+When the pointer rests on the song in the pill
+Where
+Where notifications pop up
+Where they pop up
+Whole PC
+Whole bar
+Wi-Fi and Bluetooth off
+Win+I opens the window from Clearpane
+Windows Update does not answer
+Windows cannot run without {}
+Windows does not allow that name
+Windows is up to date
+Windows needs these files. Without them it may not start.
+Windows of other apps get glass title bars and borders
+Windows removes files you no longer need
+Windows shows these in place of the pill. Apps are listed once they have sent a notification.
+Without subfolders
+Write
+Yes
+You are not allowed to do this
+Your data in Windows
+Your folders
+Your own colour
+Your voice channel and the names in it are read from the Discord window on this PC. They are never saved or sent anywhere.
+Your voice channel and who joins it come from the Discord app on this PC. Signing in and pictures go through discord.com. Only the sign-in is kept, encrypted.
+Your voice is sent to Microsoft
+hour|hours
+minute|minutes
+process|processes
+second|seconds
+thread|threads
+{} days
+{} found
+{} free of {}
+{} is no longer there
+{} is open
+{} joined
+{} more is needed.
+{} of {}
+{} selected
+{} weeks

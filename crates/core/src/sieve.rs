@@ -87,8 +87,8 @@ impl When {
         }
     }
     /// The first day and the last one.
-    pub fn days(self, today: Date, monday: bool) -> (Date, Date) {
-        let week = today.week_start(monday);
+    pub fn days(self, today: Date, first: usize) -> (Date, Date) {
+        let week = today.week_start(first);
         let month = Date::new(today.y, today.m, 1);
         let year = Date::new(today.y, 1, 1);
         match self {
@@ -181,12 +181,12 @@ impl Sieve {
     pub fn any(&self) -> bool {
         self.kin.is_some() || self.when.is_some() || self.big.is_some()
     }
-    pub fn passes(&self, e: &Entry, today: Date, monday: bool) -> bool {
+    pub fn passes(&self, e: &Entry, today: Date, first: usize) -> bool {
         let day = Date::of(e.modified).days();
         self.kin.is_none_or(|k| of(e) == Some(k))
             && self.big.is_none_or(|b| !e.folder && (b.bytes().0..=b.bytes().1).contains(&(e.size as i64)))
             && self.when.is_none_or(|w| {
-                let (a, b) = w.days(today, monday);
+                let (a, b) = w.days(today, first);
                 (a.days()..=b.days()).contains(&day)
             })
     }
@@ -201,7 +201,7 @@ mod tests {
         let today = Date::new(2026, 12, 28);
         let e = |name: &str, d: Date, size: u64| Entry { name: name.into(), size, modified: d.at(60), ..Default::default() };
         let pic = e("a.JPG", today.add(-1), 5 << 20);
-        let ok = |s: Sieve, e: &Entry| s.passes(e, today, true);
+        let ok = |s: Sieve, e: &Entry| s.passes(e, today, 0);
         let any = Sieve::default();
         assert!(ok(any, &pic) && !any.any());
         assert!(ok(Sieve { kin: Some(Kin::Picture), ..any }, &pic) && !ok(Sieve { kin: Some(Kin::Music), ..any }, &pic));
@@ -216,7 +216,7 @@ mod tests {
     }
     #[test]
     fn around_new_year() {
-        let d = |w: When| w.days(Date::new(2026, 1, 2), false);
+        let d = |w: When| w.days(Date::new(2026, 1, 2), 6);
         assert_eq!(d(When::LastMonth), (Date::new(2025, 12, 1), Date::new(2025, 12, 31)));
         assert_eq!(d(When::LastYear), (Date::new(2025, 1, 1), Date::new(2025, 12, 31)));
         assert_eq!(d(When::Month).1, Date::new(2026, 1, 31));

@@ -41,7 +41,7 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     /// None at all, if nobody wants one.
     shadow: Option<CompositionNineGridBrush>,
-    shadow_reach: f32,
+    pub shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
 }
@@ -314,10 +314,6 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
-    /// Without a shadow, for glass that fills its window.
-    pub fn bare(&self) -> Result<()> {
-        self.shadow.SetIsVisible(false)
-    }
     /// How dark the shadow is. Where several pieces lie on each other, all of theirs together would be black.
     pub fn shade(&self, dark: f32, time: Duration) -> Result<()> {
         if self.shade.replace(dark) == dark {
@@ -431,7 +427,7 @@ impl Glass {
         let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
     }
-    /// It ends where windows begin, so it throws no shadow on them.
+    /// It ends where windows begin or fills its own, so it throws no shadow.
     pub fn flat(&self) -> Result<()> {
         self.shadow.SetIsVisible(false)
     }

@@ -1,25 +1,20 @@
 //! The buttons programs put under the preview of their window (`ITaskbarList3::ThumbBarAddButtons`), such as those of a music player.
-//! They go to the window that `Shell_TrayWnd` names as its list of tasks. Ours stands in for Explorer's, keeps a copy, and passes every
-//! message on. Nothing of this is documented; it was found by looking at what arrives.
+//! They go to the window that `Shell_TrayWnd` names as its list of tasks. The one of `tray` stands in for Explorer's and shows us what
+//! arrives; we keep a copy and pass it on. Nothing of this is documented; it was found by looking at what arrives.
 use crate::image::{self, Pixels};
-use crate::tray::{explorer, sh_shared};
-use crate::util::{hwnd, id};
+use crate::tray::sh_shared;
+use crate::util::hwnd;
 use crate::Post;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
-use windows::core::*;
 use windows::Win32::Foundation::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-
-/// Where `Shell_TrayWnd` says which window keeps the list of tasks.
-pub(crate) const TASKS: PCWSTR = w!("TaskbandHWND");
 
 const ADD: u32 = WM_USER + 76;
 const UPDATE: u32 = WM_USER + 77;
@@ -126,7 +121,6 @@ impl Bar {
 struct Host {
     bars: HashMap<isize, Bar>,
     post: Post<(isize, Vec<Button>)>,
-    window: isize,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 
@@ -161,12 +155,8 @@ fn extent(m: u32) -> Option<fn(&[u8]) -> usize> {
     }
 }
 
-/// Explorer's own list of tasks.
-fn real() -> Option<HWND> {
-    explorer().map(|e| unsafe { GetPropW(e, TASKS) }).filter(|h| !h.is_invalid()).map(|h| HWND(h.0))
-}
-fn forward(m: u32, w: WPARAM, l: LPARAM, bytes: Option<&[u8]>) -> LRESULT {
-    let Some(to) = real() else { return LRESULT(0) };
+fn forward(to: Option<HWND>, m: u32, w: WPARAM, l: LPARAM, bytes: Option<&[u8]>) -> LRESULT {
+    let Some(to) = to else { return LRESULT(0) };
     let send = |l| {
         let mut out = 0usize;
         unsafe { SendMessageTimeoutW(to, m, w, l, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out)) };
@@ -206,11 +196,10 @@ fn images(b: &[u8]) -> Vec<Option<Arc<Pixels>>> {
     }
 }
 
-unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if m < WM_USER {
-        return unsafe { DefWindowProcW(h, m, w, l) };
-    }
-    let bytes = extent(m).and_then(|size| shared(l, size));
+/// Look at a message for the list of tasks and pass it on to `to`, Explorer's. `None` if it brings no shared memory, so that whoever
+/// asks can pass it on as it is.
+pub(crate) fn take(to: Option<HWND>, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+    let bytes = shared(l, extent(m)?);
     if let (ADD | UPDATE | IMAGES, Some(b)) = (m, &bytes) {
         let win = w.0 as isize;
         let news = HOST.with_borrow_mut(|host| {
@@ -229,31 +218,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             post((win, v));
         }
     }
-    let out = forward(m, w, l, bytes.as_deref());
+    let out = forward(to, m, w, l, bytes.as_deref());
     // Explorer takes the buttons of a window only once. We take them again, so for the program this went well.
     if m == ADD && bytes.is_some() {
-        return LRESULT(0);
+        return Some(LRESULT(0));
     }
-    out
+    Some(out)
 }
 
-/// Make the window that stands in for Explorer's. It belongs to the thread of the tray.
-pub(crate) fn open(post: Post<(isize, Vec<Button>)>) -> Option<HWND> {
-    unsafe {
-        let hi = GetModuleHandleW(None).ok()?;
-        const CLASS: PCWSTR = w!("SmoothTasks");
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: CLASS, ..Default::default() });
-        let h = CreateWindowExW(Default::default(), CLASS, None, WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi.into()), None).ok()?;
-        // Programs with fewer rights than we have may talk to it too, as they may to Explorer.
-        for m in WM_USER + 50..=WM_USER + 100 {
-            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
-        }
-        HOST.set(Some(Host { bars: HashMap::new(), post, window: id(h) }));
-        Some(h)
-    }
-}
-pub(crate) fn window() -> Option<HWND> {
-    HOST.with_borrow(|h| h.as_ref().map(|h| hwnd(h.window)))
+/// Begin to keep them. This belongs to the thread of the tray.
+pub(crate) fn open(post: Post<(isize, Vec<Button>)>) {
+    HOST.set(Some(Host { bars: HashMap::new(), post }));
 }
 /// Forget windows that are gone.
 pub(crate) fn sweep() {
@@ -266,22 +241,8 @@ pub(crate) fn sweep() {
         post((h, vec![]));
     }
 }
-/// Programs find their way back to Explorer's once ours is gone.
 pub(crate) fn close() {
-    if let Some(h) = HOST.take() {
-        unsafe {
-            let _ = DestroyWindow(hwnd(h.window));
-        }
-    }
-}
-/// Have programs that run already send their buttons again, as they do for a taskbar that has just started.
-pub fn ask(windows: impl IntoIterator<Item = isize>) {
-    unsafe {
-        let m = RegisterWindowMessageW(w!("TaskbarButtonCreated"));
-        for h in windows {
-            let _ = PostMessageW(Some(hwnd(h)), m, WPARAM(0), LPARAM(0));
-        }
-    }
+    HOST.set(None);
 }
 pub fn press(window: isize, button: u32) {
     crate::wins::let_forward();

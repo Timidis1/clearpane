@@ -344,7 +344,7 @@ pub struct Quest {
     pub sieve: Sieve,
     /// Which day it is, and with which one a week begins.
     pub today: Date,
-    pub monday: bool,
+    pub first: usize,
     pub habits: Habits,
 }
 impl Quest {
@@ -398,7 +398,7 @@ pub fn search(q: &Quest, turn: &Arc<AtomicU64>, mut found: impl FnMut(Vec<Entry>
                 some.extend(inside);
             }
             // Reading a file takes longest, so it comes last.
-            if q.sieve.passes(&e, q.today, q.monday) && q.wants(&e, true) {
+            if q.sieve.passes(&e, q.today, q.first) && q.wants(&e, true) {
                 some.push(e);
                 n += 1;
             }
@@ -424,7 +424,7 @@ fn packed_in(dir: &str, q: &Quest, over: &impl Fn() -> bool, v: &mut Vec<Entry>)
         if e.kind.is_empty() {
             e.kind = kind(&e.ext(), e.folder);
         }
-        if q.sieve.passes(&e, q.today, q.monday) && q.wants(&e, false) {
+        if q.sieve.passes(&e, q.today, q.first) && q.wants(&e, false) {
             v.push(e);
         }
     }
@@ -559,7 +559,7 @@ mod tests {
             std::fs::write(d.join("in").join(n), vec![b' '; size]).unwrap();
         }
         let dir = std::fs::canonicalize(d.join("in")).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
-        let clock = ask::Clock { today: Date::of(crate::util::local_now()), monday: true, month_first: true };
+        let clock = ask::Clock { today: Date::of(crate::util::local_now()), first: 0, month_first: true };
         let turn = Arc::new(AtomicU64::new(1));
         for q in [
             "size:>1KB",
@@ -581,9 +581,7 @@ mod tests {
             let at = d.join("a.search-ms");
             std::fs::write(&at, saved::write(&Default::default(), std::slice::from_ref(&asked), std::slice::from_ref(&dir), &crate::util::to_utc)).unwrap();
             let mut ours = vec![];
-            search(&Quest { dirs: vec![dir.clone()], query: q.into(), ask: Some(asked), today: clock.today, monday: true, ..Default::default() }, &turn, |v, _| {
-                ours.extend(v.into_iter().map(|e| e.name))
-            });
+            search(&Quest { dirs: vec![dir.clone()], query: q.into(), ask: Some(asked), today: clock.today, first: 0, ..Default::default() }, &turn, |v, _| ours.extend(v.into_iter().map(|e| e.name)));
             let path = at.to_string_lossy().into_owned();
             let (tell, told) = std::sync::mpsc::channel();
             crate::fileop::alone(move || {

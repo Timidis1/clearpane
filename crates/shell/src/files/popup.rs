@@ -282,7 +282,7 @@ impl Popup {
         let look = util::system_look();
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
-        gfx.shared.set_locale(smooth_core::i18n::tag());
+        gfx.shared.set_locale(smooth_core::i18n::tag(), smooth_core::i18n::zero());
         let icon = frame::icon_from(&crate::desk::system32("imageres.dll"), frame::FOLDERS);
         frame::register(frame::Who { class: CLASS, least: (0.0, 0.0), app: super::APP_ID, pump }, icon)?;
         frame::MAP.with_borrow_mut(|m| m.fixed = true);
@@ -292,7 +292,7 @@ impl Popup {
         let from = unsafe {
             task.owner != 0 && IsWindowVisible(owner).as_bool() && !IsIconic(owner).as_bool() && GetWindowRect(owner, &mut o).is_ok() && GetWindowLongPtrW(owner, GWL_STYLE) as u32 & WS_CHILD.0 == 0
         };
-        let (win, _) = frame::window(smooth_core::APP, size.0, size.1, cfg.general.size.factor())?;
+        let (win, _) = frame::window(smooth_core::APP, size.0, size.1, cfg.general.size / 100.0)?;
         let h = util::hwnd(win);
         let c = frame::client(win);
         let at = if from { ((o.left + o.right) / 2, (o.top + o.bottom) / 2) } else { (c.0 + c.2 / 2, c.1 + c.3 / 2) };
@@ -303,7 +303,7 @@ impl Popup {
             SetWindowLongPtrW(h, GWL_STYLE, (WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX).0 as isize);
             let _ = SetWindowPos(h, None, at.0 + step, at.1 + step, 10, 10, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
-        let k = frame::scale_of(win) * cfg.general.size.factor();
+        let k = frame::scale_of(win) * cfg.general.size / 100.0;
         let wall = wall(&cfg, at.0, at.1);
         let pal = palette(&cfg, &look, wall);
         let style = style(&gfx, &cfg, &look, &pal, k)?;
@@ -370,7 +370,7 @@ impl Popup {
         let glass = Glass::new(gfx, all)?;
         glass.style(style, pal)?;
         // Its shadow is the other window's business.
-        glass.bare()?;
+        glass.flat()?;
         glass.show()?;
         let (layer, glow, ring) = (gfx.layer()?, Frame::new(gfx, all, 0.0, pal.glow)?, Frame::new(gfx, all, 2.0, pal.accent)?);
         let kids = glass.content.Children()?;
@@ -540,7 +540,7 @@ impl Popup {
         let look = util::system_look();
         self.pal = palette(&self.cfg, &look, self.wall);
         self.motion = motion(&self.cfg, &look);
-        self.k = frame::scale_of(self.win) * self.cfg.general.size.factor();
+        self.k = frame::scale_of(self.win) * self.cfg.general.size / 100.0;
         self.gfx.shared.set_family(&self.cfg.look.font);
         let made = (|| -> Result<()> {
             self.style = style(&self.gfx, &self.cfg, &look, &self.pal, self.k)?;

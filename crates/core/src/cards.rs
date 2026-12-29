@@ -82,6 +82,12 @@ impl<T> Stack<T> {
         self.run(now);
         key
     }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.cards.iter_mut().map(|c| &mut c.of)
+    }
+    pub fn get_mut(&mut self, key: u16) -> Option<&mut T> {
+        self.cards.iter_mut().find(|c| c.key == key).map(|c| &mut c.of)
+    }
     pub fn take(&mut self, key: u16, now: Instant) -> Option<T> {
         let i = self.cards.iter().position(|c| c.key == key)?;
         self.stop(now);

@@ -70,7 +70,7 @@ struct To {
     audio: Sender<audio::Cmd>,
     light: Sender<power::Cmd>,
     power: Sender<power::Pick>,
-    stats: Sender<jobs::StatsAsk>,
+    stats: Sender<Option<smooth_platform::stats::Ask>>,
 }
 
 struct App {
@@ -260,7 +260,7 @@ impl App {
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, look.language));
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
-        gfx.shared.set_locale(smooth_core::i18n::tag());
+        gfx.shared.set_locale(smooth_core::i18n::tag(), smooth_core::i18n::zero());
         let kept: store::Sizes = store::load(&kept_file());
         let first = size(room);
         let manager = kept.manager.clone();
@@ -277,11 +277,11 @@ impl App {
             pump();
         };
         frame::register(frame::Who { class: class(room), least, app: IDS[(room != Room::Tasks) as usize], pump }, icon)?;
-        let (win, k) = frame::window(title(room), kept.0, kept.1, cfg.general.size.factor())?;
+        let (win, k) = frame::window(title(room), kept.0, kept.1, cfg.general.size / 100.0)?;
         let (link, rx) = Link::new(win);
         let screen = frame::client(win);
         // The colours come from the wallpaper. It is worth a moment, so that nothing changes colour on the way in.
-        jobs::wallpaper(&link, (screen.0 + screen.2 / 2, screen.1 + screen.3 / 2), vec![]);
+        jobs::wallpaper(&link, crate::desk::screen_of(win).into_iter().collect(), false);
         let mut early = vec![];
         let mut wall = None;
         let until = Instant::now() + Duration::from_millis(250);
@@ -313,7 +313,7 @@ impl App {
         util::thread("settings", move || jobs.into_iter().for_each(|f| f()));
         let prefs = matches!(room, Room::Prefs(_));
         let to = prefs.then(|| To {
-            net: net::start(link.post(Msg::Net)),
+            net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             audio: audio::start(link.post(Msg::Sound)),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
@@ -354,7 +354,7 @@ impl App {
             to,
             wall,
         };
-        jobs::apps(&a.link);
+        jobs::apps(&a.link, false);
         if prefs {
             jobs::wallpapers(&a.link);
             a.look_again();
@@ -448,7 +448,7 @@ impl App {
             let cx = Cx { gfx: &self.gfx, st: &self.st, motion: self.motion, ctx: Ctx { apps: 0, monitor: 0, w, h }, scale: self.k, lens: &self.lens };
             let s = Surface::new(&cx, &self.style, (pw, ph), &what, r, (0.5, 0.5))?;
             // Its shadow is the other window's business.
-            s.glass.bare()?;
+            s.glass.flat()?;
             s.glass.show()?;
             self.root.Children()?.InsertAtTop(&s.glass.root)?;
             self.surface = Some(s);
@@ -538,7 +538,7 @@ impl App {
                 value: spot.value,
                 text: field.map(|x| if x == Field::WifiPassword { String::new() } else { self.st.draft(x).to_string() }),
                 secret: field == Some(Field::WifiPassword),
-                hidden: matches!(p, Place::Body(_)) && !s.page.in_view(r),
+                hidden: matches!(p, Place::Body(_)) && !s.page.in_view(p, r),
             });
         }
         crate::uia::show(self.win, out);
@@ -546,7 +546,7 @@ impl App {
     fn restyle(&mut self) {
         self.st.pal = palette(&self.st.cfg, &self.st.look, self.wall);
         self.motion = motion(&self.st.cfg, &self.st.look);
-        self.k = frame::scale_of(self.win) * self.st.cfg.general.size.factor();
+        self.k = frame::scale_of(self.win) * self.st.cfg.general.size / 100.0;
         self.gfx.shared.set_family(&self.st.cfg.look.font);
         let made = (|| -> Result<()> {
             self.style = style(&self.gfx, &self.st.cfg, &self.st.look, &self.st.pal, self.k)?;
@@ -557,7 +557,7 @@ impl App {
         let done = self.surface.as_mut().map(|s| {
             s.rect = rect(0.0, 0.0, w, h);
             s.redo(&cx, &self.style)?;
-            s.glass.bare()
+            s.glass.flat()
         });
         if made.is_err() || matches!(done, Some(Err(_))) {
             self.say(tr("Something went wrong"));
@@ -605,7 +605,7 @@ impl App {
                 self.say(&tr("Uninstalled {}").replace("{}", &name));
             }
             Msg::Wallpaper(small, accent, _) => {
-                st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
+                st.desktops = small.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                 if accent != self.wall && accent.is_some() {
                     self.wall = accent;
                     if self.surface.is_some() {
@@ -993,7 +993,7 @@ impl App {
             Topic::Themes => self.look_at_colours(),
             Topic::Updates if self.st.desk.updates.is_none() => self.look_for_updates(false),
             Topic::Storage => {
-                let _ = to.stats.send(jobs::StatsAsk { disks: true, disk_activity: false, top: None });
+                let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, ..Default::default() }));
                 self.after(Tick::Stats, 10_000);
                 if self.st.desk.space.is_none() {
                     self.look_at_space();
@@ -1001,7 +1001,7 @@ impl App {
             }
             Topic::Time if self.st.desk.zones.is_empty() => self.ask(|| News::Zones(clock::zones())),
             Topic::System => {
-                let _ = to.stats.send(jobs::StatsAsk { disks: true, disk_activity: false, top: None });
+                let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, ..Default::default() }));
                 self.after(Tick::Stats, 3000);
             }
             _ => {}
@@ -1076,8 +1076,8 @@ impl App {
                     self.let_go();
                 }
             }
-            Ev::Wheel(_, d, _, _) => {
-                self.with(|cx, s| s.page.scroll(cx, &s.what.clone(), -d as f32 / 120.0 * 108.0));
+            Ev::Wheel(_, turn, _, _) => {
+                self.with(|cx, s| s.page.scroll(cx, &s.what.clone(), None, turn));
                 self.point();
             }
             Ev::Active(_, on) => {
@@ -1106,8 +1106,7 @@ impl App {
                 }
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
-                    let c = frame::client(self.win);
-                    jobs::wallpaper(&self.link, (c.0 + c.2 / 2, c.1 + c.3 / 2), vec![]);
+                    jobs::wallpaper(&self.link, crate::desk::screen_of(self.win).into_iter().collect(), false);
                 }
                 self.new_look();
             }
@@ -1198,14 +1197,14 @@ impl App {
             self.ask(|| News::Names(win_prefs::starters().into_iter().filter(|s| !s.exe.is_empty()).map(|s| (s.exe.clone(), wins::describe(&s.exe))).collect()));
             self.ask(|| {
                 let v = win_prefs::starters().into_iter().filter(|s| !s.exe.is_empty());
-                News::Makers(v.map(|s| (s.exe.clone(), wins::told(&s.exe, "CompanyName").unwrap_or_default())).collect())
+                News::Makers(v.map(|s| (s.exe.clone(), wins::says(&s.exe, "CompanyName").unwrap_or_default())).collect())
             });
         }
     }
     fn turn_to(&mut self, l: Leaf) {
         let d = &mut self.st.desk;
         (d.leaf, d.on, d.sure, d.over) = (l, None, None, None);
-        self.with(|cx, s| s.page.scroll(cx, &s.what.clone(), -1e6));
+        self.with(|cx, s| s.page.scroll_by(cx, &s.what.clone(), -1e6));
         self.look_at_leaf();
         self.look_closer();
     }
@@ -1287,7 +1286,7 @@ impl App {
                 }
             }
             Do::Online(q) => {
-                let u = self.st.cfg.search.engine.url(&q);
+                let u = self.st.cfg.search.web(&q).1;
                 util::thread("open", move || {
                     util::open(&u);
                 });
@@ -1348,7 +1347,7 @@ impl App {
         page.order().into_iter().filter(|p| matches!(p, Place::Body(_))).find_map(|p| {
             let (s, r) = (page.spot(p)?, page.place(p)?);
             match &s.act {
-                Act::Desk(Do::Pick(k)) if r.contains(x, y) && page.in_view(r) => Some(k.clone()),
+                Act::Desk(Do::Pick(k)) if r.contains(x, y) && page.in_view(p, r) => Some(k.clone()),
                 _ => None,
             }
         })
@@ -1609,7 +1608,7 @@ impl App {
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
-        t.place(sh.char_at(&shown, size, 400, x - left), select);
+        t.place(sh.char_at(&shown, size, 400, x - left, self.st.rtl), select);
         self.dirty = true;
     }
     fn typed(&mut self, c: char) {
@@ -1649,7 +1648,7 @@ impl App {
                 }
             }
             VK_V if ctrl => {
-                if let Some(clipboard::Clip::Text(s)) = clipboard::read(win) {
+                if let Some(s) = clipboard::read_text(win) {
                     t.insert(s.lines().next().unwrap_or(""));
                 }
             }
@@ -1714,7 +1713,7 @@ impl App {
             VK_DOWN => self.go(0.0, 1.0),
             VK_PRIOR | VK_NEXT => {
                 let by = self.units().1 * 0.7 * if k == VK_PRIOR { -1.0 } else { 1.0 };
-                self.with(|cx, s| s.page.scroll(cx, &s.what.clone(), by));
+                self.with(|cx, s| s.page.scroll_by(cx, &s.what.clone(), by));
             }
             _ => {}
         }
@@ -2053,13 +2052,13 @@ impl App {
             Do::Part(p, v) => self.part(p, v),
             Do::Paper(p) => {
                 self.st.desk.facts.paper = Some(p.clone());
-                self.change(move || wallpaper::set(&p));
+                self.change(move || wallpaper::set_all(&p));
             }
             Do::Browse => {
                 let link = self.link.clone();
                 util::thread("picture", move || {
-                    let Some(p) = crate::pick::file() else { return };
-                    if !wallpaper::set(&p) {
+                    let Some(p) = crate::pick::picture() else { return };
+                    if !wallpaper::set_all(&p) {
                         return link.send(Msg::Desk(News::Refused));
                     }
                     link.send(Msg::Desk(News::Facts(Box::new(facts()))));
@@ -2199,7 +2198,7 @@ impl App {
             }
             Do::Restart => {
                 if self.sure("restart".into()) {
-                    util::session::restart();
+                    util::session::restart(false);
                 }
             }
             Do::Zone(z) => {
@@ -2292,7 +2291,7 @@ impl App {
             Do::Device(id) => {
                 self.set_field(None);
                 (self.st.desk.device, self.st.desk.testing) = (id, false);
-                self.with(|cx, s| s.page.scroll(cx, &s.what.clone(), -1e6));
+                self.with(|cx, s| s.page.scroll_by(cx, &s.what.clone(), -1e6));
                 self.look_at_gear();
                 self.measure();
             }
@@ -2373,7 +2372,7 @@ impl App {
             Do::LockPaper => {
                 let link = self.link.clone();
                 util::thread("picture", move || {
-                    let Some(p) = crate::pick::file() else { return };
+                    let Some(p) = crate::pick::picture() else { return };
                     if !wallpaper::set_lock(&p) {
                         link.send(Msg::Desk(News::Refused));
                     }
@@ -2491,7 +2490,7 @@ const BODY: usize = 1 << 20;
 fn number(p: Place) -> usize {
     match p {
         Place::Chrome(n) => 16 + n,
-        Place::Body(n) => BODY + n,
+        Place::Body(n) | Place::Day(n) => BODY + n,
     }
 }
 fn place(id: usize) -> Option<Place> {

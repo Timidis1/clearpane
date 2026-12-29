@@ -128,7 +128,7 @@ fn stage(l: &mut List) {
         let (dx, dy) = d.carry.filter(|c| c.0 == i).map_or((0.0, 0.0), |c| (c.1, c.2));
         let r = rect(a.x + x + s.at.x as f32 * k + dx, a.y + y + s.at.y as f32 * k + dy, s.at.w as f32 * k, s.at.h as f32 * k).inset(2.0, 2.0);
         let round = (r.h * 0.08).min(9.0);
-        match &st.wallpaper {
+        match st.desktops.values().next() {
             Some(b) => l.ui.p.image(b, r, round, 1.0),
             None => l.ui.p.fill(r, round, c.track),
         }

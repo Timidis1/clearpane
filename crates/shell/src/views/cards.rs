@@ -4,7 +4,7 @@ use super::home::player_target;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Align;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{pair, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::notify::Note;
 
@@ -13,7 +13,7 @@ pub const SIZE: (f32, f32) = (348.0, 62.0);
 /// What it says, for those who cannot see it.
 pub fn name(st: &State, n: &Popup) -> String {
     match n {
-        Popup::Note(t) => format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
+        Popup::Note(t) => pair(t.note.whole_sender(), format!("{}. {}", t.note.title, t.note.body)),
         Popup::Song => st.track.as_ref().map_or(String::new(), |t| format!("{} – {}", t.title, t.artist)),
         Popup::Join(p) => {
             let (who, place) = super::discord::words(st, p);
@@ -30,15 +30,6 @@ pub fn seen(st: &State, key: u16) -> Option<&Popup> {
     st.cards.get(key).filter(|(i, _)| *i == 0 || st.fanned()).map(|c| c.1)
 }
 
-/// The picture of a notification.
-pub fn face(ui: &mut Ui, n: &Note, r: Rect) {
-    match smooth_core::color::Color::parse(&n.body) {
-        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-        None => ui.p.icon(g::BELL, r, 20.0, ui.c.dim),
-    }
-}
 pub fn cover(ui: &mut Ui, r: Rect, radius: f32) {
     match (&ui.st.cover, &ui.st.track) {
         (Some(k), _) => ui.p.image(&k.1, r, radius, 1.0),
@@ -51,7 +42,7 @@ pub fn lines(ui: &mut Ui, r: Rect, title: &str, sub: &str, moves: bool) {
     let c = ui.c;
     let (a, b) = if sub.is_empty() { (r, None) } else { (rect(r.x, 11.0, r.w, 20.0), Some(rect(r.x, 31.0, r.w, 18.0))) };
     let style = Ui::style(13.5, 600, c.text, Align::Left);
-    if moves && ui.st.cfg.look.marquee && ui.st.look.animations && ui.p.measure(title, 13.5, 600) > a.w {
+    if moves && ui.st.cfg.look.marquee && ui.st.moves() && ui.p.measure(title, 13.5, 600) > a.w {
         ui.out.marquee = Some((a, title.into(), style));
     } else {
         ui.p.text(title, a, style);
@@ -61,7 +52,11 @@ pub fn lines(ui: &mut Ui, r: Rect, title: &str, sub: &str, moves: bool) {
     }
 }
 /// The same for a notification. The number after its title stays, however long that is.
-pub fn note(ui: &mut Ui, r: Rect, title: &str, sub: &str, more: &str) {
+pub fn note(ui: &mut Ui, r: Rect, title: &str, sub: &str, more: &str, source: Option<&str>) {
+    if more.is_empty() && source.is_some() {
+        ui.headline(title, source, rect(r.x, 11.0, r.w, 20.0), 13.5);
+        return ui.text(sub, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, ui.c.dim);
+    }
     if more.is_empty() {
         return lines(ui, r, title, sub, false);
     }
@@ -81,7 +76,12 @@ pub fn draw(ui: &mut Ui, key: u16) {
     let st = ui.st;
     let Some(n) = seen(st, key) else { return };
     let mut a = ui.p.area();
-    ui.spot(a, &name(st, n), a.h / 2.0, Act::Card(key));
+    let s = ui.spot(a, &name(st, n), a.h / 2.0, Act::Card(key));
+    if let Popup::Note(t) = n {
+        s.alt = super::note::about(st, &t.note, t.to == To::Flash).unwrap_or(Act::None);
+        // A file can be dragged from here to where it is needed.
+        s.take = super::bar::offered(st, t);
+    }
     a.cut_left(11.0);
     let picture = a.cut_left(42.0).center(42.0, 42.0);
     a.cut_left(12.0);
@@ -90,10 +90,18 @@ pub fn draw(ui: &mut Ui, key: u16) {
     a.cut_right(6.0);
     match n {
         Popup::Note(t) => {
-            face(ui, &t.note, picture);
+            super::note::face(ui, t, picture);
+            if let To::File(p) = &t.to {
+                ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
+                a.cut_right(6.0);
+            }
+            if let Some((label, name, act, w)) = super::note::extra(ui.p.shared(), t) {
+                ui.button(a.cut_right(w).center(w, 28.0), None, &label, Kind::Normal, act).label = name.into();
+                a.cut_right(8.0);
+            }
             let (title, body) = words(&t.note);
             let more = if in_front(st, key) { st.waiting() } else { String::new() };
-            note(ui, a, title, &body, &more);
+            note(ui, a, title, &body, &more, t.note.source.as_deref());
         }
         Popup::Song => {
             let Some(t) = &st.track else { return };

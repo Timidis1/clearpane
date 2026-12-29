@@ -46,7 +46,7 @@ pub enum Ask {
 #[derive(Clone, Copy, Debug)]
 pub struct Clock {
     pub today: Date,
-    pub monday: bool,
+    pub first: usize,
     /// Whether the month or the day comes first. A year in front always speaks for itself.
     pub month_first: bool,
 }
@@ -470,7 +470,7 @@ fn days(t: &str, c: Clock) -> Option<(Date, Date)> {
         return None;
     }
     if let Some(w) = When::ALL.iter().find(|w| w.word() == s || squeezed(w.label()) == s) {
-        return Some(w.days(c.today, c.monday));
+        return Some(w.days(c.today, c.first));
     }
     let full = |y: i32, m: i64| (1..=12).contains(&m).then(|| Date::new(y, m as u8, 1)).map(|d| (d, d.add_months(1).add(-1)));
     if s == "tomorrow" {
@@ -573,7 +573,7 @@ impl Ask {
     /// The filters of the buttons, as if they had been typed.
     pub fn of(s: &Sieve, clock: Clock) -> Vec<Ask> {
         let mut v: Vec<Ask> = s.kin.map(Ask::Kin).into_iter().collect();
-        v.extend(s.when.map(|w| w.days(clock.today, clock.monday)).map(|d| Ask::Span(Key::Date, d.0.days(), d.1.days())));
+        v.extend(s.when.map(|w| w.days(clock.today, clock.first)).map(|d| Ask::Span(Key::Date, d.0.days(), d.1.days())));
         v.extend(s.big.map(|b| b.bytes()).map(|b| Ask::Span(Key::Size, b.0, b.1)));
         v
     }
@@ -595,7 +595,7 @@ fn holds(name: &str, how: How, t: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const CLOCK: Clock = Clock { today: Date { y: 2026, m: 12, d: 28 }, monday: true, month_first: true };
+    const CLOCK: Clock = Clock { today: Date { y: 2026, m: 12, d: 28 }, first: 0, month_first: true };
     fn entry(name: &str, size: u64, d: Date) -> Entry {
         Entry { name: name.into(), path: format!(r"C:\Trips\Rome\{name}"), size, modified: d.at(700), ..Default::default() }
     }

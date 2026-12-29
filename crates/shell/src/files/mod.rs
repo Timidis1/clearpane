@@ -525,7 +525,7 @@ pub(crate) fn palette(cfg: &Config, look: &util::SystemLook, wall: Option<Color>
 }
 pub(crate) fn style(gfx: &Rc<Gfx>, cfg: &Config, look: &util::SystemLook, pal: &Palette, k: f32) -> Result<GlassStyle> {
     let live = look.transparency && util::win11() && cfg.look.glass != GlassKind::Solid;
-    GlassStyle::new(gfx, if live { Backdrop::Live } else { Backdrop::Solid }, k, strength(pal))
+    GlassStyle::new(gfx, if live { Backdrop::Live } else { Backdrop::Solid }, k, (strength(pal), 1.0), (0.0, 1.0))
 }
 pub(crate) fn strength(pal: &Palette) -> f32 {
     if pal.dark {
@@ -543,13 +543,13 @@ impl App {
         let manner: Manner = store::load(&util::data_dir().join("files.json"));
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
-        gfx.shared.set_locale(smooth_core::i18n::tag());
+        gfx.shared.set_locale(smooth_core::i18n::tag(), smooth_core::i18n::zero());
         let least = frame::LEAST;
         let pump = || {
             pump();
         };
         frame::register(frame::Who { class: frame::CLASS, least, app: APP_ID, pump }, frame::icon_from(&crate::desk::system32("imageres.dll"), frame::FOLDERS))?;
-        let (win, k) = frame::window(smooth_core::APP, manner.width.max(least.0), manner.height.max(least.1), cfg.general.size.factor())?;
+        let (win, k) = frame::window(smooth_core::APP, manner.width.max(least.0), manner.height.max(least.1), cfg.general.size / 100.0)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let link = Link::new(tx, win);
         let screen = frame::client(win);
@@ -574,7 +574,7 @@ impl App {
         let scene = Scene::new(&gfx, &pal, (screen.2 as f32, screen.3 as f32), k)?;
         scene.glass.style(&style, &pal)?;
         // Its shadow is the other window's business.
-        scene.glass.bare()?;
+        scene.glass.flat()?;
         scene.glass.show()?;
         let root = gfx.compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
@@ -761,7 +761,7 @@ impl App {
     fn restyle(&mut self) {
         self.pal = palette(&self.cfg, &self.look, self.wall);
         self.motion = motion(&self.cfg, &self.look);
-        self.k = frame::scale_of(self.win) * self.cfg.general.size.factor();
+        self.k = frame::scale_of(self.win) * self.cfg.general.size / 100.0;
         self.gfx.shared.set_family(&self.cfg.look.font);
         self.heights.borrow_mut().clear();
         self.widths.borrow_mut().clear();
@@ -771,7 +771,7 @@ impl App {
             self.shade.style(&self.gfx, self.k, CORNER * self.k, strength(&self.pal))?;
             let s = Scene::new(&self.gfx, &self.pal, (self.size.0 as f32, self.size.1 as f32), self.k)?;
             s.glass.style(&self.style, &self.pal)?;
-            s.glass.bare()?;
+            s.glass.flat()?;
             s.glass.show()?;
             if let Some(old) = &self.scene {
                 let kids = old.glass.root.Parent()?.Children()?;
@@ -1666,7 +1666,7 @@ impl App {
                 if let Some(p) = v.into_iter().next() {
                     let link = self.link.clone();
                     fileop::alone(move || {
-                        if !wallpaper::set(&p) {
+                        if !wallpaper::set_all(&p) {
                             link.send(Msg::Error(tr("Windows did not allow it").into()));
                         }
                     });
@@ -2145,7 +2145,7 @@ impl App {
                 }
             }
             VK_V if ctrl => {
-                if let Some(clipboard::Clip::Text(s)) = clipboard::read(win) {
+                if let Some(s) = clipboard::read_text(win) {
                     t.insert(s.lines().next().unwrap_or(""));
                 }
             }
@@ -2251,7 +2251,8 @@ impl App {
                     self.let_go();
                 }
             }
-            Ev::Wheel(_, d, x, y) => {
+            Ev::Wheel(_, turn, x, y) => {
+                let d = turn.delta;
                 self.dismiss_menu();
                 if win::held(VK_CONTROL) && self.in_gallery() {
                     return self.act(Act::Bigger(d > 0), None);
@@ -2584,7 +2585,7 @@ impl App {
         let left = if matches!(self.edit.as_ref().map(|e| e.what), Some(What::Rename(_))) { self.area().x } else { 0.0 };
         let sh = self.gfx.shared.clone();
         if let Some(e) = &mut self.edit {
-            let at = sh.char_at(&e.t.text, 13.0, 400, x - left - r.x - 12.0 + e.from);
+            let at = sh.char_at(&e.t.text, 13.0, 400, x - left - r.x - 12.0 + e.from, false);
             e.t.place(at, select);
         }
         self.stale.field = true;

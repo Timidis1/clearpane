@@ -1,6 +1,6 @@
 # Privacy
 
-Last changed: December 27, 2026
+Last changed: December 29, 2026
 
 Smooth Clearpane runs on your PC. It has no account, no ads and no tracking, and there is no server of ours. Nothing you do in it is sent to the
 people who make it.
@@ -40,9 +40,12 @@ Like any program that asks a website for something, Clearpane shows that website
 | GitHub | new versions | a few times a day, unless you switch it off |
 | GitHub | public contributions | if you enter a name |
 | Discord | signing in, pictures | if you connect it |
-| Open-Meteo | weather for the town you chose | if you choose one |
+| Open-Meteo | weather and air quality for the town you chose, or for where you are to about a kilometre | if you choose one of them |
+| LRCLIB | the words of a song, by its title and artist | if you open the lyrics or show them in the pill |
 | ESPN | scores, schedules and logos | if you look for or follow a team |
 | Addresses you enter yourself | calendars, plan limits | if you add them |
+
+Where you are comes from Windows, which asks you first and can take it back.
 
 A web search opens in your browser. Each of these services has its own privacy policy.
 

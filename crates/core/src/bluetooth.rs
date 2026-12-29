@@ -22,11 +22,14 @@ pub struct Bluetooth {
     pub container: u128,
     /// Whether it can be asked to connect. Whatever makes no sound decides that for itself.
     pub audio: bool,
+    /// What Windows knows it by, once for each way it is paired.
+    pub ids: Vec<String>,
 }
 
 /// One way a device is paired. Many are there twice, once for each sort of Bluetooth.
 #[derive(Clone, Debug, Default)]
 pub struct Paired {
+    pub id: String,
     pub name: String,
     pub connected: bool,
     pub low_energy: bool,
@@ -71,6 +74,7 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
     let mut all: Vec<(Bluetooth, Vec<Paired>)> = vec![];
     let join = |d: &mut Bluetooth, ways: &mut Vec<Paired>, p: Paired| {
         d.connected |= p.connected;
+        d.ids.push(p.id.clone());
         if d.kind == DeviceKind::Other {
             d.kind = p.kind;
         }
@@ -81,7 +85,7 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
         let same = |o: &Paired| p.container != 0 && o.container == p.container;
         match all.iter_mut().find(|(_, ways)| ways.iter().any(same) && !ways.iter().any(|o| o.low_energy == p.low_energy)) {
             Some((d, ways)) => join(d, ways, p),
-            None => all.push((Bluetooth { name: p.name.clone(), connected: p.connected, kind: p.kind, ..Default::default() }, vec![p])),
+            None => all.push((Bluetooth { name: p.name.clone(), connected: p.connected, kind: p.kind, ids: vec![p.id.clone()], ..Default::default() }, vec![p])),
         }
     }
     // Some have two numbers or none. Then two of the same name are one device if each is of the other sort and there is no
@@ -145,7 +149,7 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
 mod tests {
     use super::*;
     fn paired(name: &str, container: u128, low_energy: bool, connected: bool) -> Paired {
-        Paired { name: name.into(), container, low_energy, connected, kind: DeviceKind::Other }
+        Paired { id: format!("{name} {container} {low_energy}"), name: name.into(), container, low_energy, connected, kind: DeviceKind::Other }
     }
     fn level(name: &str, container: u128, percent: u8) -> Level {
         Level { name: name.into(), container, percent }

@@ -86,8 +86,8 @@ pub fn about(pid: u32) -> About {
         }
     }
     if let Some(exe) = process_path(pid) {
-        a.publisher = crate::wins::told(&exe, "CompanyName").unwrap_or_default();
-        a.version = crate::wins::told(&exe, "FileVersion").unwrap_or_default();
+        a.publisher = crate::wins::says(&exe, "CompanyName").unwrap_or_default();
+        a.version = crate::wins::says(&exe, "FileVersion").unwrap_or_default();
     }
     a
 }

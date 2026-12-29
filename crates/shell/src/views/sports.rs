@@ -262,5 +262,5 @@ pub fn after(st: &State) -> Option<(String, String)> {
 }
 /// Somebody wants to see scores: the island is there and has something to ask for.
 pub fn wanted(st: &State) -> bool {
-    st.cfg.bar.order.contains(&Island::Sports) && !st.cfg.sports.teams.is_empty()
+    st.cfg.bar.zone(Island::Sports).is_some() && !st.cfg.sports.teams.is_empty()
 }

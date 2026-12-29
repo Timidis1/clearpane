@@ -320,7 +320,7 @@ impl Sampler {
     pub fn read(&mut self) -> (Load, Vec<Proc>) {
         let now = Instant::now();
         let time = self.at.replace(now).map_or(0.0, |t| (now - t).as_secs_f64());
-        let mut l = Load { stats: self.stats.sample(true, true), up_time: unsafe { GetTickCount64() } / 1000, ..Default::default() };
+        let mut l = Load { stats: self.stats.sample(&crate::stats::Ask { disks: true, disk_activity: true, ..Default::default() }), up_time: unsafe { GetTickCount64() } / 1000, ..Default::default() };
         let mut p = PERFORMANCE_INFORMATION { cb: size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
         if unsafe { GetPerformanceInfo(&mut p, p.cb) }.is_ok() {
             let page = p.PageSize as u64;

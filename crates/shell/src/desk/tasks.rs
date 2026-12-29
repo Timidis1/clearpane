@@ -719,7 +719,7 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
             if !rest {
                 let (load, mut procs) = sampler.read();
                 let mut shown: HashMap<u32, Shown> = HashMap::new();
-                for w in lister.list() {
+                for (w, _) in lister.list(true) {
                     if let Some(p) = procs.iter_mut().find(|p| p.pid == w.pid) {
                         p.hung |= wins::hung(w.hwnd);
                     }

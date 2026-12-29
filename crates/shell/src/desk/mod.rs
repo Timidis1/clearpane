@@ -491,6 +491,12 @@ pub fn radius(st: &State) -> f32 {
         CORNER
     }
 }
+/// The screen a window is on, the way the wallpaper is asked for.
+fn screen_of(win: isize) -> Option<(isize, i32, i32, i32, i32)> {
+    let c = crate::files::frame::client(win);
+    let on = smooth_platform::util::monitor_at(c.0 + c.2 / 2, c.1 + c.3 / 2);
+    smooth_platform::util::monitors().into_iter().find(|m| m.id == on).map(|m| (m.id, m.x, m.y, m.w, m.h))
+}
 pub fn system32(file: &str) -> String {
     format!(r"{}\System32\{file}", std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into()))
 }

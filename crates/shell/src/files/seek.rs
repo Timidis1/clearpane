@@ -476,7 +476,7 @@ impl App {
             self.found = Some(q.clone());
             self.looked_for = Some((q.clone(), sieve));
             let clock = self.clock();
-            let quest = folder::Quest { dirs, ask: ask::parse(&q, clock), query: q, sieve, today: clock.today, monday: clock.monday, habits: self.habits };
+            let quest = folder::Quest { dirs, ask: ask::parse(&q, clock), query: q, sieve, today: clock.today, first: clock.first, habits: self.habits };
             work::search(&self.link, &self.turns, self.turn, quest);
         }
         self.relay();
@@ -495,8 +495,11 @@ impl App {
             Place::Net => return None,
         })
     }
+    fn first_day(&self) -> usize {
+        self.cfg.general.week.first(smooth_platform::util::first_day())
+    }
     fn clock(&self) -> Clock {
-        Clock { today: self.today(), monday: self.cfg.general.week_starts_monday, month_first: folder::month_first() }
+        Clock { today: self.today(), first: self.first_day(), month_first: folder::month_first() }
     }
     /// Keep what is being looked for, in a file of the kind Windows has for it.
     pub fn save_search(&mut self) {
@@ -583,11 +586,11 @@ impl App {
     /// A month to choose a first day in, and then a last one.
     pub fn days_menu(&mut self, month: Date, from: Option<Date>) {
         let first = Date::new(month.y, month.m, 1);
-        let monday = self.cfg.general.week_starts_monday;
-        let (today, start) = (self.today(), first.week_start(monday));
+        let week = self.first_day();
+        let (today, start) = (self.today(), first.week_start(week));
         let on = match (from, self.sieve.when) {
             (Some(d), _) => Some((d, d)),
-            (None, Some(w)) => Some(w.days(today, monday)),
+            (None, Some(w)) => Some(w.days(today, week)),
             _ => None,
         };
         let mut m = vec![
