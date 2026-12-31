@@ -11,6 +11,8 @@ const WAVES: char = '\u{E8D6}';
 const PADDING: f32 = 14.0;
 const HEAD: f32 = 58.0;
 const ROW: f32 = 46.0;
+/// How high the output or the input is while it is folded.
+const SHUT: f32 = 72.0;
 
 fn set(d: Do) -> Act {
     Act::Desk(d)
@@ -60,11 +62,15 @@ fn cards(l: &mut List) {
     let st = l.ui.st;
     let of = |input| st.desk.gear.all.iter().filter(move |p| p.input == input && p.there == There::Ready).collect::<Vec<_>>();
     let both = [of(false), of(true)];
-    let h = HEAD + 58.0 + both.iter().map(|v| v.len().max(1)).max().unwrap_or(1) as f32 * ROW + 2.0 * PADDING;
+    let folded = st.desk.unfolded.map(|open| !open);
+    let most = both.iter().zip(folded).filter(|(_, f)| !f).map(|(v, _)| v.len()).max().unwrap_or(0).max(1) as f32;
+    // Two open ones are as high as each other. One that is folded has nothing but its head.
+    let heights = folded.map(|f| if f { SHUT } else { HEAD + 58.0 + most * ROW + 2.0 * PADDING });
+    let h = heights[0].max(heights[1]);
     let Some(r) = l.take(h + 6.0) else { return };
     let r = rect(r.x, r.y, r.w, h);
     for ((n, all), r) in both.iter().enumerate().zip(r.columns(2, 12.0)) {
-        card(l.ui, r, n == 1, all);
+        card(l.ui, rect(r.x, r.y, r.w, heights[n]), n == 1, all);
     }
 }
 fn card(ui: &mut Ui, r: Rect, input: bool, all: &[&Piece]) {
@@ -76,24 +82,39 @@ fn card(ui: &mut Ui, r: Rect, input: bool, all: &[&Piece]) {
     let now = d.piece(id);
     let title = if input { tr("Input") } else { tr("Output") };
 
+    let shut = !d.unfolded[input as usize];
+    let (v, muted) = if input { (d.mics.volume, d.mics.muted) } else { (st.sound.volume, st.sound.muted) };
+    let shown = if muted { 0.0 } else { v };
     let head = a.cut_top(HEAD);
     ui.p.icon(now.map_or(if input { g::MIC } else { g::SPEAKER }, picture), rect(head.x, head.y, 38.0, 44.0), 32.0, c.text);
-    ui.text(title, rect(head.x + 50.0, head.y + 1.0, head.w - 90.0, 22.0), 15.5, 600, c.text);
+    let room = head.w - 50.0 - 74.0;
     let sub = now.map_or(if input { tr("No microphone") } else { tr("No output") }, |p| p.name.as_str());
-    ui.text(sub, rect(head.x + 50.0, head.y + 23.0, head.w - 90.0, 18.0), 12.5, 400, c.dim);
+    // The picture says which of the two it is. How loud it is would be out of sight otherwise.
+    let (first, sub) = match shut {
+        true if now.is_some() => (sub, if muted { tr("Muted").into() } else { percent((shown * 100.0).round() as u32) }),
+        true => (sub, String::new()),
+        false => (title, sub.into()),
+    };
+    ui.text(first, rect(head.x + 50.0, head.y + 1.0, room, 22.0), 15.5, 600, c.text);
+    ui.text(&sub, rect(head.x + 50.0, head.y + 23.0, room, 18.0), 12.5, 400, c.dim);
+    let fold = rect(head.right() - 32.0, head.y + 5.0, 34.0, 34.0);
+    let s = ui.icon_button(fold, if shut { g::DOWN } else { g::UP }, if shut { tr("Expand") } else { tr("Collapse") }, set(Do::Fold(input)));
+    s.detail = title.into();
     let Some(now) = now else { return };
-    let b = rect(head.right() - 34.0, head.y + 5.0, 34.0, 34.0);
+    let b = rect(fold.x - 36.0, head.y + 5.0, 34.0, 34.0);
     if input {
         let (gl, label) = if d.testing { (g::STOP, tr("Stop")) } else { (g::PLAY, tr("Test")) };
         ui.icon_button(b, gl, label, set(Do::TestMic(!d.testing))).detail = title.into();
     } else {
         ui.icon_button(b, g::PLAY, tr("Test"), set(Do::Ring(now.id.clone()))).detail = title.into();
     }
+    if shut {
+        return;
+    }
 
     let meter = a.cut_top(14.0);
     level(ui, rect(meter.x, meter.y, meter.w, 5.0), d.meters[input as usize]);
     let line = a.cut_top(44.0);
-    let (v, muted) = if input { (d.mics.volume, d.mics.muted) } else { (st.sound.volume, st.sound.muted) };
     let gl = match (muted, input) {
         (true, _) => g::MUTE,
         (_, true) => g::MIC,
@@ -101,7 +122,6 @@ fn card(ui: &mut Ui, r: Rect, input: bool, all: &[&Piece]) {
     };
     let mute = if input { set(Do::MuteMic(!muted)) } else { Act::Mute };
     ui.icon_button(rect(line.x - 6.0, line.y + 1.0, 32.0, 32.0), gl, if muted { tr("Unmute") } else { tr("Mute") }, mute).detail = title.into();
-    let shown = if muted { 0.0 } else { v };
     ui.slider(rect(line.x + 32.0, line.y + 4.0, line.w - 78.0, 26.0), shown, None, &format!("{title}, {}", tr("Volume")), if input { Slide::Mic } else { Slide::Volume });
     ui.right(&percent((shown * 100.0).round() as u32), rect(line.right() - 44.0, line.y, 44.0, 34.0), 12.5, 400, c.dim);
 
@@ -153,10 +173,12 @@ fn programs(l: &mut List) {
     let mut only = only;
     only.sort();
     all.extend(only.into_iter().map(|e| (e, None)));
+    // The longest name decides how long the sliders are, all of them.
+    let named = all.iter().map(|(exe, _)| l.ui.p.measure(&program_name(st, exe), 13.0, 600).ceil()).fold(0.0, f32::max);
     for two in all.chunks(2) {
         if let Some(r) = l.take(46.0) {
             for ((exe, v), r) in two.iter().zip(r.columns(2, 26.0)) {
-                program(l.ui, r, exe, *v);
+                program(l.ui, r, exe, *v, slider(r.w, named));
             }
         }
         for (exe, _) in two {
@@ -174,17 +196,21 @@ fn program_name(st: &State, exe: &str) -> String {
         st.app_name(exe)
     }
 }
-fn program(ui: &mut Ui, r: Rect, exe: &str, v: Option<(f32, bool)>) {
+/// Where a program unfolds.
+const MORE: f32 = 28.0;
+/// How long a slider is beside names of that length. It never gets so short that it is hard to use.
+fn slider(w: f32, name: f32) -> f32 {
+    (w - MORE - 70.0 - name).min(w * 0.4).max(w * 0.34).round()
+}
+/// `wide`: how long its slider is.
+fn program(ui: &mut Ui, r: Rect, exe: &str, v: Option<(f32, bool)>, wide: f32) {
     let (st, c) = (ui.st, ui.c);
     let name = program_name(st, exe);
     match exe {
         "" => ui.p.icon(g::BELL, rect(r.x, r.y, 20.0, r.h), 16.0, c.text),
         _ => ui.picture(&IconRef::App(exe.into()), rect(r.x - 2.0, r.cy() - 12.0, 24.0, 24.0)),
     }
-    let more = 28.0;
-    // A long name takes some of the slider.
-    let wide = (r.w * 0.4).min(r.w - more - 70.0 - ui.p.measure(&name, 13.0, 600).ceil()).max(76.0);
-    let x = r.right() - more - wide;
+    let x = r.right() - MORE - wide;
     ui.text(&name, rect(r.x + 31.0, r.y, x - r.x - 68.0, r.h), 13.0, 600, c.text);
     if let Some((v, muted)) = v {
         let b = rect(x - 36.0, r.cy() - 16.0, 32.0, 32.0);
@@ -195,7 +221,7 @@ fn program(ui: &mut Ui, r: Rect, exe: &str, v: Option<(f32, bool)>) {
     if st.desk.routes.contains_key(exe) {
         let key = format!("mix:{exe}");
         let open = st.desk.open.contains(&key);
-        let b = rect(r.right() - more + 2.0, r.cy() - 14.0, 28.0, 28.0);
+        let b = rect(r.right() - MORE + 2.0, r.cy() - 14.0, 28.0, 28.0);
         ui.icon_button(b, if open { g::UP } else { g::DOWN }, tr("Options"), set(Do::Unfold(key))).detail = name;
     }
 }
@@ -474,4 +500,13 @@ pub(super) fn demo(st: &mut State) {
         startup: true,
         in_calls: 1,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_slider_is_never_too_short() {
+        use super::slider;
+        assert_eq!((slider(300.0, 40.0), slider(300.0, 90.0), slider(300.0, 900.0)), (120.0, 112.0, 102.0));
+    }
 }

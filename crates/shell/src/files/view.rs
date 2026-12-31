@@ -733,7 +733,7 @@ impl App {
         all.push(Some((Act::SortMenu, glyph::SORT, tr("Sort by"), true, true, self.free())));
         all.push(Some((Act::ViewMenu, view_glyph(self.view()), tr("View"), true, true, true)));
         if c.unpack {
-            all.push(Some((Act::Unpack, glyph::ZIP, tr("Extract"), true, false, true)));
+            all.push(Some((Act::Unpack, glyph::ZIP, tr("Extract All"), true, false, true)));
         }
         all.push(Some((Act::RestMenu, g::MORE, tr("Menu"), false, false, true)));
         let pane = (Act::Pane, glyph::PANE, tr("Details"), true, false, true);

@@ -18,16 +18,22 @@ pub struct Used {
     pub metered: u64,
 }
 
-pub fn used() -> Vec<Used> {
+/// Windows takes a second or two for every network the PC remembers, one after the other, and a laptop can know dozens.
+/// So the ones in use come first, and `tell` gets what there is after each that adds something.
+pub fn used(mut tell: impl FnMut(Vec<Used>)) -> Vec<Used> {
     let mut by: HashMap<String, Used> = HashMap::new();
     let to = crate::util::now();
     let at = |t: i64| DateTime { UniversalTime: (t + 11_644_473_600) * 10_000_000 };
     let drives = drives();
     let mut read = || -> Result<()> {
-        for p in NetworkInformation::GetConnectionProfiles()? {
+        let mut all: Vec<ConnectionProfile> = NetworkInformation::GetConnectionProfiles()?.into_iter().collect();
+        all.sort_by_key(|p| p.GetNetworkConnectivityLevel().map_or(true, |l| l == NetworkConnectivityLevel::None));
+        for p in all {
             let metered = p.GetConnectionCost().and_then(|c| c.NetworkCostType()).is_ok_and(|t| t == NetworkCostType::Fixed || t == NetworkCostType::Variable);
             let Ok(v) = p.GetAttributedNetworkUsageAsync(at(to - DAYS * 86400), at(to), NetworkUsageStates::default()).and_then(|o| o.join()) else { continue };
+            let mut any = false;
             for u in v {
+                any = true;
                 let (id, down, up) = (u.AttributionId()?.to_string(), u.BytesReceived()?, u.BytesSent()?);
                 let app = real(&id, &drives);
                 // Every new version of a program is in a folder of its own.
@@ -40,11 +46,17 @@ pub fn used() -> Vec<Used> {
                 e.up += up;
                 e.metered += if metered { down + up } else { 0 };
             }
+            if any {
+                tell(sorted(&by));
+            }
         }
         Ok(())
     };
     let _ = read();
-    let mut out: Vec<Used> = by.into_values().filter(|u| u.down + u.up > 0).collect();
+    sorted(&by)
+}
+fn sorted(by: &HashMap<String, Used>) -> Vec<Used> {
+    let mut out: Vec<Used> = by.values().filter(|u| u.down + u.up > 0).cloned().collect();
     out.sort_by_key(|u| std::cmp::Reverse(u.down + u.up));
     out
 }
@@ -76,7 +88,7 @@ mod tests {
     #[ignore]
     fn look() {
         let t = std::time::Instant::now();
-        let v = used();
+        let v = used(|v| println!("{} so far after {:?}", v.len(), t.elapsed()));
         println!("{} after {:?}", v.len(), t.elapsed());
         v.iter().take(12).for_each(|u| println!("{:>14} {:>14} {:>12} {}", u.down, u.up, u.metered, u.app.rsplit('\\').next().unwrap_or("")));
         v.iter().filter(|u| !u.app.contains('\\')).take(12).for_each(|u| println!("id {}", u.app));

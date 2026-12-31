@@ -292,9 +292,9 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     match &i.kind {
         StashKind::Image(p) => {
             more.extend((st.reads == Some(true)).then(|| (g::TEXT, tr("Copy the text in it"), Act::Words(p.clone()))));
-            more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
+            more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Open file location"), Act::Reveal(p.clone()))]);
         }
-        StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
+        StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Open file location"), Act::Reveal(f.clone())))),
         StashKind::Text(_) => {
             more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into()))));
             more.extend(i.link().filter(|_| !st.peek).map(|_| (g::QR, tr("QR code"), Act::Peek)));
@@ -456,7 +456,7 @@ pub fn shot(ui: &mut Ui) {
     for (glyph, label, act) in [
         (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),
         (keep.0, keep.1, Act::StashPin(i.id)),
-        (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
+        (g::FOLDER, tr("Open file location"), Act::Reveal(p.into())),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
     ]
     .into_iter()

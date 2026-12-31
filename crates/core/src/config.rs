@@ -130,6 +130,11 @@ choice!(
     Symbol { Clock, Weather, Network, Sound, Battery, Microphone, Camera }
 );
 choice!(
+    /// The pieces of the status island: each is one button. They can be put in any order. `Symbols`: those that open the
+    /// quick settings.
+    Piece { Weather, Keyboard, Devices, Symbols, Clock }
+);
+choice!(
     /// When the battery has its percentage next to it.
     Percentage { Always, Low, Never }
 );
@@ -613,6 +618,8 @@ pub struct Bar {
     pub card: String,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// Those of the pins that are in a folder.
+    pub folders: crate::folders::Folders,
     pub hidden_apps: Vec<String>,
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
@@ -840,6 +847,7 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        self.folders.repair(self.pins.as_deref().unwrap_or_default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
@@ -931,6 +939,9 @@ pub struct Status {
     pub date: DateShows,
     /// The date goes below the time.
     pub two_lines: bool,
+    /// All pieces, from left to right, also those that are not to be seen now.
+    #[serde(deserialize_with = "known")]
+    pub order: Vec<Piece>,
     /// A click on the clock opens the calendar, and not all that the pill has.
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
@@ -951,6 +962,27 @@ impl Status {
         self.hidden.retain(|x| *x != s);
         if !on {
             self.hidden.push(s);
+        }
+    }
+    /// Put a piece behind another one, or in front of all.
+    pub fn put(&mut self, p: Piece, after: Option<Piece>) {
+        self.order.retain(|x| *x != p);
+        let at = after.and_then(|a| self.order.iter().position(|x| *x == a)).map_or(0, |i| i + 1);
+        self.order.insert(at, p);
+    }
+    /// Each piece once. One that an older version did not know comes where it usually is.
+    fn repair(&mut self) {
+        let mut seen = vec![];
+        self.order.retain(|p| {
+            !seen.contains(p) && {
+                seen.push(*p);
+                true
+            }
+        });
+        for (n, p) in Piece::ALL.iter().enumerate() {
+            if !self.order.contains(p) {
+                self.put(*p, n.checked_sub(1).map(|n| Piece::ALL[n]));
+            }
         }
     }
     /// Is the language of the keyboard worth a place, with these layouts to choose from? One that writes in two ways is
@@ -1320,6 +1352,7 @@ impl Default for Bar {
             gpu: GpuShows::Load,
             card: String::new(),
             pins: None,
+            folders: Default::default(),
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
@@ -1352,6 +1385,7 @@ impl Default for Status {
             seconds: false,
             date: DateShows::Day,
             two_lines: false,
+            order: Piece::ALL.to_vec(),
             calendar: false,
             hidden: vec![],
             battery_percent: Percentage::Always,
@@ -1579,6 +1613,7 @@ impl Config {
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
+        self.status.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
         if let Some(pins) = &mut self.bar.start_pins {
@@ -1755,6 +1790,18 @@ mod tests {
         let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!((c.status.hidden, c.status.seconds), (vec![Symbol::Sound], true));
         assert_eq!(Config::parse("[status]\nhidden = [\"toaster\"]\nseconds = true").status, Status { seconds: true, ..Default::default() });
+    }
+    #[test]
+    fn the_pieces_of_the_clock_keep_their_order() {
+        use Piece::*;
+        assert_eq!(Config::parse("[status]\nseconds = true").status.order, Piece::ALL, "from before they could be moved");
+        // One is there twice, one is no longer a piece of its own, and most are missing.
+        let mut c = Config::parse("[status]\norder = [\"clock\", \"date\", \"symbols\", \"clock\", \"weather\"]");
+        assert_eq!(c.status.order, [Clock, Symbols, Weather, Keyboard, Devices]);
+        c.status.put(Weather, None);
+        c.status.put(Clock, Some(Symbols));
+        assert_eq!(c.status.order, [Weather, Symbols, Clock, Keyboard, Devices]);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).status.order, c.status.order);
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {

@@ -110,7 +110,7 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
     // One that is hidden from the bar is not there, pinned or not.
     let bar = pinned && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
-    v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
+    v.push(if bar { (g::UNPIN, tr("Unpin from taskbar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to taskbar"), Act::Pin(id.into())) });
     let gone = match app.map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.
@@ -130,7 +130,7 @@ pub fn pins_changed(st: &mut State) {
 pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
-    h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
+    h.more = vec![(g::FOLDER, tr("Open file location"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy as path"), Act::Copy(f.path.clone()))];
     h
 }
 
@@ -302,9 +302,9 @@ mod tests {
         let mut st = state();
         st.cfg.bar.pins = Some(vec!["notion".into()]);
         let bar = |st: &State| with_app(st, "notion")[1].last().map(|a| a.1);
-        assert_eq!(bar(&st), Some("Unpin from the bar"));
+        assert_eq!(bar(&st), Some("Unpin from taskbar"));
         st.cfg.bar.hidden_apps.push("notion".into());
-        assert_eq!(bar(&st), Some("Pin to the bar"));
+        assert_eq!(bar(&st), Some("Pin to taskbar"));
         assert_eq!(with_app(&st, "notion")[1][0].1, "Unpin from Start", "there it still is");
     }
     #[test]

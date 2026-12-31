@@ -263,7 +263,7 @@ impl App {
         gfx.shared.set_locale(smooth_core::i18n::tag(), smooth_core::i18n::zero());
         let kept: store::Sizes = store::load(&kept_file());
         let first = size(room);
-        let manager = kept.manager.clone();
+        let (manager, unfolded) = (kept.manager.clone(), kept.unfolded);
         let (least, kept) = match room {
             Room::Tasks => ((640.0, 420.0), kept.tasks),
             Room::Prefs(_) => ((660.0, 440.0), kept.prefs),
@@ -308,6 +308,7 @@ impl App {
         st.desk.facts.dark = win_prefs::dark();
         st.desk.leaf = Leaf::ALL.get(manager.first).copied().unwrap_or_default();
         st.desk.manager = manager;
+        st.desk.unfolded = unfolded;
         let (pace, leaf) = (st.desk.manager.pace, st.desk.leaf);
         let (work, jobs) = channel::<Work>();
         util::thread("settings", move || jobs.into_iter().for_each(|f| f()));
@@ -372,7 +373,7 @@ impl App {
         let mut k: store::Sizes = store::load(&kept_file());
         match self.room {
             Room::Tasks => (k.tasks, k.manager) = (self.kept, self.st.desk.manager.clone()),
-            Room::Prefs(_) => k.prefs = self.kept,
+            Room::Prefs(_) => (k.prefs, k.unfolded) = (self.kept, self.st.desk.unfolded),
         }
         let _ = store::save(&kept_file(), &k);
     }
@@ -654,7 +655,8 @@ impl App {
                 }
             }
             News::Services(v) => st.desk.services = v,
-            News::Used(v) => st.desk.used = Some(v),
+            News::Used(v, all) => (st.desk.used, st.desk.counting) = (Some(v), !all),
+            News::Starters(v) => st.desk.facts.starters = v,
             News::Makers(v) => st.desk.makers = v,
             News::About(a) => st.desk.about = Some(*a),
             News::Tell(s) => self.say(&s),
@@ -1193,7 +1195,8 @@ impl App {
         let l = self.st.desk.leaf;
         self.ask_meter(TaskAsk::Leaf(l));
         if l == Leaf::Startup {
-            self.look_again();
+            // Only this, and not all that the settings want to know.
+            self.ask(|| News::Starters(win_prefs::starters()));
             self.ask(|| News::Names(win_prefs::starters().into_iter().filter(|s| !s.exe.is_empty()).map(|s| (s.exe.clone(), wins::describe(&s.exe))).collect()));
             self.ask(|| {
                 let v = win_prefs::starters().into_iter().filter(|s| !s.exe.is_empty());
@@ -2029,6 +2032,10 @@ impl App {
                 if !self.st.desk.open.remove(&k) {
                     self.st.desk.open.insert(k);
                 }
+            }
+            Do::Fold(input) => {
+                self.st.desk.unfolded[input as usize] ^= true;
+                self.keep();
             }
             Do::End(k) => self.end(k),
             Do::Place(exe) => {

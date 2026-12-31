@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Act, Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
@@ -212,8 +212,10 @@ impl Body {
                 kids.InsertAtBottom(&l.visual)?;
             }
         }
-        if !self.pins.is_empty() || !self.out.pin_cells.is_empty() && cx.st.pin_drag.is_some() {
-            self.moving_pins(cx, w)?;
+        match w {
+            What::BarFolder(id) => self.folder_tiles(cx, *id)?,
+            _ if !self.pins.is_empty() || !self.out.pin_cells.is_empty() && cx.st.pin_drag.is_some() => self.moving_pins(cx, w)?,
+            _ => {}
         }
         match self.out.ring {
             Some((r, q)) => {
@@ -259,6 +261,48 @@ impl Body {
         let spring = cx.motion.follow().filter(|_| before.is_some()).map(|s| Spring::new(s.omega * 0.6, 1.0));
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
         self.mark(cx.scale, spring)
+    }
+    /// The apps of a folder on the bar. They come one after another, and glide when they change places.
+    fn folder_tiles(&mut self, cx: &Cx, id: u32) -> Result<()> {
+        let kids = self.scroller.Children()?;
+        let mut old = std::mem::take(&mut self.pins);
+        let opening = old.is_empty();
+        let tasks = cx.st.folded(id, cx.ctx.monitor);
+        let drag = cx.st.pin_drag.as_ref().filter(|d| d.folder == Some(id));
+        for (i, t) in tasks.iter().enumerate() {
+            let tile = Tile::App(t.id.clone());
+            if drag.is_some_and(|d| d.tiles.get(d.from) == Some(&tile)) {
+                continue;
+            }
+            let place = drag.and_then(|d| Some(d.position(d.tiles.iter().position(|x| *x == tile)?))).unwrap_or(i);
+            let Some(&cell) = self.out.pin_cells.get(place) else { continue };
+            let r = px(cell, cx.scale);
+            let was = old.remove(&tile);
+            let fresh = was.is_none();
+            let (layer, before) = match was {
+                Some((l, before, _)) => (l, before),
+                None => {
+                    let l = cx.gfx.layer()?;
+                    kids.InsertAtTop(&l.visual)?;
+                    l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+                    (l, r)
+                }
+            };
+            layer.paint(cell.w, cell.h, cx.scale, |p| views::start::bar_tile(&Ui::new(p, cx.st, cx.ctx), rect(0.0, 0.0, cell.w, cell.h), t))?;
+            if fresh {
+                glide(&layer.visual, r.x, r.y, None)?;
+                let after = if opening { cx.motion.content_in().mul_f32(0.3 + 0.22 * i.min(9) as f32) } else { Duration::ZERO };
+                fade(&layer.visual, Some(0.0), 1.0, cx.motion.content_in(), after)?;
+                scale(&layer.visual, Some(0.5), 1.0, cx.motion.bounce(), after)?;
+            } else if before != r {
+                glide(&layer.visual, r.x, r.y, cx.motion.follow())?;
+            }
+            self.pins.insert(tile, (layer, r, false));
+        }
+        for (layer, ..) in old.into_values() {
+            kids.Remove(&layer.visual)?;
+        }
+        Ok(())
     }
     fn moving_pins(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let kids = self.scroller.Children()?;
@@ -448,6 +492,8 @@ pub enum Poke {
     /// So many units high.
     Hop(f32),
     Dip,
+    /// It is on the pointer, that much larger.
+    Lift(f32),
 }
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
@@ -549,7 +595,13 @@ impl Page {
                     if let Some(old) = was {
                         self.retire(cx, old)?;
                     }
-                } else if let Some(old) = was {
+                } else if let Some(mut old) = was {
+                    // The apps of a folder that gets larger or smaller glide on from where they are.
+                    for (tile, pin) in std::mem::take(&mut old.pins) {
+                        old.scroller.Children()?.Remove(&pin.0.visual)?;
+                        b.scroller.Children()?.InsertAtTop(&pin.0.visual)?;
+                        b.pins.insert(tile, pin);
+                    }
                     self.drop_part(&old.clip);
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
                     glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
@@ -787,16 +839,20 @@ impl Page {
                         let more = if s.magnify { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
-                            draw_sprite(p, &cx.st.pal, &s.draw, a)
+                            views::sprite(p, cx.st, cx.ctx, &s.draw, a)
                         })?;
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
+                    if fresh || changed {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
+                        let ground = if s.draw.turns() || matches!(s.draw, Drawn::Piece(..)) { (0.5, 0.5) } else { edge.anchor() };
                         l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
+                    }
+                    if !fresh && live.sprite.draw != s.draw && matches!((&live.sprite.draw, &s.draw), (Drawn::Folder(_), _) | (_, Drawn::Folder(_))) {
+                        // Something goes into it, or comes out.
+                        scale(&l.visual, Some(0.72), 1.0, cx.motion.bounce(), Duration::ZERO)?;
                     }
                     if fresh && s.magnify {
                         let ground = edge.anchor();
@@ -868,6 +924,7 @@ impl Page {
             Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             // A smaller hop takes less time.
             Poke::Hop(high) => play::hop(&v, up(high), cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
+            Poke::Lift(k) => scale(&v, None, k, cx.motion.bounce(), Duration::ZERO),
             Poke::Dip => play::dip(&v, up(-7.0), cx.motion.bounce()),
         }
     }

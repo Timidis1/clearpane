@@ -16,7 +16,7 @@ Administrator
 Advanced options
 Ahead 30 seconds
 Album
-Align icons to a grid
+Align icons to grid
 All files
 All folders
 All permissions
@@ -30,7 +30,7 @@ Any time
 Any type
 App history
 Archives
-Arrange icons by themselves
+Auto arrange icons
 Artists
 At sunset
 Audio enhancements
@@ -78,7 +78,7 @@ Colour filters
 Command line
 Committed
 Company
-Compress to ZIP
+Compress to ZIP file
 Compressed
 Connect it, then try again.
 Connection
@@ -142,7 +142,7 @@ Everything
 Exclusive use
 Extend the desktop
 Extra large icons
-Extract
+Extract All
 Fewer details
 File contents
 File name extensions
@@ -266,7 +266,7 @@ Mono sound
 More
 More details
 More in Windows
-More options
+Show more options
 Mouse pointer
 Mouse speed
 Move to folder
@@ -288,6 +288,8 @@ Next to the channel
 No
 No devices found
 No game scheduled
+Ascending
+Descending
 No groups
 No microphone
 No teams yet
@@ -340,7 +342,9 @@ Per core
 Personalize
 Personalized ads in apps
 Picture on the lock screen
-Pin to the side
+Pin to Quick access
+Unpin from Quick access
+Item type
 Pinch to zoom
 Play the startup sound
 Pointer precision
@@ -421,7 +425,7 @@ Seeing
 Select all
 Send
 Sent
-Set as wallpaper
+Set as desktop background
 Set the time automatically
 Set the time manually
 Set the time zone automatically
@@ -608,3 +612,6 @@ thread|threads
 {} of {}
 {} selected
 {} weeks
+Collapse
+Expand
+Drag the parts of it on the bar to put them in another order.

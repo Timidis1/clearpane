@@ -5,6 +5,39 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
+## 0.7.0
+
+### New
+
+- Folders for the apps on the bar: hold one app over another for a moment and let go. A click opens the folder above the bar, a click on its
+  name changes that, and an app comes out again by pulling it off the folder. The menu of an app can do the same.
+- The parts of *Clock and status* can be put in any order: drag one along the pill. Pull it off the pill to move the whole pill, as before.
+  What opens the same stays together, like date and time. *Settings → Islands* has a button that puts them back.
+- *Output* and *Input* on the page about sound are folded until you open them, and stay the way you left them.
+- The player that opens from the pill shows the words of the song on its cover, if *Lyrics* is on.
+
+### Better
+
+- In the volume mixer the sliders of all programs are equally long.
+- Pointing at the song in the pill opens the player right away, without showing small keys in the pill first.
+- When the player is smaller than the pill it comes out of, as with lyrics, the neighbours move up to it instead of leaving a gap.
+- *Show more options* and other rows with an arrow in the menus of the File Explorer open beside the menu, as in Windows. Pointing at one is
+  enough, and the arrow keys go in and out.
+- In the menu of the desktop, *View*, *Sort by*, *New* and *Show more options* open beside it in the same way, and so does *Shut down or
+  sign out* in the menu of the Start button.
+- Those menus line up with the row they come from, stay on the screen, and scroll when they are taller than it.
+- The right-click menus of files, folders, the desktop, the bar and Start have the order and the names of Windows, such as *Copy as path*,
+  *Pin to Quick access* and *Show more options*. What Windows does not have comes after it. *Group by*, *Ascending* and *Descending* are
+  there too.
+- *App history* in the Task Manager is there at once with what it knew last time, and shows the network in use first. On a PC that
+  remembers many networks it took up to a minute. The other pages no longer wait for each other.
+- It looks for a new version when the PC starts, and no longer several times a day.
+- All apps pinned to the Windows taskbar come along: also two shortcuts to the same program, parts of Windows like the Control Panel,
+  and programs on a network drive.
+- With lyrics the pill always shows the name of the song in the same place. The words run below it, a long line in parts, and the pill
+  does not get much longer.
+- More songs have lyrics, also when your player has a slightly shorter or longer version.
+
 ## 0.6.0
 
 Everything new in Smooth 0.7.0 and 0.7.1 is in here, next to what Clearpane already had. The

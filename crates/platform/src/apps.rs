@@ -639,14 +639,10 @@ pub fn taskbar_pins() -> Vec<Shortcut> {
     while at + 5 <= blob.len() && blob[at] != 0xFF {
         let n = u32::from_le_bytes(blob[at + 1..at + 5].try_into().unwrap()) as usize;
         let Some(list) = blob.get(at + 5..at + 5 + n) else { break };
-        if let Some(p) = pin(list) {
-            if !out.iter().any(|o| o.id == p.id) {
-                out.push(p);
-            }
-        }
+        out.extend(pin(list));
         at += 5 + n;
     }
-    out
+    smooth_core::tasks::distinct(out)
 }
 fn pin(list: &[u8]) -> Option<Shortcut> {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -915,6 +911,34 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shortcuts are real ones, read the way the taskbar has them.
+    #[test]
+    fn every_kind_of_shortcut_can_be_a_pin() {
+        let dir = std::env::temp_dir().join(format!("smooth-pins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.clone();
+        let read = std::thread::spawn(move || {
+            let _com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let cmd = format!(r"{}\System32\cmd.exe", std::env::var("SystemRoot").unwrap());
+            let kinds = [("Plain", &*cmd, ""), ("One", &cmd, "/k one"), ("Two", &cmd, "/k two"), ("Gone", r"C:\not\there.exe", ""), ("Far", r"Q:\far\away.exe", "-x")];
+            let pins = kinds.map(|(name, exe, args)| {
+                let at = d.join(format!("{name}.lnk"));
+                write_link(&at, exe, args, "").unwrap();
+                unsafe {
+                    let list = ILCreateFromPathW(&HSTRING::from(at.as_os_str()));
+                    let bytes = std::slice::from_raw_parts(list as *const u8, ILGetSize(Some(list)) as usize).to_vec();
+                    ILFree(Some(list));
+                    pin(&bytes)
+                }
+            });
+            smooth_core::tasks::distinct(pins.into_iter().flatten().collect())
+        });
+        let pins = read.join();
+        let _ = std::fs::remove_dir_all(&dir);
+        let names: Vec<String> = pins.unwrap().iter().map(|p| Path::new(&p.file).file_stem().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["Plain", "One", "Two", "Gone", "Far"]);
+    }
     #[test]
     fn reads_the_number_of_a_class() {
         let g = GUID::from_u128(0x849d5497_0c74_4be8_a4e0_6f1b2a4f2c11);

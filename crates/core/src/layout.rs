@@ -202,6 +202,24 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
     i
 }
 
+/// The same for things of very different widths, which stay on what they are on: a neighbour gives way once the edge of the
+/// dragged one passes its centre. `seats`: from where to where each one is, `x`: the middle of the dragged one. Also says
+/// where that middle can be.
+pub fn slide_index(seats: &[(f32, f32)], from: usize, x: f32) -> (usize, f32) {
+    let half = (seats[from].1 - seats[from].0) / 2.0;
+    let x = x.min(seats[seats.len() - 1].1 - half).max(seats[0].0 + half);
+    let centre = |i: usize| (seats[i].0 + seats[i].1) / 2.0;
+    let mut i = from;
+    while i + 1 < seats.len() && x + half > centre(i + 1) {
+        i += 1;
+    }
+    // Not both ways: what it has just passed is counted where it was before.
+    while i <= from && i > 0 && x - half < centre(i - 1) {
+        i -= 1;
+    }
+    (i, x)
+}
+
 /// `now` is a new order for some of `all`: they share the places they had, and those that are new come last.
 pub fn reorder(all: &[String], now: &[String]) -> Vec<String> {
     let mut next = now.iter();
@@ -275,6 +293,38 @@ pub fn above_keyboard(screen: (i32, i32, i32, i32), keyboard: (i32, i32, i32, i3
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn anything_can_be_dragged_to_both_ends() {
+        let widths = [46.0, 18.0, 17.0, 17.0, 45.0, 110.0];
+        let lay = |order: &[usize]| {
+            let mut x = 15.0;
+            order
+                .iter()
+                .map(|w| {
+                    let a = x;
+                    x += widths[*w] + 8.0;
+                    (a, a + widths[*w])
+                })
+                .collect::<Vec<_>>()
+        };
+        for held in 0..widths.len() {
+            let mut order: Vec<usize> = (0..widths.len()).collect();
+            // Slowly to the left end, to the right end, and back.
+            for (x, end) in [(0.0f32, 0), (400.0, widths.len() - 1), (0.0, 0)] {
+                let mut at = order.iter().position(|w| *w == held).unwrap();
+                let mut now = { lay(&order)[at].0 + widths[held] / 2.0 };
+                while (now - x).abs() > 1.0 {
+                    now += (x - now).signum();
+                    let to = slide_index(&lay(&order), at, now).0;
+                    assert!(if end == 0 { to <= at } else { to >= at }, "{held} jumps back at {now}");
+                    move_item(&mut order, at, to);
+                    at = to;
+                    assert_eq!(slide_index(&lay(&order), at, now).0, at, "{held} is restless at {now}");
+                }
+                assert_eq!(at, end, "{held}");
+            }
+        }
+    }
     #[test]
     fn a_place_is_the_same_seen_from_every_edge() {
         let screen = (1920.0, 1080.0);

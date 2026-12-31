@@ -109,6 +109,8 @@ fn sound<T: DeserializeOwned>(mut all: Value) -> Option<T> {
 pub struct Sizes {
     pub tasks: (f32, f32),
     pub prefs: (f32, f32),
+    /// The output and the input on the page about sound, folded until somebody opens them.
+    pub unfolded: [bool; 2],
     pub manager: Manager,
 }
 /// How the Task Manager behaves.

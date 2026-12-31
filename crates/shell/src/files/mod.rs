@@ -12,7 +12,7 @@ use crate::ui::g;
 use crate::uia::Ask;
 use crate::win::{self, Button, Ev, Ime};
 use frame::More;
-use menu::{Item, Menu};
+use menu::{At, Item, Menu};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Clock, Config, Glass as GlassKind, MotionSpeed, MotionStyle, Theme};
@@ -204,6 +204,7 @@ enum Tick {
     Tip,
     About,
     Shape,
+    Nest,
 }
 /// What can be done with what is chosen.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -359,11 +360,19 @@ pub struct App {
 
     edit: Option<Edit>,
     menu: Option<Menu>,
+    /// The ones it came out of, which stay open next to it.
+    under: Vec<Menu>,
+    /// The next menu opens next to the row of the open one that leads to it.
+    nested: bool,
+    /// Where the pointer was last seen over them.
+    rests: (i32, i32),
     /// What other programs have added to the menu: who knows it, which question it answers, its pages, where it was
     /// asked for and about what.
     extras: Option<Extras>,
     extras_no: u64,
     want_extras: bool,
+    /// They cannot be had. Then only the menu of Windows helps.
+    no_extras: bool,
     pages: Vec<smooth_core::extras::Page>,
     extras_at: (i32, i32, Vec<String>),
     hover: Hover,
@@ -667,9 +676,13 @@ impl App {
             dirty: true,
             edit: None,
             menu: None,
+            under: vec![],
+            nested: false,
+            rests: (0, 0),
             extras: None,
             extras_no: 0,
             want_extras: false,
+            no_extras: false,
             pages: vec![],
             extras_at: Default::default(),
             hover: Hover::None,
@@ -1051,19 +1064,18 @@ impl App {
                 Some(p) => {
                     self.pages = p;
                     if std::mem::take(&mut self.want_extras) {
-                        self.extras_menu(0);
+                        // Next to the row that asked for it, if that is still the one.
+                        self.nested = matches!(&self.menu, Some(m) if m.at.or(m.leads).is_some_and(|n| m.spots[n].1 == Act::More));
+                        if self.nested || self.menu.is_none() {
+                            self.extras_menu(0);
+                        }
                     }
                 }
-                None if !self.want_extras => {}
                 None => {
-                    self.want_extras = false;
-                    let ((x, y, v), win, link) = (self.extras_at.clone(), self.win, self.link.clone());
-                    // Better the menu of Windows than none.
-                    later(move || {
-                        if let Err(e) = fileop::everything(&v, win, x, y) {
-                            link.send(Msg::Error(e.message()));
-                        }
-                    });
+                    self.no_extras = true;
+                    if std::mem::take(&mut self.want_extras) {
+                        self.windows_menu();
+                    }
                 }
             },
             Msg::Extras(..) => {}
@@ -1076,6 +1088,7 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Jump => self.typed.clear(),
+            Tick::Nest => self.follow_pointer(),
             Tick::Toast => {
                 self.toast = None;
                 self.stale.toast = true;
@@ -1536,7 +1549,7 @@ impl App {
                 if matches!(self.trail.here(), Place::Folder(_)) {
                     m.extend([
                         Item::row(glyph::TERMINAL, tr("Open in Terminal"), "", Act::Terminal),
-                        Item::row(g::COPY, tr("Copy the path"), "Ctrl+Shift+C", Act::CopyPath),
+                        Item::row(g::COPY, tr("Copy as path"), "Ctrl+Shift+C", Act::CopyPath),
                         Item::Line,
                         Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties),
                     ]);
@@ -1690,7 +1703,12 @@ impl App {
                 clipboard::write(win, &clipboard::Clip::Text(v.join("\r\n")));
             }
             Act::More => {
-                if self.pages.is_empty() {
+                if self.no_extras {
+                    // Not for a pointer that only passes by.
+                    if !self.nested {
+                        self.windows_menu();
+                    }
+                } else if self.pages.is_empty() {
                     self.want_extras = true;
                 } else {
                     self.extras_menu(0);
@@ -1810,9 +1828,22 @@ impl App {
     // ---- Menus
 
     fn open_menu(&mut self, items: Vec<Item>, at: Option<(i32, i32)>, centred: bool) {
-        self.close_menu();
-        let at = at.unwrap_or_else(dnd::pointer);
-        self.menu = Menu::open(&self.gfx, self.win, items, at, centred, &self.style, &self.pal, self.motion, self.k).ok();
+        let (x, y) = at.unwrap_or_else(dnd::pointer);
+        let mut place = if centred { At::Middle(x, y) } else { At::Point(x, y) };
+        match self.menu.take_if(|_| std::mem::take(&mut self.nested)) {
+            Some(mut m) => {
+                m.leads = m.leads.or(m.at);
+                if let Some(n) = m.leads {
+                    place = m.next_to(n);
+                }
+                self.under.push(m);
+            }
+            None => self.close_menu(),
+        }
+        self.menu = Menu::open(&self.gfx, self.win, items, place, &self.style, &self.pal, self.motion, self.k).ok();
+        if self.menu.is_none() {
+            self.close_menu();
+        }
         self.hover = Hover::None;
         self.dirty = true;
     }
@@ -1824,10 +1855,73 @@ impl App {
         }
     }
     fn close_menu(&mut self) {
-        if let Some(m) = self.menu.take() {
+        self.cancel(Tick::Nest);
+        self.nested = false;
+        for m in self.menu.take().into_iter().chain(self.under.drain(..)) {
             m.close();
             self.dirty = true;
         }
+    }
+    /// Close what came out of the menu at `level`, which then is the last one again.
+    fn close_above(&mut self, level: usize) {
+        while self.under.len() > level {
+            let last = self.under.pop();
+            if let Some(m) = std::mem::replace(&mut self.menu, last) {
+                m.close();
+            }
+            self.want_extras = false;
+            self.dirty = true;
+        }
+        if let Some(m) = &mut self.menu {
+            m.leads = None;
+        }
+    }
+    fn menu_at(&mut self, level: usize) -> Option<&mut Menu> {
+        if level < self.under.len() {
+            self.under.get_mut(level)
+        } else {
+            self.menu.as_mut()
+        }
+    }
+    /// The open menu under the pointer and what it points at there. The last one is in front.
+    fn menu_under(&self, x: i32, y: i32) -> Option<(usize, Option<usize>)> {
+        let all = self.under.iter().chain(&self.menu).enumerate();
+        all.filter(|(_, m)| m.holds(x, y)).last().map(|(level, m)| (level, m.under(x, y)))
+    }
+    /// The pointer has rested on a row: its menu opens, and that of another row closes.
+    fn follow_pointer(&mut self) {
+        let (x, y) = self.rests;
+        let Some((level, Some(n))) = self.menu_under(x, y) else { return };
+        let Some(m) = self.menu_at(level) else { return };
+        if m.leads == Some(n) {
+            return;
+        }
+        let on = m.leads_on(n);
+        self.close_above(level);
+        if on {
+            self.lead_on(n);
+        }
+    }
+    /// Open the menu that a row of the last one leads to.
+    fn lead_on(&mut self, n: usize) {
+        self.cancel(Tick::Nest);
+        let (motion, pal) = (self.motion, self.pal);
+        let Some(m) = &mut self.menu else { return };
+        let _ = m.point(Some(n), motion).and_then(|_| m.paint(&pal));
+        let act = m.spots[n].1.clone();
+        self.nested = true;
+        self.act(act, Some(dnd::pointer()));
+        self.nested = false;
+    }
+    fn windows_menu(&mut self) {
+        self.close_menu();
+        let ((x, y, v), win, link) = (self.extras_at.clone(), self.win, self.link.clone());
+        // Better the menu of Windows than none.
+        later(move || {
+            if let Err(e) = fileop::everything(&v, win, x, y) {
+                link.send(Msg::Error(e.message()));
+            }
+        });
     }
     fn item_menu(&mut self, at: Option<(i32, i32)>) {
         let v: Vec<&Entry> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).collect();
@@ -1835,9 +1929,8 @@ impl App {
         if *self.trail.here() == Place::Bin {
             let m = vec![
                 Item::row(glyph::UNDO, tr("Restore"), "", Act::Restore),
-                Item::row(g::DELETE, tr("Delete for good"), "Del", Act::Delete),
                 Item::Line,
-                Item::row(glyph::UNDO, tr("Restore all"), "", Act::RestoreAll),
+                Item::row(g::DELETE, tr("Delete"), "Del", Act::Delete),
                 Item::Line,
                 Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties),
             ];
@@ -1852,9 +1945,9 @@ impl App {
         let pin = || {
             let on = self.places.home.iter().any(|p| files::same(&p.0, &first.path));
             if on {
-                Item::row(g::UNPIN, tr("Unpin"), "", Act::Pin(first.path.clone(), false))
+                Item::row(g::UNPIN, tr("Unpin from Quick access"), "", Act::Pin(first.path.clone(), false))
             } else {
-                Item::row(g::PIN, tr("Pin to the side"), "", Act::Pin(first.path.clone(), true))
+                Item::row(g::PIN, tr("Pin to Quick access"), "", Act::Pin(first.path.clone(), true))
             }
         };
         if matches!(here, Place::Pc | Place::Net) && self.found.is_none() {
@@ -1871,8 +1964,8 @@ impl App {
             if one && folder::mapped(&first.path) {
                 m.push(Item::row(g::CLOSE, tr("Disconnect"), "", Act::UnmapOne(first.path.clone())));
             }
-            // Formatting and the like are in there.
-            m.extend([Item::row(g::MORE, tr("More options"), menu::MORE, Act::More), Item::Line, Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties)]);
+            // Formatting and the like are under the last one.
+            m.extend([Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties), Item::Line, Item::row(g::MORE, tr("Show more options"), menu::MORE, Act::More)]);
             self.open_menu(m, at, false);
             return self.ask_extras(at);
         }
@@ -1899,40 +1992,38 @@ impl App {
                 m.extend([window, pin()]);
             }
         }
+        // The order is that of Windows, and what only I have comes after it.
+        if program {
+            m.push(Item::row(g::SHIELD, tr("Run as administrator"), "", Act::Admin));
+        }
         if one && !first.folder && !packed_away(&first.path) {
             m.push(Item::row(glyph::OPEN_WITH, tr("Open with"), "", Act::OpenWith));
         }
         if elsewhere {
             m.push(Item::row(g::FOLDER, tr("Open file location"), "", Act::Reveal));
         }
-        if program {
-            m.push(Item::row(g::SHIELD, tr("Run as administrator"), "", Act::Admin));
+        if picture && one {
+            m.push(Item::row(g::BRUSH, tr("Set as desktop background"), "", Act::Wallpaper));
         }
         if packed {
-            m.push(Item::row(glyph::ZIP, tr("Extract"), "", Act::Unpack));
+            m.push(Item::row(glyph::ZIP, tr("Extract All"), "", Act::Unpack));
+        } else if can.change {
+            m.push(Item::row(glyph::ZIP, tr("Compress to ZIP file"), "", Act::Zip));
         }
-        if picture {
-            m.push(Item::row(g::EDIT, tr("Edit in Paint"), "", Act::Paint));
-            if one {
-                m.push(Item::row(g::BRUSH, tr("Set as wallpaper"), "", Act::Wallpaper));
-            }
-        }
-        m.push(Item::Line);
-        if can.change {
-            m.push(Item::row(glyph::MOVE, tr("Move to folder"), "", Act::MoveTo));
-            if !packed {
-                m.push(Item::row(glyph::ZIP, tr("Compress to ZIP"), "", Act::Zip));
-            }
-        }
+        m.extend([Item::row(g::COPY, tr("Copy as path"), "Ctrl+Shift+C", Act::CopyPath), Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties), Item::Line]);
         if one && first.folder {
             m.push(Item::row(glyph::TERMINAL, tr("Open in Terminal"), "", Act::Terminal));
         }
-        m.extend([
-            Item::row(g::COPY, tr("Copy the path"), "Ctrl+Shift+C", Act::CopyPath),
-            Item::row(g::MORE, tr("More options"), menu::MORE, Act::More),
-            Item::Line,
-            Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties),
-        ]);
+        if picture {
+            m.push(Item::row(g::EDIT, tr("Edit in Paint"), "", Act::Paint));
+        }
+        if can.change {
+            m.push(Item::row(glyph::MOVE, tr("Move to folder"), "", Act::MoveTo));
+        }
+        if !matches!(m.last(), Some(Item::Line)) {
+            m.push(Item::Line);
+        }
+        m.push(Item::row(g::MORE, tr("Show more options"), menu::MORE, Act::More));
         self.open_menu(m, at, false);
         self.ask_extras(at);
     }
@@ -1954,43 +2045,49 @@ impl App {
         let (x, y) = at.unwrap_or_else(dnd::pointer);
         self.extras_at = (x, y, v);
         self.pages.clear();
-        self.want_extras = false;
+        (self.want_extras, self.no_extras) = (false, false);
         self.extras_no += 1;
         let (link, no) = (self.link.clone(), self.extras_no);
         self.extras = Some(extras::ask(of, move |p| link.send(Msg::Extras(no, p))));
     }
     fn extras_menu(&mut self, page: u16) {
         let Some(p) = self.pages.get(page as usize) else { return };
-        if p.rows.is_empty() {
-            return self.say(tr("Nothing found").into());
+        let mut m: Vec<Item> = p
+            .rows
+            .iter()
+            .map(|r| match r {
+                None => Item::Line,
+                Some(r) => Item::Row {
+                    glyph: r.checked.then_some(g::CHECK),
+                    pic: r.icon.as_ref().map(|(w, h, b)| Bitmap::new(*w, *h, b.clone())),
+                    label: r.name.clone(),
+                    key: if r.page.is_some() { menu::MORE } else { "" },
+                    act: r.page.map_or(Act::Extra(r.id), Act::Extras),
+                },
+            })
+            .collect();
+        if m.is_empty() {
+            m.push(Item::Row { glyph: None, pic: None, label: tr("Nothing found").into(), key: "", act: Act::None });
         }
-        let mut m = vec![];
-        if page > 0 {
-            m.extend([Item::row(g::BACK, &p.title, "", Act::Extras(p.parent)), Item::Line]);
-        }
-        m.extend(p.rows.iter().map(|r| match r {
-            None => Item::Line,
-            Some(r) => Item::Row {
-                glyph: r.checked.then_some(g::CHECK),
-                pic: r.icon.as_ref().map(|(w, h, b)| Bitmap::new(*w, *h, b.clone())),
-                label: r.name.clone(),
-                key: if r.page.is_some() { menu::MORE } else { "" },
-                act: r.page.map_or(Act::Extra(r.id), Act::Extras),
-            },
-        }));
         let at = (self.extras_at.0, self.extras_at.1);
         self.open_menu(m, Some(at), false);
+    }
+    /// How things are shown, at the top as in Windows.
+    fn view_rows(&self) -> [Item; 3] {
+        [
+            Item::row(view::view_glyph(self.view()), tr("View"), menu::MORE, Act::ViewMenu),
+            Item::row(glyph::SORT, tr("Sort by"), menu::MORE, Act::SortMenu),
+            Item::row(glyph::GROUP, tr("Group by"), menu::MORE, Act::GroupMenu),
+        ]
     }
     fn space_menu(&mut self, at: Option<(i32, i32)>) {
         let mut m = vec![];
         if *self.trail.here() == Place::Bin {
-            if !self.entries.is_empty() {
-                m.push(Item::row(glyph::UNDO, tr("Restore all"), "", Act::RestoreAll));
-                m.push(Item::row(g::DELETE, tr("Empty Recycle Bin"), "", Act::EmptyBin));
-                m.push(Item::Line);
-            }
-            m.extend([Item::row(view::view_glyph(self.view()), tr("View"), menu::MORE, Act::ViewMenu), Item::row(glyph::SORT, tr("Sort by"), menu::MORE, Act::SortMenu)]);
+            m.extend(self.view_rows());
             m.push(Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh));
+            if !self.entries.is_empty() {
+                m.extend([Item::Line, Item::row(g::DELETE, tr("Empty Recycle Bin"), "", Act::EmptyBin), Item::row(glyph::UNDO, tr("Restore all"), "", Act::RestoreAll)]);
+            }
             return self.open_menu(m, at, false);
         }
         if !matches!(self.trail.here(), Place::Folder(_)) {
@@ -2006,26 +2103,24 @@ impl App {
             m.push(Item::row(glyph::NEW_WINDOW, tr("New window"), "Ctrl+N", Act::NewWindow));
             return self.open_menu(m, at, false);
         }
-        m.extend([Item::row(view::view_glyph(self.view()), tr("View"), menu::MORE, Act::ViewMenu), Item::row(glyph::SORT, tr("Sort by"), menu::MORE, Act::SortMenu)]);
-        if self.can().make {
-            m.push(Item::row(glyph::NEW, tr("New"), menu::MORE, Act::NewMenu));
-            if clipboard::has_files() {
-                m.push(Item::row(g::PASTE, tr("Paste"), "Ctrl+V", Act::Paste));
-            }
-        }
+        m.extend(self.view_rows());
         if !self.undo.is_empty() {
             m.push(Item::row(glyph::UNDO, tr("Undo"), "Ctrl+Z", Act::Undo));
         }
-        if !m.is_empty() {
-            m.push(Item::Line);
+        m.extend([Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh), Item::Line]);
+        if self.can().make {
+            if clipboard::has_files() {
+                m.push(Item::row(g::PASTE, tr("Paste"), "Ctrl+V", Act::Paste));
+            }
+            m.push(Item::row(glyph::NEW, tr("New"), menu::MORE, Act::NewMenu));
         }
         m.extend([
-            Item::row(g::REFRESH, tr("Refresh"), "F5", Act::Refresh),
-            Item::row(glyph::TERMINAL, tr("Open in Terminal"), "", Act::Terminal),
-            Item::row(g::COPY, tr("Copy the path"), "Ctrl+Shift+C", Act::CopyPath),
-            Item::row(g::MORE, tr("More options"), menu::MORE, Act::More),
-            Item::Line,
+            Item::row(g::COPY, tr("Copy as path"), "Ctrl+Shift+C", Act::CopyPath),
             Item::row(g::INFO, tr("Properties"), "Alt+Enter", Act::Properties),
+            Item::Line,
+            Item::row(glyph::TERMINAL, tr("Open in Terminal"), "", Act::Terminal),
+            Item::Line,
+            Item::row(g::MORE, tr("Show more options"), menu::MORE, Act::More),
         ]);
         self.open_menu(m, at, false);
         self.ask_extras(at);
@@ -2033,16 +2128,19 @@ impl App {
     fn choose(&mut self, n: usize) {
         let Some(m) = &self.menu else { return };
         let act = m.spots.get(n).map(|s| s.1.clone());
+        if m.leads_on(n) {
+            if act == Some(Act::More) && self.no_extras {
+                return self.windows_menu();
+            }
+            return self.lead_on(n);
+        }
         let at = dnd::pointer();
-        let chosen = act.clone();
         self.close_menu();
         if let Some(a) = act {
             self.act(a, Some(at));
         }
         // Nobody is choosing any more, so whoever waits for it can go.
-        if !matches!(&self.menu, Some(m) if m.spots.iter().any(|s| matches!(s.1, Act::Extra(_) | Act::Extras(_)))) && !matches!(chosen, Some(Act::More)) {
-            self.extras = None;
-        }
+        self.extras = None;
     }
 
     // ---- Typing
@@ -2237,15 +2335,15 @@ impl App {
                 }
                 self.typing();
             }
-            Ev::Move(w, x, y) => self.moves(w, x, y),
+            Ev::Move(_, x, y) => self.moves(x, y),
             Ev::Leave(_) => {
                 if self.grab == Grab::None && self.hover != Hover::None {
                     self.hover = Hover::None;
                     self.dirty = true;
                 }
             }
-            Ev::Press(w, b, x, y) => self.press(w, b, x, y),
-            Ev::Release(w, b, x, y) => self.release(w, b, x, y),
+            Ev::Press(_, b, x, y) => self.press(b, x, y),
+            Ev::Release(_, b, x, y) => self.release(b, x, y),
             Ev::Lost => {
                 if matches!(self.grab, Grab::Band(..) | Grab::Bar(_) | Grab::Text | Grab::Tab(_) | Grab::Edge(..) | Grab::Size) && !win::captured() {
                     self.let_go();
@@ -2253,6 +2351,16 @@ impl App {
             }
             Ev::Wheel(_, turn, x, y) => {
                 let d = turn.delta;
+                if let Some((level, _)) = self.menu_under(x, y) {
+                    let (motion, k) = (self.motion, self.k);
+                    if self.menu_at(level).is_some_and(|m| m.scroll(-d as f32 * 0.9 * k, motion) == Ok(true)) {
+                        // What was open next to a row has lost it.
+                        self.close_above(level);
+                        self.moves(x, y);
+                        self.dirty = true;
+                    }
+                    return;
+                }
                 self.dismiss_menu();
                 if win::held(VK_CONTROL) && self.in_gallery() {
                     return self.act(Act::Bigger(d > 0), None);
@@ -2386,9 +2494,20 @@ impl App {
     fn key(&mut self, k: VIRTUAL_KEY) {
         let (ctrl, shift, alt) = (win::held(VK_CONTROL), win::held(VK_SHIFT), win::held(VK_MENU));
         if let Some(m) = &mut self.menu {
+            let deep = self.under.len();
+            let on = m.at.filter(|n| m.leads_on(*n));
             let step = match k {
                 VK_UP => (0, -1),
                 VK_DOWN | VK_TAB => (0, 1),
+                VK_LEFT | VK_ESCAPE if deep > 0 => return self.close_above(deep - 1),
+                VK_RIGHT | VK_RETURN | VK_SPACE if on.is_some() => {
+                    self.choose(on.unwrap_or_default());
+                    // Whoever uses the keys goes on with them.
+                    if let Some(m) = self.menu.as_mut().filter(|_| self.under.len() > deep) {
+                        let _ = m.point(Some(0), self.motion).and_then(|_| m.paint(&self.pal));
+                    }
+                    return;
+                }
                 VK_LEFT => (-1, 0),
                 VK_RIGHT => (1, 0),
                 VK_RETURN | VK_SPACE => {
@@ -2401,7 +2520,7 @@ impl App {
                 _ => return,
             };
             let to = m.step(step.0, step.1);
-            let _ = m.point(Some(to), self.motion).and_then(|_| m.paint(&self.pal));
+            let _ = m.point(Some(to), self.motion).and_then(|_| m.reveal(to, self.motion)).and_then(|_| m.paint(&self.pal));
             self.dirty = true;
             return;
         }
@@ -2592,11 +2711,23 @@ impl App {
         self.dirty = true;
     }
 
-    fn moves(&mut self, w: isize, x: i32, y: i32) {
-        if let Some(m) = &mut self.menu {
-            let at = m.under(x, y).filter(|_| w == m.win);
-            if m.point(at, self.motion) == Ok(true) {
-                let _ = m.paint(&self.pal);
+    fn moves(&mut self, x: i32, y: i32) {
+        if self.menu.is_some() {
+            self.rests = (x, y);
+            let here = self.menu_under(x, y);
+            let (motion, pal) = (self.motion, self.pal);
+            let mut news = false;
+            for (level, m) in self.under.iter_mut().chain(&mut self.menu).enumerate() {
+                // Where the pointer is not, the row whose menu is open stays marked.
+                let at = here.filter(|h| h.0 == level).and_then(|h| h.1).or(m.leads);
+                if m.point(at, motion) == Ok(true) {
+                    let _ = m.paint(&pal);
+                    news |= here.is_some_and(|h| h.0 == level);
+                }
+            }
+            // On the way to a menu the pointer may pass other rows, so nothing opens or closes at once.
+            if news {
+                self.after(Tick::Nest, 220);
             }
             return;
         }
@@ -2692,9 +2823,9 @@ impl App {
         self.grab = Grab::None;
         self.dirty = true;
     }
-    fn press(&mut self, w: isize, b: Button, x: i32, y: i32) {
-        if let Some(m) = &self.menu {
-            if m.win == w && m.under(x, y).is_some() {
+    fn press(&mut self, b: Button, x: i32, y: i32) {
+        if self.menu.is_some() {
+            if self.menu_under(x, y).is_some() {
                 return;
             }
             // The press that closes a menu does nothing else, except to open another one.
@@ -2745,7 +2876,7 @@ impl App {
                 (Button::Left, Act::Size) => {
                     self.grab = Grab::Size;
                     win::capture(Some(self.win));
-                    return self.moves(w, x, y);
+                    return self.moves(x, y);
                 }
                 (Button::Left, Act::Edge(by)) if self.twice(x, y, None) => self.fit(Some(by)),
                 (Button::Left, Act::Edge(by)) => {
@@ -2765,7 +2896,7 @@ impl App {
             let by = if uy >= bar.y && uy <= bar.bottom() { uy - bar.y } else { bar.h / 2.0 };
             self.grab = Grab::Bar(by);
             win::capture(Some(self.win));
-            return self.moves(w, x, y);
+            return self.moves(x, y);
         }
         let item = match hit {
             Hover::Item(i) => Some(i),
@@ -2807,9 +2938,14 @@ impl App {
         self.clicked = if yes { (Instant::now() - Duration::from_secs(9), x, y, None) } else { (Instant::now(), x, y, on) };
         yes
     }
-    fn release(&mut self, w: isize, b: Button, x: i32, y: i32) {
-        if let Some(m) = &self.menu {
-            if let Some(n) = m.under(x, y).filter(|_| m.win == w) {
+    fn release(&mut self, b: Button, x: i32, y: i32) {
+        if self.menu.is_some() {
+            if let Some((level, Some(n))) = self.menu_under(x, y) {
+                // Its menu is open already.
+                if self.menu_at(level).is_some_and(|m| m.leads == Some(n)) {
+                    return;
+                }
+                self.close_above(level);
                 self.choose(n);
             }
             return;
@@ -2843,7 +2979,11 @@ impl App {
                             ];
                             if let Place::Folder(f) = p {
                                 let on = self.places.home.iter().any(|h| files::same(&h.0, f));
-                                m.push(if on { Item::row(g::UNPIN, tr("Unpin"), "", Act::Pin(f.clone(), false)) } else { Item::row(g::PIN, tr("Pin to the side"), "", Act::Pin(f.clone(), true)) });
+                                m.push(if on {
+                                    Item::row(g::UNPIN, tr("Unpin from Quick access"), "", Act::Pin(f.clone(), false))
+                                } else {
+                                    Item::row(g::PIN, tr("Pin to Quick access"), "", Act::Pin(f.clone(), true))
+                                });
                                 if folder::mapped(f) {
                                     m.push(Item::row(g::CLOSE, tr("Disconnect"), "", Act::UnmapOne(f.clone())));
                                 }

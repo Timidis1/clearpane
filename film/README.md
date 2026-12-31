@@ -1,7 +1,7 @@
 # The film
 
 Half a minute about Smooth, and a short silent loop for the top of a page. Everything you see is drawn by code:
-the program paints its own views (`smooth --render layers`), and `src/stage.py` puts them on glass.
+the program paints its own views (`clearpane --render layers`), and `src/stage.py` puts them on glass.
 
 ## Building it
 
@@ -20,8 +20,17 @@ python film/src/still.py a.png 960 2 1.0 b4.2 b17        # single frames; b4.2 i
 python film/src/proxy.py a.mp4 1280 6 b16 b28 film/audio/master.wav
 ```
 
+The loop at the top of my readme is a film of its own and needs neither the music nor ffmpeg:
+
+```sh
+cargo build --release
+python film/src/clearpane.py docs/images/banner.webp
+python film/src/clearpane.py a.png 2 5 9 12.6            # single moments, in seconds
+```
+
 ## Where things are
 
+- `src/clearpane.py`: the loop in the readme of Smooth Clearpane, with its scenes.
 - `src/film.py`: the shots, from the first to the last. Times are beats of the music, 129 to the minute.
 - `src/stage.py`: the camera, the glass, the words, light and exposure. Movement uses the springs of `crates/motion`.
 - `src/silk.glsl`: the wallpapers.

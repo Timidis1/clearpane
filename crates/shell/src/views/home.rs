@@ -3,6 +3,7 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::color::Color;
 use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -262,6 +263,7 @@ pub fn player(ui: &mut Ui) {
             ui.picture(&IconRef::App(t.app.clone()), cover.center(72.0, 72.0));
         }
     }
+    words(ui, cover);
     let a = a.inset(6.0, 0.0);
     let row = |y: f32, h: f32| rect(a.x, a.y + y, a.w, h);
 
@@ -303,6 +305,27 @@ pub fn player(ui: &mut Ui) {
     song_volume(ui, row(136.0, 24.0));
 }
 
+/// What is being sung, on the lower part of the cover, so that the player is as large as without it.
+fn words(ui: &mut Ui, cover: Rect) {
+    const HIGH: f32 = 44.0;
+    let st = ui.st;
+    let Some(lines) = st.lyrics.as_ref().filter(|l| !l.is_empty()) else { return };
+    if cover.h < 120.0 {
+        return;
+    }
+    let dark = |a: f32| Color::BLACK.alpha(a);
+    ui.p.fill_gradient(cover, 18.0, &[(0.0, dark(0.0)), (0.5, dark(0.0)), (0.78, dark(0.62)), (1.0, dark(0.82))], false);
+    let line = st.line().map(|i| lines[i].text.as_str()).filter(|l| !l.is_empty()).unwrap_or("♪");
+    // The same place for every line, or they would not glide.
+    let r = rect(cover.x + 14.0, cover.bottom() - HIGH - 12.0, cover.w - 28.0, HIGH);
+    let high = |size: f32| ui.p.shared().measure(line, size, 600, Some(r.w)).1;
+    let size = [16.0, 14.5, 13.0].into_iter().find(|s| high(*s) <= HIGH).unwrap_or(12.0);
+    let mut style = Ui::style(size, 600, Color::WHITE, smooth_compose::painter::Align::Center);
+    // One line alone stands in the middle.
+    style.wrap = ui.p.measure(line, size, 600) > r.w;
+    ui.out.verse = Some((r, line.into(), style));
+}
+
 /// How loud the song is, without the rest of the computer. Always in the same place.
 fn song_volume(ui: &mut Ui, mut r: Rect) {
     let c = ui.c;
@@ -332,7 +355,7 @@ fn ends(st: &State, t: &smooth_platform::media::Track) -> [String; 2] {
     ends
 }
 /// Where the song is, and a way to somewhere else in it.
-fn position(ui: &mut Ui, line: Rect, t: &smooth_platform::media::Track, color: smooth_core::color::Color) {
+fn position(ui: &mut Ui, line: Rect, t: &smooth_platform::media::Track, color: Color) {
     let v = (t.now() / t.duration) as f32;
     let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
     ui.p.fill(bar, 2.0, ui.c.track);
