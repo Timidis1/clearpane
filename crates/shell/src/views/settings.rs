@@ -14,6 +14,8 @@ use smooth_core::stash::Stash;
 use smooth_core::tasks::Aside;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
+use smooth_platform::knobs::Knob;
+use smooth_platform::notify::Leave;
 use std::rc::Rc;
 
 const ROW_PAD: f32 = 16.0;
@@ -157,7 +159,29 @@ impl List<'_, '_, '_> {
     }
     /// A choice among many, which unfold below it.
     fn select(&mut self, title: &str, sub: &str, label: &str, menu: Menu) {
-        let key = format!("{menu:?}");
+        let items = |ui: &Ui| super::menu::choices(ui.st, ui.ctx, &menu);
+        self.among(title, sub, label, format!("{menu:?}"), items);
+    }
+    /// A line of the clock, by the hour.
+    fn hour(&mut self, title: &str, now: u16, f: fn(&mut Config, u16)) {
+        let st = self.ui.st;
+        let mut all: Vec<u16> = (0..24).map(|h| h * 60).chain([now]).collect();
+        all.sort_unstable();
+        all.dedup();
+        let items = |_: &Ui| all.iter().map(|&m| (st.clock(m as i64), m == now, Act::Set(Rc::new(move |c| f(c, m))))).collect();
+        self.among(title, "", &st.clock(now as i64), format!("hour {title}"), items);
+    }
+    /// A line that opens what belongs to it. Says whether it is open.
+    fn opens(&mut self, title: &str, sub: &str, key: &str) -> bool {
+        let open = self.ui.st.desk.open.contains(key);
+        if let Some(r) = self.card(title, sub, 20.0) {
+            let (q, c) = (r.inset(ROW_PAD, 0.0), self.ui.c);
+            self.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(q.right() - 18.0, q.y, 18.0, q.h), 11.0, c.dim);
+            self.ui.spot(r, title, ROW_RADIUS, Act::Desk(Do::Unfold(key.into()))).detail = sub.into();
+        }
+        open && self.find.is_none()
+    }
+    fn among(&mut self, title: &str, sub: &str, label: &str, key: String, items: impl Fn(&Ui) -> Vec<(String, bool, Act)>) {
         let open = self.ui.st.desk.open.contains(&key);
         let w = (self.ui.p.measure(label, 13.0, 400).ceil() + 30.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
         let looked = self.find.is_some() && !self.wanted(title, sub);
@@ -168,7 +192,7 @@ impl List<'_, '_, '_> {
             self.ui.spot(r, title, ROW_RADIUS, Act::Desk(Do::Unfold(key))).detail = label.into();
         }
         if open && !looked {
-            let items = super::menu::choices(self.ui.st, self.ui.ctx, &menu);
+            let items = items(self.ui);
             let r = self.a.cut_top(chips(self.ui, None, self.a.x, self.a.y, self.a.w, title, &items));
             if !self.dry {
                 chips(self.ui, Some(()), r.x, r.y, r.w, title, &items);
@@ -462,6 +486,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Alerts => &[
             "alerts.do_not_disturb",
+            "alerts.quiet_hours",
+            "alerts.quiet_from",
+            "alerts.quiet_to",
             "alerts.quiet_shared",
             "alerts.in_pill",
             "alerts.songs",
@@ -1155,9 +1182,24 @@ fn alerts(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Notifications"));
-    l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-    l.toggle(tr("Quiet while the screen is shared"), tr("Or recorded, or shown the same by a projector"), cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
     l.toggle(tr("Show notifications"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+    let knob = |l: &mut List, k: Knob, name: &str| {
+        let on = l.ui.st.desk.facts.knobs.contains(&k);
+        l.switch(name, "", on, Act::Desk(Do::Knob(k, !on)));
+    };
+    knob(l, Knob::Sounds, tr("Allow notifications to play sounds"));
+    knob(l, Knob::Locked, tr("Show notifications on the lock screen"));
+    knob(l, Knob::LockedCalls, tr("Show reminders and incoming VoIP calls on the lock screen"));
+    l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
+    l.section(tr("Turn on do not disturb automatically"));
+    l.toggle(tr("During these times"), "", cfg.alerts.quiet_hours, |c| c.alerts.quiet_hours ^= true);
+    if cfg.alerts.quiet_hours {
+        l.hour(tr("Starts at"), cfg.alerts.quiet_from, |c, m| c.alerts.quiet_from = m);
+        l.hour(tr("Ends at"), cfg.alerts.quiet_to, |c, m| c.alerts.quiet_to = m);
+    }
+    l.toggle(tr("Quiet while the screen is shared"), tr("Or recorded, or shown the same by a projector"), cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
+    talkers(l);
+    l.section(tr("How they look"));
     l.toggle(tr("Show new songs"), "", cfg.alerts.songs, |c| c.alerts.songs ^= true);
     l.select(tr("Where they pop up"), tr("Or drag one to where you want it"), corner_name(cfg.alerts.place), Menu::Corner);
     // Without the pill they are all there is.
@@ -1172,24 +1214,6 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
     l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
-    if cfg.alerts.in_pill && !cfg.alerts.windows_too {
-        l.section(tr("Turn Windows banners back on for"));
-        l.note(tr("Windows shows these in place of the pill. Apps are listed once they have sent a notification."));
-        let mut apps: Vec<_> = st.senders.iter().chain(cfg.alerts.by_windows.iter().filter(|x| !st.senders.contains(x))).map(|id| (st.app_name(id), id)).collect();
-        apps.sort_by_key(|(name, id)| (name.to_lowercase(), *id));
-        for (name, id) in apps {
-            let (on, k) = (cfg.alerts.by_windows.contains(id), id.clone());
-            let flip = move |c: &mut Config| {
-                let v = &mut c.alerts.by_windows;
-                if v.contains(&k) {
-                    v.retain(|x| *x != k);
-                } else {
-                    v.push(k.clone());
-                }
-            };
-            l.switch(&name, "", on, Act::Set(Rc::new(flip)));
-        }
-    }
     l.section("T3 Code");
     l.pick(
         tr("Agents"),
@@ -1226,6 +1250,53 @@ fn alerts(l: &mut List) {
     }
     if cfg.alerts.in_pill {
         l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
+    }
+    l.section(tr("Additional settings"));
+    knob(l, Knob::Welcome, tr("Show the Windows welcome experience after updates"));
+    knob(l, Knob::Suggestions, tr("Suggest ways to get the most out of Windows and finish setting up this device"));
+    knob(l, Knob::Tips, tr("Get tips and suggestions when using Windows"));
+}
+/// Everybody who sends notifications, and what each may do.
+fn talkers(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg.alerts;
+    if st.desk.talkers.is_empty() {
+        return;
+    }
+    l.section(tr("Notifications from apps and other senders"));
+    for t in &st.desk.talkers {
+        let [all, banner, listed, locked, sound] = t.leave;
+        let what = |w: Leave, on: bool| Act::Desk(Do::Lets(t.aumid.clone(), w, on));
+        let says = if !all { tr("Off").to_string() } else { [(banner, tr("Banners")), (sound, tr("Sound"))].iter().filter(|x| x.0).map(|x| x.1).collect::<Vec<_>>().join(", ") };
+        if !l.opens(&t.name, &says, &format!("talker {}", t.aumid)) {
+            continue;
+        }
+        let whole = l.a;
+        l.a = rect(whole.x + 24.0, whole.y, whole.w - 24.0, whole.h);
+        l.switch(tr("Notifications"), "", all, what(Leave::All, !all));
+        if all {
+            l.switch(tr("Show notification banners"), "", banner, what(Leave::Banner, !banner));
+            l.switch(tr("Show notifications in notification center"), "", listed, what(Leave::Listed, !listed));
+            l.switch(tr("Hide content when notifications are on lock screen"), "", !locked, what(Leave::Locked, !locked));
+            l.switch(tr("Play a sound when a notification arrives"), "", sound, what(Leave::Sound, !sound));
+            let flip = |list: fn(&mut Config) -> &mut Vec<String>| {
+                let k = t.aumid.clone();
+                Act::Set(Rc::new(move |c| {
+                    let v = list(c);
+                    match v.iter().position(|x| *x == k) {
+                        Some(i) => drop(v.remove(i)),
+                        None => v.push(k.clone()),
+                    }
+                }))
+            };
+            l.switch(tr("High priority"), tr("Also shows during do not disturb"), cfg.priority.contains(&t.aumid), flip(|c| &mut c.alerts.priority));
+            if cfg.in_pill && !cfg.windows_too {
+                l.switch(tr("Banner from Windows"), tr("In place of the one from Clearpane"), cfg.by_windows.contains(&t.aumid), flip(|c| &mut c.alerts.by_windows));
+            }
+        }
+        let used = l.a.y - whole.y;
+        l.a = whole;
+        l.a.cut_top(used);
     }
 }
 
@@ -1619,6 +1690,7 @@ mod tests {
             "weather.town",
             "feeds.github",
             "feeds.calendars",
+            "alerts.priority",
             "ai.sources",
             "ai.accounts",
         ];

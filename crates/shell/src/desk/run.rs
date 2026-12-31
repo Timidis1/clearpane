@@ -715,6 +715,7 @@ impl App {
                 }
             }
             News::Zones(v) => st.desk.zones = v,
+            News::Talkers(v) => st.desk.talkers = v,
             News::Savers(v) => st.desk.savers = v,
             News::Places(countries, formats) => (st.desk.countries, st.desk.formats) = (countries, formats),
             News::Cameras(v) => st.desk.cameras = v,
@@ -1028,6 +1029,7 @@ impl App {
             Topic::Themes | Topic::Colors | Topic::Personal | Topic::Access => self.look_at_colours(),
             Topic::Lock if self.st.desk.savers.is_empty() => self.ask(|| News::Savers(region::savers())),
             Topic::Region if self.st.desk.countries.is_empty() => self.ask(|| News::Places(region::countries(), region::formats())),
+            Topic::Alerts => self.ask(|| News::Talkers(smooth_platform::notify::talkers())),
             Topic::Cameras => self.ask(|| News::Cameras(cameras::cameras())),
             Topic::Updates if self.st.desk.updates.is_none() => self.look_for_updates(false),
             Topic::Storage => {
@@ -2255,6 +2257,13 @@ impl App {
                     f.knobs.remove(&k);
                 }
                 self.change(move || k.set(on));
+            }
+            Do::Lets(id, what, on) => {
+                let at = smooth_platform::notify::Leave::ALL.iter().position(|l| *l == what);
+                if let (Some(t), Some(at)) = (self.st.desk.talkers.iter_mut().find(|t| t.aumid == id), at) {
+                    t.leave[at] = on;
+                }
+                self.change(move || what.set(&id, on));
             }
             Do::Night(on) => {
                 if let Some(n) = &mut f.night {

@@ -1,7 +1,7 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
 use crate::ask::Audience;
-use crate::icons::FACE;
+use crate::icons::{FACE, SCENE};
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
@@ -3124,7 +3124,7 @@ impl App {
                     self.st.tab = Tab::Stash;
                 }
                 self.st.day = self.st.today();
-                self.st.unfolded = None;
+                (self.st.unfolded, self.st.grown) = (None, None);
                 self.st.now = util::local_now();
             }
             What::Quick(q) => {
@@ -3419,8 +3419,14 @@ impl App {
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
-                self.st.notes = v;
+                // Some may only pop up, and wait nowhere.
+                let (listed, rest): (Vec<_>, Vec<_>) = v.into_iter().partition(|n| notify::Leave::Listed.allows(&n.aumid));
+                let passing: Vec<_> = rest.into_iter().filter(|n| new.contains(&n.id)).collect();
+                self.st.notes = listed;
                 self.st.meet_senders();
+                if self.st.grown.is_some_and(|id| self.st.note(id).is_none()) {
+                    self.st.grown = None;
+                }
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3431,7 +3437,9 @@ impl App {
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
-                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.mutes(n)).cloned().collect();
+                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(SCENE).is_none_or(|p| notes.iter().any(|n| n.more.picture.as_deref() == Some(p))));
+                let fresh = self.st.notes.iter().chain(&passing).filter(|n| new.contains(&n.id) && !self.st.mutes(n));
+                let fresh: Vec<_> = fresh.filter(|n| notify::Leave::All.allows(&n.aumid) && notify::Leave::Banner.allows(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     // Windows shows it, with buttons that ours does not have.
                     if n.asks && wins::NO_BANNERS.load(Relaxed) {
@@ -3456,7 +3464,8 @@ impl App {
         self.st.cfg.alerts.quiet_shared && os::privacy::shared()
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
+        let alerts = &self.st.cfg.alerts;
+        alerts.do_not_disturb || alerts.rests((self.st.now.rem_euclid(86_400) / 60) as u16) || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -3494,7 +3503,8 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.alerts.in_pill && !self.quiet() {
+        let first = !n.aumid.is_empty() && self.st.cfg.alerts.priority.contains(&n.aumid) && !self.shared();
+        if self.st.cfg.alerts.in_pill && (first || !self.quiet()) {
             // Windows shows it already. A balloon has no number, and Windows may have no banner for it.
             if n.id != 0 && wins::NO_BANNERS.load(Relaxed) && self.st.cfg.alerts.by_windows.contains(&n.aumid) {
                 return;
@@ -3542,7 +3552,20 @@ impl App {
         if alerts.flashing && !told && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id) {
             let app = self.st.app_name(id);
             let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
+            self.toast(notify::Note {
+                id: 0,
+                app: app.clone(),
+                aumid: id.into(),
+                title: app,
+                body,
+                at: util::now(),
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                more: Default::default(),
+            });
             for t in self.st.cards.iter_mut().filter_map(Popup::toast).filter(|t| t.note.id == 0 && t.note.aumid == id) {
                 t.to = To::Flash;
             }
@@ -3608,6 +3631,7 @@ impl App {
             source: None,
             tray: None,
             asks: false,
+            more: Default::default(),
         };
         let mut t = Toast { note: n, to: To::Sender };
         dress(&mut t);
@@ -3737,7 +3761,7 @@ impl App {
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false, more: Default::default() });
                 }
             }
         }

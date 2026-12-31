@@ -311,6 +311,8 @@ pub enum Field {
     Proxy,
     /// A message for somebody else on this computer.
     Note,
+    /// An answer to a notification.
+    Reply,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -474,6 +476,14 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    /// Show all of a notification, or only its first lines again.
+    NoteGrow(u32),
+    /// Show all of one that popped up, where there is room for it.
+    NoteMore(u32),
+    /// One of the buttons it came with.
+    NotePress(u32, usize),
+    /// Windows shows nothing more from that app.
+    TurnOff(String),
     /// A click on something that popped up, and its cross.
     Card(u16),
     CardDismiss(u16),
@@ -933,6 +943,8 @@ pub struct State {
     pub drag: Option<Drag>,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
+    /// The notification that shows all it has.
+    pub grown: Option<u32>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -1166,6 +1178,7 @@ impl State {
             cards: Stack::default(),
             drag: None,
             unfolded: None,
+            grown: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -1406,6 +1419,10 @@ impl State {
                 self.names.insert(id.clone(), Some(os::apps::sender_name(id)).filter(|n| !n.is_empty()).unwrap_or_else(|| os::util::file_stem(id)));
             }
         }
+    }
+    /// What the sender of this one is called in the list.
+    pub fn group_of(&self, id: u32) -> Option<String> {
+        self.note(id).map(|n| format!("{}\n{}\n{}", self.sender(n), n.app, n.source.as_deref().unwrap_or("")))
     }
     /// The list of notifications: the newest of each sender with the others behind it. With one sender there is nothing
     /// to keep apart.
@@ -1939,6 +1956,7 @@ pub mod tests {
             click: None,
             source: None,
             asks: false,
+            more: Default::default(),
             tray: None,
         };
         let balloon = note(0, "Mail", "there", 100);
@@ -1995,6 +2013,7 @@ pub mod tests {
             source: None,
             tray: None,
             asks: false,
+            more: Default::default(),
         };
         assert_eq!((st.sender(&note("web.snapchat.com")), st.app_name(&from("web.snapchat.com"))), ("Snap!App".into(), "Snapchat".into()));
         assert_eq!((st.sender(&note("www.example.com")), st.app_name(&from("www.example.com"))), ("MSEdge".into(), "example.com".into()));
@@ -2101,8 +2120,20 @@ pub mod tests {
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note =
-            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = |id| os::notify::Note {
+            id,
+            app: String::new(),
+            aumid: String::new(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            more: Default::default(),
+        };
         st.notes.push(note(1));
         st.cards.push(Popup::Note(Toast { note: note(2), to: To::Sender }), Duration::ZERO, Instant::now(), |_| false);
         assert_eq!(st.note(1), Some(&note(1)));
@@ -2134,7 +2165,20 @@ pub mod tests {
     #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = os::notify::Note {
+            id: 1,
+            app: "a".into(),
+            aumid: String::new(),
+            title: "b".into(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            more: Default::default(),
+        };
         st.cards.push(Popup::Note(Toast { note, to: To::Sender }), Duration::from_secs(60), Instant::now(), |_| false);
         assert!(st.pill(1) == Pill::Toast && !st.cards_on(1));
         st.cfg.alerts.place = Corner::TopRight;

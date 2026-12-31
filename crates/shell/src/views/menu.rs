@@ -365,7 +365,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             rows
         }
         Menu::Sender(id, flash) => {
-            let mut v = vec![i(if st.cfg.alerts.muted.contains(id) { g::CHECK } else { g::MUTE }, &tr("Keep {} quiet").replace("{}", &st.app_name(id)), Act::Hush(id.clone(), false))];
+            let off = tr("Turn off all notifications for {}").replace("{}", &st.app_name(id));
+            let mut v = vec![i(g::SETTINGS, tr("Go to notification settings"), Act::Open(What::Settings(Page::Alerts))), i(g::BELL, &off, Act::TurnOff(id.clone())), None];
+            v.push(i(if st.cfg.alerts.muted.contains(id) { g::CHECK } else { g::MUTE }, &tr("Keep {} quiet").replace("{}", &st.app_name(id)), Act::Hush(id.clone(), false)));
             if *flash {
                 v.push(i(g::HIDE, tr("Ignore when it flashes"), Act::Hush(id.clone(), true)));
             }

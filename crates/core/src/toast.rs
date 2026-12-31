@@ -106,6 +106,85 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
+/// What there is to do about it beside a click, and what else there is to see.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct More {
+    pub buttons: Vec<Button>,
+    /// Its fields, and what is in them before anybody writes.
+    pub inputs: Vec<(String, String)>,
+    /// What stands in the one to write in while it is empty. Nothing if there is none.
+    pub hint: Option<String>,
+    pub picture: Option<String>,
+}
+impl More {
+    pub fn is_empty(&self) -> bool {
+        self.buttons.is_empty() && self.picture.is_none()
+    }
+    /// The one that sends what was written.
+    pub fn sends(&self) -> Option<usize> {
+        self.hint.as_ref()?;
+        self.buttons.iter().position(|b| b.sends).or_else(|| self.buttons.iter().position(|b| matches!(b.press, Press::Tell(_))))
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Button {
+    pub label: String,
+    pub press: Press,
+    /// It belongs to the field.
+    pub sends: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Press {
+    Open(String),
+    /// The program gets these words back.
+    Tell(String),
+    /// It only goes away.
+    Dismiss,
+}
+/// Every tag of that name, with what it says about itself.
+fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let mut rest = xml;
+    std::iter::from_fn(move || loop {
+        rest = &rest[rest.find('<')? + 1..];
+        let Some(tag) = rest.strip_prefix(name).filter(|t| t.starts_with(char::is_whitespace)) else { continue };
+        let end = end_of_tag(tag)?;
+        rest = &tag[end..];
+        return Some(&tag[..end]);
+    })
+}
+pub fn more(xml: &str, values: &[(String, String)]) -> More {
+    let is = |tag: &str, name: &str, v: &str| attr(tag, name).is_some_and(|a| a.eq_ignore_ascii_case(v));
+    let picture = tags(xml, "image").filter(|t| !is(t, "placement", "appLogoOverride")).find_map(|t| file(&attr(t, "src")?));
+    // Whatever looks like a button in the words of a message is written with other signs there.
+    let actions = xml.find("<actions").map_or("", |i| &xml[i..]);
+    let mut inputs = vec![];
+    let mut field = None;
+    for t in tags(actions, "input") {
+        let Some(id) = attr(t, "id") else { continue };
+        if is(t, "type", "text") && field.is_none() {
+            field = Some((id.clone(), attr(t, "placeHolderContent").unwrap_or_default()));
+            // The one to write in comes first.
+            inputs.insert(0, (id, attr(t, "defaultInput").unwrap_or_default()));
+        } else {
+            inputs.push((id, attr(t, "defaultInput").unwrap_or_default()));
+        }
+    }
+    let buttons = tags(actions, "action").filter(|t| attr(t, "placement").is_none()).filter_map(|t| {
+        let (label, words) = (attr(t, "content")?, attr(t, "arguments").unwrap_or_default());
+        let label = value(label.trim(), values).unwrap_or(label.trim()).to_string();
+        let press = match attr(t, "activationType").unwrap_or_default().to_ascii_lowercase().as_str() {
+            "protocol" => is_link(&words).then_some(Press::Open(words))?,
+            "system" => (words == "dismiss").then_some(Press::Dismiss)?,
+            _ => Press::Tell(words),
+        };
+        let sends = field.as_ref().is_some_and(|f| attr(t, "hint-inputId").as_ref() == Some(&f.0));
+        let label = if label.is_empty() && press == Press::Dismiss { "Dismiss".into() } else { label };
+        (!label.is_empty()).then_some(Button { label, press, sends })
+    });
+    let buttons = buttons.take(5).collect();
+    More { buttons, inputs, hint: field.map(|f| f.1), picture }
+}
+
 /// Whether it waits for an answer, as a call, an alarm and a reminder do. That takes its buttons.
 pub fn asks(xml: &str) -> bool {
     head(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "reminder", "incomingCall"].iter().any(|a| s.eq_ignore_ascii_case(a)))
@@ -295,6 +374,16 @@ pub fn same_site(app: &str, from: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn buttons_and_fields_are_found() {
+        let xml = r#"<toast launch="a"><visual><binding template="ToastGeneric"><text>&lt;action content="no"/&gt;</text><image placement="appLogoOverride" src="C:\a.png"/><image src="file:///C:/b%20c.jpg"/></binding></visual><actions><input id="when" type="selection" defaultInput="5"><selection id="5" content="5 min"/></input><input id="words" type="text" placeHolderContent="Write back"/><action content="Send" arguments="reply&amp;x=1" hint-inputId="words"/><action content="Site" activationType="protocol" arguments="https://a.b/"/><action content="Later" activationType="system" arguments="snooze"/><action content="" activationType="system" arguments="dismiss"/><action content="Mute" arguments="m" placement="contextMenu"/></actions></toast>"#;
+        let m = more(xml, &[]);
+        let b: Vec<_> = m.buttons.iter().map(|b| (b.label.as_str(), &b.press, b.sends)).collect();
+        assert_eq!(b, [("Send", &Press::Tell("reply&x=1".into()), true), ("Site", &Press::Open("https://a.b/".into()), false), ("Dismiss", &Press::Dismiss, false)]);
+        assert_eq!((m.picture.as_deref(), m.hint.as_deref(), m.sends()), (Some(r"C:\b c.jpg"), Some("Write back"), Some(0)));
+        assert_eq!(m.inputs, [("words".into(), String::new()), ("when".into(), "5".into())]);
+        assert!(more("<toast><visual/></toast>", &[]).is_empty() && more("", &[]).sends().is_none() && more("<toast><actions><action content=", &[]).is_empty());
+    }
     #[test]
     fn a_site_finds_its_app() {
         let edge = "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!";

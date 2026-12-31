@@ -12,6 +12,7 @@ Add a language
 Add a printer
 Add a team
 Add an app
+Additional settings
 Adjust the level by itself
 Administrator
 Advanced options
@@ -23,7 +24,9 @@ All files
 All folders
 All permissions
 Allow apps to use this
+Allow notifications to play sounds
 Also on battery
+Also shows during do not disturb
 Always on top
 Always on while you play; games may run a little slower
 Analyze wait chain
@@ -42,6 +45,8 @@ Auto arrange icons
 Available
 Back 10 seconds
 Backup
+Banner from Windows
+Banners
 Base speed
 Below normal
 Bigger pictures
@@ -137,6 +142,7 @@ Drag the parts of it on the bar to put them in another order.
 Drag without holding the button: hold it briefly first
 Driver
 Driver date
+During these times
 Edit in Paint
 Email
 Email and accounts
@@ -187,10 +193,12 @@ Games come before background apps
 Gaming
 Get me up to date
 Get the latest updates as soon as they are available
+Get tips and suggestions when using Windows
 Getting ready…
 Gigantic
 Go on without encryption?
 Go on without its extra details?
+Go to notification settings
 Go to services
 Goes back by itself in {} s
 Graphics
@@ -201,17 +209,21 @@ Handles
 Hardware reserved
 Hardware-accelerated GPU scheduling
 Hidden files
+Hide content when notifications are on lock screen
 Hide pointer while typing
 High
 High contrast
 High performance
+High priority
 How often
+How they look
 Hue
 Huge
 Identify
 If Discord does not allow the connection, your channel is read from its window instead.
 In a bubble above the island
 In place of the channel
+In place of the one from Clearpane
 In the middle of the screen
 In the order they were opened, not the last one used first
 In the pill
@@ -329,6 +341,7 @@ Not plugged in
 Not responding
 Nothing else is heard then
 Nothing to clean up
+Notifications from apps and other senders
 Off or unplugged
 On for {}
 On now
@@ -378,6 +391,7 @@ Phone calls
 Picture on the lock screen
 Pin to Quick access
 Pinch to zoom
+Play a sound when a notification arrives
 Play the startup sound
 Pointer precision
 Pointer size
@@ -432,6 +446,7 @@ Replace File Explorer
 Replace the Task Manager
 Replace the Windows settings
 Replace the file popups
+Reply
 Reset this PC
 Resolution
 Resource Monitor
@@ -492,7 +507,12 @@ Show it on title bars and borders
 Show more options
 Show my voice channel
 Show new songs
+Show notification banners
 Show notifications
+Show notifications in notification center
+Show notifications on the lock screen
+Show reminders and incoming VoIP calls on the lock screen
+Show the Windows welcome experience after updates
 Show the name
 Show the pointer with Ctrl
 Show the same on all
@@ -529,6 +549,7 @@ Stopped
 Storage Sense
 Stream
 Subwoofer
+Suggest ways to get the most out of Windows and finish setting up this device
 Suggest words while typing
 Suspended
 Swap
@@ -594,8 +615,9 @@ Top right
 Track
 Transparent windows
 Troubleshooting
-Turn Windows banners back on for
 Turn off Windows banners
+Turn off all notifications for {}
+Turn on do not disturb automatically
 Turned off
 Turned on
 Type
@@ -651,7 +673,6 @@ Windows is up to date
 Windows needs these files. Without them it may not start.
 Windows of other apps get glass title bars and borders
 Windows removes files you no longer need
-Windows shows these in place of the pill. Apps are listed once they have sent a notification.
 Without subfolders
 Write
 Yes

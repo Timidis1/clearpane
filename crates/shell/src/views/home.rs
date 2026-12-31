@@ -8,6 +8,7 @@ use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::notify::Note;
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -108,7 +109,10 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
 /// another one is chosen. What was copied is always a lot, and has a window of its own.
 fn needs(st: &State) -> f32 {
-    tabs(st).into_iter().map(|t| if t == Tab::Stash { 0.0 } else { rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 } }).fold(0.0, f32::max)
+    tabs(st)
+        .into_iter()
+        .map(|t| if t == Tab::Stash { 0.0 } else { rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 } + if t == Tab::Notes && st.grown.is_some() { 120.0 } else { 0.0 } })
+        .fold(0.0, f32::max)
 }
 /// Whether the whole month leaves no room for the lists.
 pub fn crowded_out(st: &State, ctx: Ctx) -> bool {
@@ -201,7 +205,8 @@ pub fn draw(ui: &mut Ui) {
             }
         } else {
             let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            let total = if on == Tab::Notes { st.note_rows().iter().map(|r| note_height(ui, r, list.w)).sum() } else { rows as f32 * row_height(on) };
+            ui.out.body = Some((list, total + extra));
         }
     }
     if st.cfg.home.calendar {
@@ -563,6 +568,45 @@ fn timer(ui: &mut Ui, r: Rect) {
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
 }
 
+/// How tall the parts of a notification are when it shows all it has: its words, its picture, its field and its buttons.
+struct Grown {
+    words: f32,
+    picture: f32,
+    field: f32,
+    buttons: f32,
+}
+impl Grown {
+    fn of(ui: &Ui, n: &Note, w: f32) -> Grown {
+        let words = if n.body.is_empty() { 16.0 } else { ui.p.shared().measure(&n.body, 12.0, 400, Some(w)).1.ceil() };
+        let picture = n.more.picture.as_ref().map_or(0.0, |p| ui.st.icon(&scene(p)).map_or(0.0, |b| (w * b.h as f32 / b.w as f32).min(150.0).round() + 8.0));
+        let sends = n.more.sends();
+        let others = n.more.buttons.len() - sends.is_some() as usize;
+        Grown { words, picture, field: if sends.is_some() { 42.0 } else { 0.0 }, buttons: others.div_ceil(3) as f32 * 38.0 }
+    }
+    fn height(&self) -> f32 {
+        (25.0 + self.words + self.picture + self.field + self.buttons + 10.0).max(62.0)
+    }
+}
+fn scene(path: &str) -> String {
+    format!("{}{path}", crate::icons::SCENE)
+}
+/// What is left for the words of a notification beside its picture and its cross.
+fn wordy(w: f32, row: &NoteRow) -> f32 {
+    w - 8.0 - 34.0 - 10.0 - 30.0 - if row.group.is_some() { 60.0 } else { 0.0 }
+}
+/// Whether there is more of it than the list shows.
+fn has_more(ui: &Ui, n: &Note, w: f32) -> bool {
+    !n.more.is_empty() || ui.p.shared().measure(&n.body.replace('\n', " "), 12.0, 400, Some(w)).1 > 34.0
+}
+fn note_height(ui: &Ui, row: &NoteRow, w: f32) -> f32 {
+    let n = &ui.st.notes[row.i];
+    if ui.st.grown == Some(n.id) {
+        Grown::of(ui, n, wordy(w, row)).height()
+    } else {
+        row_height(Tab::Notes)
+    }
+}
+
 fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
@@ -662,18 +706,34 @@ pub fn body(ui: &mut Ui) {
         Tab::Notes => {
             let rows = st.note_rows();
             if let Some(first) = rows.iter().position(|r| r.open) {
+                let tall = |v: &[NoteRow]| v.iter().map(|r| note_height(ui, r, a.w)).sum::<f32>();
                 let n = rows.iter().filter(|r| r.open).count();
-                ui.plate(rect(a.x, a.y + first as f32 * h + 1.0, a.w, n as f32 * h - 2.0), 12.0, c.card);
+                ui.plate(rect(a.x, a.y + tall(&rows[..first]) + 1.0, a.w, tall(&rows[first..first + n]) - 2.0), 12.0, c.card);
             }
             for row in rows {
                 let n = &st.notes[row.i];
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let room = wordy(a.w, &row);
+                let grown = (st.grown == Some(n.id)).then(|| Grown::of(ui, n, room));
+                let tall = note_height(ui, &row, a.w);
+                let mut r = a.cut_top(tall);
+                let hit = rect(r.x, r.y + 1.0, r.w, tall - 2.0);
+                if grown.is_some() && !row.open {
+                    ui.plate(hit, 12.0, c.card);
+                }
                 ui.spot(hit, &pair(n.whole_sender(), format!("{}. {}", n.title, n.body)), 12.0, Act::NoteOpen(n.id)).alt = super::note::about(st, n, false).unwrap_or(Act::None);
                 r.cut_left(8.0);
-                ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
+                let left = r.cut_left(34.0);
+                ui.sender(n, rect(left.x, left.y, left.w, h).center(32.0, 32.0));
                 r.cut_left(10.0);
-                let close = r.cut_right(30.0).center(28.0, 28.0);
+                let side = r.cut_right(30.0);
+                let more = grown.is_some() || has_more(ui, n, room);
+                let close = if more { rect(side.x + 1.0, side.y + 4.0, 28.0, 28.0) } else { side.center(28.0, 28.0) };
+                if more {
+                    let (glyph, label) = if grown.is_some() { (g::UP, tr("Collapse")) } else { (g::DOWN, tr("Expand")) };
+                    let b = rect(side.x + 1.0, side.y + 31.0, 28.0, 28.0);
+                    ui.p.icon(glyph, b, 10.0, c.dim);
+                    ui.spot(b, label, 14.0, Act::NoteGrow(n.id)).tip = Some(label.into());
+                }
                 if row.open || row.behind.is_empty() {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
                 } else {
@@ -681,8 +741,14 @@ pub fn body(ui: &mut Ui) {
                 }
                 ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
                 ui.headline(&n.title, n.source.as_deref(), rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0);
-                let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                let mut words = rect(r.x, r.y + 25.0, r.w, 32.0);
+                let body = if n.body.is_empty() {
+                    n.app.clone()
+                } else if grown.is_some() {
+                    n.body.clone()
+                } else {
+                    n.body.replace('\n', " ")
+                };
+                let mut words = rect(r.x, r.y + 25.0, r.w, grown.as_ref().map_or(32.0, |g| g.words + 1.0));
                 if let Some(from) = row.group {
                     let b = words.cut_right(60.0);
                     let b = rect(b.x + 4.0, b.y + 3.0, 54.0, 24.0);
@@ -693,6 +759,33 @@ pub fn body(ui: &mut Ui) {
                     ui.spot(b, label, 12.0, Act::Unfold(from)).detail = n.app.clone();
                 }
                 ui.p.text(&body, words, smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                let Some(size) = grown else { continue };
+                let mut rest = rect(r.x, words.bottom(), room, r.bottom() - words.bottom());
+                if let Some(b) = n.more.picture.as_ref().filter(|_| size.picture > 0.0).and_then(|p| st.icon(&scene(p))) {
+                    let q = rest.cut_top(size.picture);
+                    let high = q.h - 8.0;
+                    let wide = (high * b.w as f32 / b.h as f32).min(q.w);
+                    ui.p.image(&b, rect(q.x, q.y + 8.0, wide, high), 10.0, 1.0);
+                }
+                let sends = n.more.sends();
+                if let Some(k) = sends {
+                    let mut q = rest.cut_top(size.field);
+                    q.cut_top(8.0);
+                    let label = &n.more.buttons[k].label;
+                    let w = (ui.p.measure(label, 13.0, 600).ceil() + 26.0).min(q.w * 0.4);
+                    ui.button(q.cut_right(w), None, label, Kind::Primary, Act::NotePress(n.id, k));
+                    q.cut_right(6.0);
+                    let hint = n.more.hint.as_deref().filter(|h| !h.is_empty()).unwrap_or(tr("Reply"));
+                    ui.field(q, Field::Reply, hint, None, 13.0);
+                }
+                let others: Vec<_> = n.more.buttons.iter().enumerate().filter(|b| Some(b.0) != sends).collect();
+                for line in others.chunks(3) {
+                    let mut q = rest.cut_top(38.0);
+                    q.cut_top(8.0);
+                    for (b, (k, of)) in q.columns(line.len(), 6.0).into_iter().zip(line) {
+                        ui.button(b, None, &of.label, Kind::Normal, Act::NotePress(n.id, *k));
+                    }
+                }
             }
         }
     }
@@ -840,7 +933,20 @@ mod tests {
 
     fn notes(n: u32) -> Vec<Note> {
         (1..=n)
-            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
+            .map(|id| Note {
+                id,
+                app: "Mail".into(),
+                aumid: String::new(),
+                title: "Hi".into(),
+                body: String::new(),
+                at: 0,
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                more: Default::default(),
+            })
             .collect()
     }
 
@@ -857,6 +963,26 @@ mod tests {
         let (list, total) = out.body.unwrap();
         assert!(clear(&out).unwrap().y >= list.bottom());
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
+    }
+    #[test]
+    fn one_that_shows_all_it_has_can_be_answered() {
+        use smooth_core::toast::{Button, More, Press};
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.tab = Tab::Notes;
+        st.notes = notes(2);
+        let press = |st: &State| easel.draw(st, ctx, (420.0, 400.0), body).spots.iter().filter(|s| matches!(s.act, Act::NotePress(..) | Act::Field(Field::Reply))).count();
+        let total = |st: &State| easel.draw(st, ctx, size(st, ctx), draw).body.unwrap().1;
+        let few = total(&st);
+        let button = |label: &str, sends| Button { label: label.into(), press: Press::Dismiss, sends };
+        st.notes[0].more = More { buttons: vec![button("Send", true), button("Read", false)], hint: Some(String::new()), ..More::default() };
+        assert_eq!((press(&st), total(&st)), (0, few), "only when it is asked for");
+        st.grown = Some(1);
+        assert_eq!(press(&st), 3);
+        assert!(total(&st) > few + 40.0);
+        st.notes[1].body = "Many words ".repeat(40);
+        let grow = |st: &State| easel.draw(st, ctx, (420.0, 400.0), body).spots.iter().filter(|s| matches!(s.act, Act::NoteGrow(_))).count();
+        assert_eq!(grow(&st), 2, "a long one opens as well");
     }
     #[test]
     fn older_ones_of_a_sender_wait_behind_the_newest() {

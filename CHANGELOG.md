@@ -15,6 +15,9 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - New pages that used to open the settings of Windows: *Mouse*, *Cameras*, *Graphics*, *Recovery*, *Language and region* and the *Advanced options*
   of Windows Update. The lock screen page has the screen saver, VPN connections are on the network page, contrast themes under *Accessibility*, and
   the list of what apps may use is longer.
+- Notifications have their buttons, and messages can be answered right there. Long ones and those with a picture unfold in the list.
+- The notifications page has what the one of Windows has: do not disturb at set times, and for each app banners, sound, the lock screen and
+  high priority.
 
 ## 0.7.1
 

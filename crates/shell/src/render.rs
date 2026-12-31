@@ -312,7 +312,7 @@ fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Todo;
             What::Home
         }
-        "notes" | "notes-many" | "notes-open" => {
+        "notes" | "notes-many" | "notes-open" | "notes-reply" => {
             st.tab = Tab::Notes;
             if name != "notes" {
                 let first = st.notes[0].clone();
@@ -323,6 +323,13 @@ fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {
                     at: first.at - 900 * id as i64,
                     ..first.clone()
                 }));
+            }
+            if name == "notes-reply" {
+                let n = &mut st.notes[0];
+                n.body = "Are we still on for tomorrow? I can bring the prints. The small room is taken until ten, so we could meet at the station first and walk over together.".into();
+                n.more = answers();
+                st.grown = Some(n.id);
+                (st.field, st.unfolded) = (Some(Field::Reply), None);
             }
             if name == "notes-open" {
                 st.unfolded = st.note_rows()[0].group.clone();
@@ -477,11 +484,12 @@ fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.thumbs.insert(401, ids.iter().filter_map(ready).collect());
             What::Windows("MSEdge".into())
         }
-        "card" | "card-song" | "card-join" => {
+        "card" | "card-reply" | "card-song" | "card-join" => {
             st.cfg.alerts.place = smooth_core::config::Corner::TopRight;
             let note = st.notes[0].clone();
             let news = match name {
                 "card" => Popup::Note(Toast { note, to: To::Sender }),
+                "card-reply" => Popup::Note(Toast { note: os::notify::Note { more: answers(), ..note }, to: To::Sender }),
                 "card-song" => Popup::Song,
                 _ => mara(),
             };
@@ -1385,6 +1393,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         click: None,
         source: None,
         asks: false,
+        more: Default::default(),
         tray: None,
     };
     st.notes = vec![
@@ -1481,4 +1490,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         ..Default::default()
     };
     st
+}
+/// What a messenger puts below its messages.
+fn answers() -> smooth_core::toast::More {
+    use smooth_core::toast::{Button, More, Press};
+    let button = |label: &str, sends| Button { label: label.into(), press: Press::Tell(label.into()), sends };
+    More { buttons: vec![button("Send", true), button("Mark as read", false), button("Mute", false)], inputs: vec![("words".into(), String::new())], hint: Some("Write back".into()), picture: None }
 }

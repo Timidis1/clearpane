@@ -594,6 +594,9 @@ pub(super) fn demo(st: &mut State) {
     f.cards = vec![(super::system32("notepad.exe"), 0), (super::system32("mspaint.exe"), 2)];
     let now = crate::views::bar::utc(st);
     let d = &mut st.desk;
+    let talker = |id: &str, name: &str, leave| smooth_platform::notify::Talker { aumid: id.into(), name: name.into(), leave };
+    d.talkers = vec![talker("MSEdge", "Microsoft Edge", [true; 5]), talker("Notes_x", "Notes", [true, true, true, true, false]), talker("Mail_x", "Mail", [false; 5])];
+    d.open.insert("talker MSEdge".into());
     d.savers = two(&[("Bubbles.scr", "Bubbles"), ("Mystify.scr", "Mystify"), ("Ribbons.scr", "Ribbons")]);
     d.countries = two(&[("DE", "Germany"), ("PL", "Poland")]);
     d.formats = two(&[("en-US", "English (United States)"), ("pl-PL", "Polish (Poland)")]);

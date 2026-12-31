@@ -392,6 +392,8 @@ pub enum Do {
     Knob(Knob, bool),
     Night(bool),
     NightPlan(Night),
+    /// What an app may do with its notifications.
+    Lets(String, smooth_platform::notify::Leave, bool),
     /// What apps may use, for all of them or only one.
     Right(Right, Option<String>, bool),
     /// In days.
@@ -522,6 +524,7 @@ pub enum Local {
 pub enum News {
     Load(Box<win_tasks::Load>, Vec<Group>, HashMap<u32, String>),
     Names(Vec<(String, String)>),
+    Talkers(Vec<smooth_platform::notify::Talker>),
     Machine(Box<Machine>),
     /// Whose process each is, and who is signed in.
     Owners(HashMap<u32, String>, Vec<Seat>),
@@ -626,6 +629,8 @@ pub struct Desk {
     pub busy: Option<Busy>,
     pub zones: Vec<(String, String)>,
     pub savers: Vec<(String, String)>,
+    /// Whoever ever sent a notification.
+    pub talkers: Vec<smooth_platform::notify::Talker>,
     pub countries: Vec<(String, String)>,
     pub formats: Vec<(String, String)>,
     pub cameras: Vec<Camera>,

@@ -1129,6 +1129,12 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
+    /// The same every day from one time to another, in minutes since midnight.
+    pub quiet_hours: bool,
+    pub quiet_from: u16,
+    pub quiet_to: u16,
+    /// Apps that are heard even then.
+    pub priority: Vec<String>,
     /// Quiet while others can see the screen.
     pub quiet_shared: bool,
     /// New ones show by themselves.
@@ -1453,6 +1459,11 @@ impl Alerts {
             Maker::OpenCode => self.opencode,
         }
     }
+    /// Whether that minute of the day is one of the quiet ones.
+    pub fn rests(&self, minute: u16) -> bool {
+        let (from, to) = (self.quiet_from, self.quiet_to);
+        self.quiet_hours && if from <= to { (from..to).contains(&minute) } else { minute >= from || minute < to }
+    }
     pub fn any_agents(&self) -> bool {
         Maker::ALL.iter().any(|m| self.of(*m) != Agents::Off)
     }
@@ -1461,6 +1472,10 @@ impl Default for Alerts {
     fn default() -> Self {
         Self {
             do_not_disturb: false,
+            quiet_hours: false,
+            quiet_from: 23 * 60,
+            quiet_to: 7 * 60,
+            priority: vec![],
             quiet_shared: true,
             in_pill: true,
             songs: true,
@@ -1692,6 +1707,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quiet_hours_go_past_midnight() {
+        let mut a = Alerts { quiet_hours: true, ..Alerts::default() };
+        assert!(a.rests(23 * 60) && a.rests(0) && a.rests(7 * 60 - 1) && !a.rests(7 * 60) && !a.rests(12 * 60));
+        (a.quiet_from, a.quiet_to) = (9 * 60, 17 * 60);
+        assert!(a.rests(9 * 60) && !a.rests(17 * 60) && !a.rests(0));
+        a.quiet_hours = false;
+        assert!(!a.rests(10 * 60));
+    }
     #[test]
     fn the_pill_opens_with_the_last_list_until_told_otherwise() {
         let mut c = Config::parse("[home]\nstash = false");

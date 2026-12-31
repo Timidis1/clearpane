@@ -15,7 +15,7 @@ use smooth_core::removal::Remove;
 use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::toast::Click;
+use smooth_core::toast::{Click, Press};
 use smooth_core::{quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -83,6 +83,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Hush(..)
+            | Act::TurnOff(_)
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
@@ -494,6 +495,31 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteGrow(id) => self.grow((self.st.grown != Some(id)).then_some(id)),
+            Act::NoteMore(id) => {
+                self.st.untell(|t| t.note.id == id);
+                self.open(What::Home, Some(at.monitor), None);
+                self.st.tab = Tab::Notes;
+                self.st.unfolded = self.st.group_of(id);
+                self.grow(Some(id));
+            }
+            Act::NotePress(id, n) => self.push(id, n, at),
+            Act::TurnOff(id) => {
+                let from = self.st.notes.iter().chain(self.st.toasts().map(|t| &t.note)).filter(|n| self.st.sender(n) == id).map(|n| n.aumid.clone());
+                let mut all: Vec<_> = from.chain([id.clone()]).filter(|a| !a.is_empty()).collect();
+                all.sort_unstable();
+                all.dedup();
+                let gone = self.st.cards.iter().filter(|c| c.of.note().is_some_and(|t| self.st.sender(&t.note) == id)).map(|c| c.key).collect::<Vec<_>>();
+                for key in gone {
+                    self.st.cards.take(key, Instant::now());
+                }
+                util::thread("sender", move || {
+                    for a in all {
+                        notify::Leave::All.set(&a, false);
+                    }
+                });
+                self.dirty |= topic::NOTES;
+            }
             Act::Card(key) => match self.put_away(key) {
                 // After a while of focus: to the break that has begun, and to what came in the meantime.
                 Some(Popup::Note(Toast { to: To::Timer(true), .. })) => self.open(What::Home, Some(at.monitor), None),
@@ -985,6 +1011,46 @@ impl App {
             _ => {}
         }
     }
+    /// Show all of one notification, ready for an answer if it takes one.
+    fn grow(&mut self, id: Option<u32>) {
+        self.st.grown = id;
+        self.st.drafts.remove(&Field::Reply);
+        let answers = id.and_then(|id| self.st.note(id)).is_some_and(|n| n.more.sends().is_some());
+        if answers || self.st.field == Some(Field::Reply) {
+            self.set_field(answers.then_some(Field::Reply));
+        }
+        self.dirty |= topic::NOTES | topic::VIEW;
+    }
+    /// A button of a notification. Its program gets to hear what was written, too.
+    fn push(&mut self, id: u32, n: usize, at: At) {
+        let Some(note) = self.st.note(id).cloned() else { return };
+        let Some(b) = note.more.buttons.get(n).cloned() else { return };
+        let written = self.st.draft(Field::Reply).trim().to_string();
+        if self.st.grown == Some(id) {
+            if b.sends && written.is_empty() {
+                return self.set_field(Some(Field::Reply));
+            }
+            self.grow(None);
+        }
+        self.dismiss(id);
+        match b.press {
+            Press::Dismiss => {}
+            Press::Open(link) => self.act(Act::Url(link), at),
+            Press::Tell(words) => {
+                let mut inputs = note.more.inputs.clone();
+                if let (Some(_), Some(first)) = (&note.more.hint, inputs.first_mut()) {
+                    first.1 = written;
+                }
+                let (from, link) = (self.st.sender(&note), self.link.clone());
+                self.expect();
+                util::thread("press", move || {
+                    if !notify::pressed(&note.aumid, &words, &inputs) {
+                        link.send(crate::jobs::Msg::Unheard(from));
+                    }
+                });
+            }
+        }
+    }
     /// Take away something that popped up.
     fn put_away(&mut self, key: u16) -> Option<Popup> {
         let n = self.st.cards.take(key, Instant::now())?;
@@ -1117,6 +1183,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Desk | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note => {}
+            Field::Reply => {
+                let to = self.st.grown.and_then(|id| Some((id, self.st.note(id)?.more.sends()?)));
+                if let Some((id, n)) = to.filter(|_| !text.is_empty()) {
+                    self.push(id, n, self.keyboard());
+                }
+            }
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
