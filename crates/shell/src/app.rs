@@ -178,6 +178,8 @@ pub fn night(c: &Config) -> bool {
 const PAINT_AGAIN: u32 = 8;
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+/// A PC that wakes up looks for a new version if the last look was so many seconds ago.
+const LOOK_AGAIN: i64 = 12 * 60 * 60;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How long the pill of an upright bar lies there for what has just begun.
@@ -340,6 +342,8 @@ pub struct App {
     pub edge: Option<(isize, Slot)>,
     /// The window that is shown whole while pointing at its preview, or 0 for the desktop.
     pub peeked: Option<isize>,
+    /// Whose icon has hopped already, and on which screen.
+    leapt: std::collections::HashSet<(isize, String)>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
@@ -565,6 +569,7 @@ impl App {
             edge: None,
             dropping: false,
             peeked: None,
+            leapt: Default::default(),
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
@@ -1400,6 +1405,10 @@ impl App {
                 self.sports.whole = Instant::now() + Duration::from_secs(8);
                 self.cancel(Tick::Sports);
                 let _ = self.to.net.send(net::Cmd::Refresh);
+                // A PC that is only ever put to sleep is turned on this way, and would never hear of a new version.
+                if self.st.update.looked.is_none_or(|t| util::local_now() - t >= LOOK_AGAIN) {
+                    self.later(Tick::Update, 40_000);
+                }
                 self.device_came(3000);
                 self.power();
                 self.refresh_power();
@@ -1858,7 +1867,7 @@ impl App {
                 if self.banner.shown(Instant::now()) {
                     wins::let_banner();
                 }
-                self.later(Tick::Banner, 2500);
+                self.later(Tick::Banner, smooth_core::banner::WAIT.as_millis() as u64);
             }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
@@ -2858,8 +2867,6 @@ impl App {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
-            // As the taskbar of Windows does, until somebody has looked.
-            let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
@@ -2871,7 +2878,7 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: called || panel == Some(false) && !shot || panel.is_none() && menu,
+                used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.st.cards_on(id) && !hush || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, video),
             });
@@ -2883,6 +2890,33 @@ impl App {
             if pointed {
                 self.after(Tick::Look, 400);
             }
+            self.leap(n, away, full);
+        }
+    }
+    /// Let the icons of the apps that want something hop out of a hidden bar, each once until somebody has looked.
+    fn leap(&mut self, n: usize, away: bool, full: bool) {
+        let id = self.screens[n].m.id;
+        let all = self.st.alerting(id);
+        self.leapt.retain(|(m, a)| *m != id || all.contains(a));
+        let hidden = away && self.screens[n].side != Side::Here;
+        // Later is still soon enough for these.
+        if hidden && (full || self.quiet() || !self.st.cfg.bar.on_alert) {
+            return;
+        }
+        for a in all {
+            if self.leapt.contains(&(id, a.clone())) {
+                continue;
+            }
+            if hidden {
+                // Without its picture there is nothing to show yet.
+                let Some(b) = self.st.app_icon(&a) else { continue };
+                // Every window may have an icon of its own.
+                let own = |w: &&isize| self.st.owner.get(*w) == Some(&a);
+                let w = self.st.attention.iter().find(own).or_else(|| self.st.owner.keys().find(own)).copied().unwrap_or(0);
+                let key = self.st.icon_of(&a, w);
+                let _ = self.screens[n].leap(&self.st, self.motion, &key, &b);
+            }
+            self.leapt.insert((id, a));
         }
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
@@ -3863,7 +3897,8 @@ impl App {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        // That is the only time it looks by itself: whoever turns the PC on hears about a new version, and is left alone after that.
+        // That, and waking up from a long sleep, is the only time it looks by itself: whoever turns the PC on hears about a new
+        // version, and is left alone after that.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well. If something still uses it, there are more tries.
         self.after(Tick::Clean, 25_000);

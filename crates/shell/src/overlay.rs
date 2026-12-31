@@ -287,6 +287,8 @@ pub struct Overlay {
     fading_drags: Vec<(ContainerVisual, Instant)>,
     /// Only one screenshot can own the pill. Fading clipboard drags are independent.
     shot_flight: Option<ContainerVisual>,
+    /// Icons that hop out from behind the edge, and when to remove them.
+    leaping: Vec<(ContainerVisual, Instant)>,
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
@@ -383,6 +385,7 @@ impl Overlay {
             leaving: vec![],
             fading_drags: vec![],
             shot_flight: None,
+            leaping: vec![],
             held: None,
             region: vec![],
             side: if covered { Side::Gone } else { Side::Here },
@@ -1411,6 +1414,10 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
+        if side == Side::Here {
+            // They are all to be seen now.
+            self.leaping.iter_mut().for_each(|l| l.1 = Instant::now());
+        }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
@@ -1482,6 +1489,38 @@ impl Overlay {
         }
         let r = self.edge.place(self.whole_screen(), Seat { at: at * self.scale, ..Default::default() });
         let _ = self.touch.at(r.x, r.y, time);
+    }
+    /// The icon of an app that wants something hops out where it has its place, while the bar stays hidden.
+    pub fn leap(&mut self, st: &State, motion: Motion, key: &str, b: &Bitmap) -> Result<()> {
+        const HOPS: i32 = 3;
+        const GAP: f32 = 12.0;
+        let (edge, size) = (self.edge, st.cfg.bar.icon_size);
+        let all = edge.turn((self.ctx.w, self.ctx.h)).0;
+        let apps = self.surface(Slot::Bar(Island::Apps));
+        let own = apps.and_then(|s| Some(s.page.out.sprites.iter().find(|p| p.key == key)?.r.offset(s.rect.x, s.rect.y)));
+        let mut at = own.map_or(all / 2.0, |r| self.seat(r).middle()) - size / 2.0;
+        // The pill may be out by itself, with the message this is about.
+        if let Some(p) = self.surface(Slot::Bar(Island::Pill)).filter(|_| self.side == Side::Pill).map(|s| self.seat(s.rect)) {
+            if at < p.end() + GAP && at + size + GAP > p.at {
+                at = if at + size / 2.0 < p.middle() { p.at - GAP - size } else { p.end() + GAP };
+            }
+        }
+        // Far enough out for its shadow not to be seen.
+        let off = -size - 24.0;
+        let from = px(edge.place((self.ctx.w, self.ctx.h), Seat { at, len: size, off, deep: size }), self.scale);
+        let by = edge.inward((st.cfg.bar.distance + 6.0 - off) * self.scale);
+        let still = motion.reduced || motion.hop().is_zero() || !st.cfg.bar.hop;
+        let time = if still { Duration::from_millis(2600) } else { motion.hop().mul_f32(1.7) * HOPS as u32 };
+        let v = smooth_compose::play::leap(&self.gfx, b, self.scale, from, by, if still { 0 } else { HOPS }, time)?;
+        // Behind the pill, should that come out over it.
+        self.bars.Children()?.InsertAtBottom(&v)?;
+        let end = Instant::now() + time;
+        self.leaping.push((v, end));
+        if self.side == Side::Gone && (self.out || self.hide_at.is_some()) {
+            self.wake();
+            self.hide_at = Some(end);
+        }
+        Ok(())
     }
     /// An island rises to meet the pointer.
     pub fn lift(&self, i: Island, up: bool, motion: Motion) {
@@ -1574,6 +1613,9 @@ impl Overlay {
     fn fit(&mut self, now: Instant) -> Option<Instant> {
         let open = [&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
             || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_)))
+            // They may lie in any corner, or be dragged there.
+            || !self.cards.is_empty()
+            || self.bubble.is_some()
             || !self.leaving.is_empty()
             || !self.fading_drags.is_empty()
             || self.shot_flight.is_some()
@@ -1644,6 +1686,17 @@ impl Overlay {
             now < *t
         });
         soon(self.fading_drags.iter().map(|f| f.1).min());
+        let bars = &self.bars;
+        self.leaping.retain(|(v, t)| {
+            if now >= *t {
+                let _ = bars.Children().and_then(|c| c.Remove(v));
+            }
+            now < *t
+        });
+        let last = self.leaping.iter().map(|l| l.1).max();
+        soon(self.leaping.iter().map(|l| l.1).min());
+        // Nobody would see the end of it.
+        self.hide_at = self.hide_at.map(|t| last.map_or(t, |l| l.max(t)));
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
             self.out = true;

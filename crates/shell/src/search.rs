@@ -17,7 +17,7 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Network and internet", "Ethernet, proxy, IP address", "ms-settings:network", g::NETWORK),
     ("VPN", "", "ms-settings:network-vpn", g::SHIELD),
     ("Wallpaper", "desktop background", "ms-settings:personalization-background", g::PICTURE),
-    ("Colours", "dark mode, light mode, accent color", "ms-settings:personalization-colors", g::BRUSH),
+    ("Colors", "dark mode, light mode, accent color", "ms-settings:personalization-colors", g::BRUSH),
     ("Lock screen", "", "ms-settings:lockscreen", g::LOCK),
     ("Fonts", "", "ms-settings:fonts", g::TEXT),
     ("Installed apps", "uninstall a program, add or remove programs", "ms-settings:appsfeatures", g::APPS),
@@ -188,7 +188,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
-        ("Colour picker", g::PICKER, Act::ColorPicker),
+        ("Color picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url(smooth_platform::util::system("taskmgr.exe"))),
         ("Run", g::WINDOW, Act::RunDialog),
         ("Show desktop", g::HIDE, Act::ShowDesktop),
@@ -350,7 +350,7 @@ mod tests {
     fn settings_answer_to_what_people_call_them() {
         let st = state();
         for (q, name) in [
-            ("dark mode", "Colours"),
+            ("dark mode", "Colors"),
             ("resolution", "Display"),
             ("add or remove", "Installed apps"),
             ("bitlocker", "Device encryption"),
@@ -361,7 +361,7 @@ mod tests {
             let found: Vec<_> = results(&st, q).into_iter().filter(|h| h.title == name).collect();
             assert!(found.len() == 1 && results(&st, q)[0].title == name, "{q}");
         }
-        assert!(!results(&st, "rkm").iter().any(|h| h.title == "Colours"), "letters here and there are not enough");
+        assert!(!results(&st, "rkm").iter().any(|h| h.title == "Colors"), "letters here and there are not enough");
     }
     #[test]
     fn a_page_is_found_with_windows_in_front() {

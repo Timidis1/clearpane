@@ -197,6 +197,33 @@ pub fn fly(gfx: &Rc<Gfx>, b: &Bitmap, k: f32, from: Rect, to: Rect, radius: f32,
     Ok(v)
 }
 
+/// An icon that hops out from behind the edge of the screen and back, so many times. `from` is where it cannot be seen,
+/// `by` how far it gets. Without hops it comes out once and stays until shortly before `time` is over.
+pub fn leap(gfx: &Rc<Gfx>, b: &Bitmap, k: f32, from: Rect, by: (f32, f32), hops: i32, time: Duration) -> Result<ContainerVisual> {
+    let c = &gfx.compositor;
+    let v = afloat(gfx, from.w, from.h, k, |p| p.image(b, p.area(), 0.0, 1.0))?;
+    v.SetOffset(Vector3 { X: from.x, Y: from.y, Z: 0.0 })?;
+    let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.75 }, Vector2 { X: 0.45, Y: 1.0 })?;
+    let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.8, Y: 0.25 })?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    let (way, start, by) = if by.0 != 0.0 { (h!("Offset.X"), from.x, by.0) } else { (h!("Offset.Y"), from.y, by.1) };
+    a.InsertKeyFrame(0.0, start)?;
+    if hops == 0 {
+        a.InsertKeyFrameWithEasingFunction(0.1, start + by, &rise)?;
+        a.InsertKeyFrame(0.9, start + by)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, start, &fall)?;
+        a.SetDuration(span(time))?;
+    } else {
+        a.InsertKeyFrameWithEasingFunction(0.42, start + by, &rise)?;
+        a.InsertKeyFrameWithEasingFunction(0.84, start, &fall)?;
+        a.InsertKeyFrame(1.0, start)?;
+        a.SetIterationCount(hops)?;
+        a.SetDuration(span(time / hops as u32))?;
+    }
+    v.StartAnimation(way, &a)?;
+    Ok(v)
+}
+
 /// Light that spreads from the point of a click inside a rounded place. Stays for `time`.
 pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: Duration) -> Result<ContainerVisual> {
     let c = &gfx.compositor;

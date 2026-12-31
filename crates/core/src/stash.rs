@@ -137,7 +137,7 @@ impl StashItem {
             t += "\nlink";
         }
         if self.color().is_some() {
-            t += &format!("\ncolor\n{}", tr("Colours"));
+            t += &format!("\ncolor\ncolour\n{}", tr("Colors"));
         }
         plain(&t)
     }
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(s.find("plan", Sort::All), [5, 4]);
         assert_eq!(s.find("plan", Sort::Files), [4]);
         s.push(text("#2f7cf6"), 6, None);
-        assert_eq!(s.find("colour", Sort::All), [6]);
+        assert_eq!((s.find("colour", Sort::All), s.find("color", Sort::All)), (vec![6], vec![6]));
         s.remove(6);
         assert_eq!(s.find("", Sort::Pictures), [4, 3, 2]);
         assert_eq!(s.find("", Sort::Texts), [1, 5]);

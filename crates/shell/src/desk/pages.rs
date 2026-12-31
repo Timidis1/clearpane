@@ -334,7 +334,7 @@ pub(super) fn network(l: &mut List) {
     l.section(tr("Connection"));
     if n.wifi.is_some() || n.bluetooth.is_some() {
         let on = n.wifi != Some(true) && n.bluetooth != Some(true);
-        l.switch(g::OFFLINE, tr("Flight mode"), tr("Wi-Fi and Bluetooth off"), on, set(Do::Flight(!on)));
+        l.switch(g::OFFLINE, tr("Airplane mode"), tr("Wi-Fi and Bluetooth off"), on, set(Do::Flight(!on)));
     }
     if let Some((on, name, word)) = &st.desk.hotspot {
         l.switch(g::WIFI[4], tr("Mobile hotspot"), "", *on, set(Do::Hotspot(!on)));

@@ -149,7 +149,7 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::Focus => (g::FOCUS, tr("Focus")),
         Tile::Theme => (g::BRUSH, tr("Theme")),
         Tile::Screenshot => (g::PICTURE, tr("Screenshot")),
-        Tile::ColourPicker => (g::PICKER, tr("Colour picker")),
+        Tile::ColourPicker => (g::PICKER, tr("Color picker")),
         Tile::NightLight => (g::NIGHT, tr("Night light")),
         Tile::DarkMode => (g::CONTRAST, tr("Dark mode")),
         Tile::Airplane => (g::AIRPLANE, tr("Airplane mode")),

@@ -1810,6 +1810,13 @@ impl State {
         };
         self.blinking.contains_key(&t.id) || t.windows.iter().any(|w| self.attention.contains(w)) || self.agents.iter().flatten().any(|a| a.phase.waits() && here(a))
     }
+    /// The apps on the bar there that do, and those that only have an icon in the notification area.
+    pub fn alerting(&self, monitor: isize) -> Vec<String> {
+        let tasks = self.tasks_on(monitor);
+        let mut v: Vec<String> = tasks.iter().flat_map(|t| if self.folder(t).is_some() { self.parts(t) } else { vec![(*t).clone()] }).filter(|t| self.alert(t)).map(|t| t.id).collect();
+        v.extend(self.blinking.keys().filter(|id| !v.contains(id)).cloned().collect::<Vec<_>>());
+        v
+    }
     /// Does any of those on the bar there, or one that only has an icon in the notification area?
     pub fn alerts(&self, monitor: isize) -> bool {
         !self.blinking.is_empty() || self.tasks_on(monitor).iter().any(|t| self.alert(t))
@@ -2031,8 +2038,10 @@ pub mod tests {
         let folder = st.tasks_on(1).remove(1);
         assert!(st.badge(&folder).is_none() && !st.alert(&folder));
         st.numbers.extend([("b".to_string(), "4".to_string()), ("d".to_string(), "3".to_string()), ("a".to_string(), "9".to_string())]);
+        assert!(st.alerting(1).is_empty());
         st.attention.insert(4);
         assert!(st.badge(&folder) == Some(Badge::Number("7".into())) && st.alert(&folder));
+        assert_eq!(st.alerting(1), ["d"], "the app, not its folder");
         st.numbers.insert("d".into(), "98".into());
         assert!(st.badge(&folder) == Some(Badge::Number("99+".into())));
     }

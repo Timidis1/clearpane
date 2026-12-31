@@ -728,6 +728,33 @@ impl Sheet {
     }
 }
 
+/// Words longer than this may be broken anywhere.
+pub const LONG_WORD: usize = 12;
+/// After these a name may go on in the next line.
+pub fn breaks_after(c: char) -> bool {
+    c.is_whitespace() || "_-.,+()[]".contains(c)
+}
+/// How many lines a name takes in this width, from how wide its letters are. To ask Windows about each name is exact, but
+/// takes seconds when there are tens of thousands.
+pub fn lines_in(name: &str, width: f32, wide: impl Fn(char) -> f32) -> usize {
+    let (mut lines, mut x) = (1, 0.0);
+    for part in name.split_inclusive(breaks_after) {
+        // A space at the end of a line may stick out.
+        let whole: f32 = part.trim_end().chars().map(&wide).sum();
+        if part.chars().count() <= LONG_WORD && x > 0.0 && x + whole > width {
+            (lines, x) = (lines + 1, 0.0);
+        }
+        for c in part.chars() {
+            let w = wide(c);
+            if x > 0.0 && x + w > width && !c.is_whitespace() {
+                (lines, x) = (lines + 1, 0.0);
+            }
+            x += w;
+        }
+    }
+    lines
+}
+
 /// How things in a folder are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -993,6 +1020,17 @@ mod tests {
         assert_eq!(drop_moves(&f(r"C:\a\x.txt"), r"C:\a", true, false), Some(false), "a second one");
         assert_eq!(drop_moves(&f(r"C:\a"), r"C:\a\b", false, false), None);
         assert_eq!(drop_moves(&f(r"C:\a"), r"C:\a", true, false), None);
+    }
+    #[test]
+    fn lines_of_a_name() {
+        let lines = |s: &str, w: f32| lines_in(s, w, |_| 1.0);
+        assert_eq!((lines("", 9.0), lines("letter", 9.0), lines("letter", 6.0)), (1, 1, 1));
+        assert_eq!(lines("one two three", 7.0), 2, "the space does not count");
+        assert_eq!(lines("one two three", 6.0), 3);
+        assert_eq!(lines("a_long-name.txt", 8.0), 2, "after a mark");
+        assert_eq!(lines(&"x".repeat(30), 10.0), 3, "a long word anywhere");
+        assert_eq!(lines(&format!("ab {}", "x".repeat(17)), 10.0), 2, "which begins on the line there is");
+        assert_eq!(lines("abc", 0.5), 3, "and it always ends");
     }
     #[test]
     fn rows_are_as_high_as_their_longest_name() {

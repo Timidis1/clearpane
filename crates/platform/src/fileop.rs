@@ -231,6 +231,10 @@ fn operate(job: &Job, owner: isize, made: &Made) -> Result<()> {
             Job::NewFolder(dir, name) => op.NewItem(&item(dir)?, FILE_ATTRIBUTE_DIRECTORY.0, &HSTRING::from(name), None, None)?,
             _ => return Ok(()),
         }
+        if cfg!(test) {
+            // Tests move real files, and nobody needs to see that pop up.
+            flags |= FOF_SILENT;
+        }
         op.SetOperationFlags(flags)?;
         op.PerformOperations()
     }
@@ -249,7 +253,7 @@ fn unzip(from: &str, to: &str, owner: isize) -> Result<()> {
 fn transfer(v: Result<Vec<IShellItem>>, to: &str, owner: isize) -> Result<()> {
     unsafe {
         let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-        op.SetOperationFlags(FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT)?;
+        op.SetOperationFlags(FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT | if cfg!(test) { FOF_SILENT } else { FILEOPERATION_FLAGS(0) })?;
         if owner != 0 {
             op.SetOwnerWindow(hwnd(owner))?;
         }

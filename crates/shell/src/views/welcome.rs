@@ -74,7 +74,9 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 let pad = 16.0;
                 let q = r.inset(pad, 0.0);
                 ui.text(t, rect(q.x, q.y + 7.0, q.w - 60.0, 20.0), 13.5, 600, c.text);
-                ui.text(s, rect(q.x, q.y + 27.0, q.w - 60.0, 18.0), 12.0, 400, c.dim);
+                // Some languages need more room for that, and it is the first thing anybody reads here.
+                let size = (12.0 * (q.w - 56.0) / ui.p.measure(s, 12.0, 400).max(1.0)).clamp(10.0, 12.0);
+                ui.text(s, rect(q.x, q.y + 27.0, q.w - 54.0, 18.0), size, 400, c.dim);
                 ui.toggle(r, pad, 16.0, on, t, act);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
@@ -83,7 +85,8 @@ pub fn draw(ui: &mut Ui, step: u8) {
     }
 }
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
-    ui.text(title, a.cut_top(36.0), 24.0, 600, ui.c.text);
+    let size = (24.0 * (a.w - 2.0) / ui.p.measure(title, 24.0, 600).max(1.0)).clamp(18.0, 24.0);
+    ui.text(title, a.cut_top(36.0), size, 600, ui.c.text);
     ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
     a.cut_top(18.0);
 }

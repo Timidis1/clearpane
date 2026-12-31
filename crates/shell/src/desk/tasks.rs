@@ -677,18 +677,19 @@ fn setup(ui: Option<&mut Ui>, w: f32, y: f32) -> f32 {
     let r = a.cut_top(LINE);
     row(ui, r, g::PIN, tr("Always on top"));
     ui.toggle(r.inset(-10.0, 2.0), 10.0, 11.0, m.on_top, tr("Always on top"), Act::Desk(Do::OnTop(!m.on_top)));
-    let pick = |ui: &mut Ui, r: Rect, items: Vec<(String, bool, Act)>| {
+    // The choices may have what the name leaves.
+    let pick = |ui: &mut Ui, r: Rect, name: &str, items: Vec<(String, bool, Act)>| {
         let words: f32 = items.iter().map(|i| ui.p.measure(&i.0, 12.5, 600).ceil() + 26.0).sum();
-        let w = words.min(r.w * 0.68);
+        let w = words.min((r.w - ui.p.measure(name, 13.5, 600).ceil() - 55.0).max(r.w * 0.5));
         ui.segments(rect(r.right() - w, r.cy() - 17.0, w, 34.0), &items);
     };
     let r = a.cut_top(LINE);
     row(ui, r, g::SPEED, tr("Update speed"));
     let names = [tr("High"), tr("Normal"), tr("Low"), tr("Paused")];
-    pick(ui, r, PACES.iter().zip(names).map(|(p, n)| (n.to_string(), m.pace == *p, Act::Desk(Do::Pace(*p)))).collect());
+    pick(ui, r, tr("Update speed"), PACES.iter().zip(names).map(|(p, n)| (n.to_string(), m.pace == *p, Act::Desk(Do::Pace(*p)))).collect());
     let r = a.cut_top(LINE);
     row(ui, r, g::HOME, tr("Opens with"));
-    pick(ui, r, Leaf::ALL.iter().enumerate().map(|(n, l)| (l.name().to_string(), m.first == n, Act::Desk(Do::First(n)))).collect());
+    pick(ui, r, tr("Opens with"), Leaf::ALL.iter().enumerate().map(|(n, l)| (l.name().to_string(), m.first == n, Act::Desk(Do::First(n)))).collect());
     0.0
 }
 

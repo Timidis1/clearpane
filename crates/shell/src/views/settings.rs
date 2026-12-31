@@ -654,7 +654,7 @@ fn look(l: &mut List) {
     // What would change nothing is not there, and the reason is.
     let own = st.contrast.is_none();
     if !own {
-        l.note(tr("A contrast theme is switched on in Windows, so its colours are used here too."));
+        l.note(tr("A contrast theme is switched on in Windows, so its colors are used here too."));
     } else {
         l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
         if st.look.transparency {
@@ -669,7 +669,7 @@ fn look(l: &mut List) {
         } else {
             l.note(tr("Transparency effects are switched off in Windows, so the glass is solid."));
         }
-        if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
+        if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is colored"), 230.0) {
             let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
             l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
         }
@@ -686,7 +686,7 @@ fn look(l: &mut List) {
     );
     if own {
         accent(l);
-        l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
+        l.toggle(tr("Color from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
     }
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
@@ -766,14 +766,14 @@ fn bar(l: &mut List) {
     }
     hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
     if cfg.bar.hide == Hide::Never {
-        let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
+        let ends = if cfg.bar.edge.upright() { tr("Maximized windows end beside it") } else { tr("Maximized windows end above it") };
         l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
     }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
-        l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
+        l.toggle(tr("Come out when a program wants you"), tr("Only its icon, with a few small hops"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
     }
     l.section(tr("Layout"));
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
@@ -782,7 +782,7 @@ fn bar(l: &mut List) {
     l.pick(
         tr("Background behind the bar"),
         tr("One strip of glass from side to side"),
-        picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
+        picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximized") => Backing::Filled, tr("Always") => Backing::Always),
     );
     if !cfg.bar.edge.upright() {
         l.pick(tr("In the middle of the screen"), "", picks!(cfg.bar.middle, bar.middle; tr("Whole bar") => Middle::Row, tr("Apps") => Middle::Apps, tr("Pill") => Middle::Pill));
@@ -1500,7 +1500,7 @@ fn discord(l: &mut List) {
             Line::Away => l.button(tr("Discord is not open"), tr("Connects by itself once it is"), tr("Disconnect"), Act::Discord(false)),
             Line::Asking => l.button(tr("Say yes in Discord"), tr("It is asking for your permission"), tr("Cancel"), Act::Discord(false)),
             Line::On => l.button(tr("Connected"), "", tr("Disconnect"), Act::Discord(false)),
-            Line::Unapproved => l.button(tr("Not connected"), tr("Discord has not approved Clearpane yet. Your channel is read from its window instead."), tr("Try again"), Act::Discord(true)),
+            Line::Unapproved => l.button(tr("Not connected"), tr("Not approved by Discord yet. Your channel is read from its window."), tr("Try again"), Act::Discord(true)),
             Line::Failed(e) => l.button(tr("Not connected"), e, tr("Try again"), Act::Discord(true)),
         }
     }
@@ -1572,7 +1572,7 @@ fn about(l: &mut List) {
         }
     }
     l.toggle(tr("Look for new versions"), tr("Asks GitHub when the PC starts; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
-    l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
+    l.note(tr("Free software under the GPL 3.0 license. An independent project, not connected with Microsoft."));
     l.button(smooth_core::ORIGIN, "github.com/fursonek/smooth", tr("Open"), Act::Url("https://github.com/fursonek/smooth".into()));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }

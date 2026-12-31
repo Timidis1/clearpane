@@ -5,6 +5,16 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
+## 0.7.1
+
+- Notifications that are set to a place other than the pill are shown again. They were cut off out of sight.
+- The popup of Windows no longer shows up in place of ours when Windows is slow to pass a message on.
+- The file explorer opens folders with tens of thousands of things at once. It could stand still for many seconds.
+- When an app wants you while the bar is hidden, only its icon hops up from the edge, not the whole bar.
+- A PC that is only ever put to sleep hears of new versions too, when it wakes up.
+- Settings and the quick settings call things by the same names as Windows: Airplane mode, Color, Personalization.
+- Texts that were cut off in some languages: in the welcome, the volume mixer and the settings of the Task Manager.
+
 ## 0.7.0
 
 ### New

@@ -59,6 +59,8 @@ pub enum Cmd {
 /// How long to wait before looking again. Windows could tell when something is written to that folder, but does so many
 /// seconds late or not at all while it keeps the list open, so somebody has to go and see.
 pub(crate) const TURN: Duration = Duration::from_millis(1500);
+/// How long after somebody saw a banner to look more often, and how often. Windows may write it down seconds later.
+const SOON: (Duration, Duration) = (Duration::from_secs(5), Duration::from_millis(200));
 
 /// Windows counts tenths of a microsecond since 1601.
 pub(crate) const SECOND: i64 = 10_000_000;
@@ -201,10 +203,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
         let mut looks = Looks::default();
+        // When something was last said to be coming.
+        let mut told: Option<Instant> = None;
         loop {
             // The change event only works for packaged apps, so see whether something was written. Now and then look
             // anyway: some run out.
-            match rx.recv_timeout(TURN) {
+            let turn = if told.is_some_and(|t| t.elapsed() < SOON.0) { SOON.1 } else { TURN };
+            match rx.recv_timeout(turn) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -218,7 +223,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     }
                     looks.again();
                 }
-                Ok(Cmd::Look) => looks.again(),
+                Ok(Cmd::Look) => {
+                    told = Some(Instant::now());
+                    looks.again();
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Ok(Cmd::Stop) | Err(_) => break,
             }
