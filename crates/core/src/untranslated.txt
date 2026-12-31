@@ -8,6 +8,7 @@ Active time
 Add
 Add a device
 Add a folder
+Add a language
 Add a printer
 Add a team
 Add an app
@@ -30,6 +31,7 @@ Any size
 Any time
 Any type
 App history
+Apps use this one if they can
 Archives
 Artists
 Ascending
@@ -96,6 +98,7 @@ Copying {}
 Copying, moving and deleting get windows from Clearpane
 Cores
 Correct misspelled words
+Country or region
 Create dump file
 Ctrl+Shift+Esc opens the one from Clearpane
 Cut
@@ -143,6 +146,7 @@ Empty the Recycle Bin after
 Empty the Recycle Bin?
 End process tree
 Ends at
+Ends when you move the mouse
 Even
 Every day
 Every month
@@ -176,6 +180,7 @@ Forward
 Front left
 Front right
 Full-range speakers
+Fun facts and tips on the lock screen
 Gallery
 Game Mode
 Games come before background apps
@@ -292,6 +297,7 @@ Move to folder
 Move to the Recycle Bin?
 Move to the left
 Move to the right
+Move to the top
 Moving {}
 Multitasking
 Mute all other sounds
@@ -308,6 +314,7 @@ New tab
 Newer
 Next to the channel
 No
+No cameras found
 No devices found
 No game scheduled
 No groups
@@ -325,6 +332,7 @@ Nothing to clean up
 Off or unplugged
 On for {}
 On now
+On resume, display logon screen
 On the desktop. Hold Shift for the one from Windows
 On-screen keyboard
 One that is there
@@ -379,7 +387,9 @@ Portrait
 Portrait, flipped
 Postponed
 Power saving
+Preferred languages
 Press Shift, Ctrl, Alt and Win one after another
+Preview
 Priority
 Privacy & security
 Processes
@@ -409,6 +419,8 @@ Recommended: {}
 Record recent gameplay
 Redo
 Refresh rate
+Region
+Regional format
 Remember which apps you open
 Remove for good?
 Remove temporary files
@@ -446,6 +458,7 @@ Scale
 Schedule
 Scores, schedules and logos come from ESPN once you follow a team. Its list of teams is loaded when you search for one.
 Screen off after
+Screen saver
 Screenshots and recordings
 Screenshots without a border
 Scroll inactive windows
@@ -468,7 +481,10 @@ Several screens
 Share
 Shared memory
 Short
+Short date
 Short or repeated presses do not count
+Short time
+Show
 Show # before rankings
 Show desktop icons
 Show it on Start and the taskbar
@@ -529,6 +545,7 @@ Tags
 Take it from the wallpaper
 Take this filter off
 Takes effect after a restart
+Takes effect after you sign in again
 Takes effect when the app starts again
 Tap to click
 Tasks
@@ -608,6 +625,7 @@ Videos
 View
 Virtualization
 Voice access
+Wait
 Warmth
 Ways to sign in
 Websites may see your languages
@@ -627,6 +645,7 @@ Wi-Fi and Bluetooth switches
 Win+I opens the window from Clearpane
 Windows Update does not answer
 Windows cannot run without {}
+Windows display language
 Windows does not allow that name
 Windows is up to date
 Windows needs these files. Without them it may not start.

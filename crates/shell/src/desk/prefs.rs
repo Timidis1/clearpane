@@ -48,6 +48,8 @@ pub(super) fn topic(t: Topic) -> (char, &'static str) {
         Topic::About => (g::INFO, tr("About")),
         Topic::Graphics => (g::CPU, tr("Graphics")),
         Topic::Mouse => (super::glyph::MOUSE, tr("Mouse")),
+        Topic::Cameras => (g::CAMERA, tr("Cameras")),
+        Topic::Region => (g::GLOBE, tr("Language and region")),
         Topic::Options => (g::SETTINGS, tr("Advanced options")),
 
         Topic::Paper => (g::PICTURE, tr("Background")),
@@ -87,7 +89,8 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
         Topic::Clips => vec![(g::PASTE, tr("Clipboard"), "ms-settings:clipboard")],
         Topic::Updates => vec![(g::SHIELD, tr("Windows Security"), "windowsdefender:")],
         Topic::Storage => vec![(g::DELETE, tr("Disk Cleanup"), "run:cleanmgr.exe"), (g::SPEED, tr("Optimize drives"), "run:dfrgui.exe")],
-        Topic::Bluetooth => vec![(g::CAMERA, tr("Cameras"), "ms-settings:camera")],
+        Topic::Cameras => vec![(g::CAMERA, tr("Cameras"), "ms-settings:camera")],
+        Topic::Region => vec![(g::GLOBE, tr("Language and region"), "ms-settings:regionlanguage")],
         Topic::Internet => vec![(g::SHIELD, tr("VPN"), "ms-settings:network-vpn"), (g::ETHERNET, tr("Network adapters"), "run:control.exe ncpa.cpl")],
         Topic::Sound => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot"), (g::SPEAKER, tr("Sound devices"), "run:control.exe mmsys.cpl")],
         Topic::Apps => vec![(g::CHECK, tr("Default apps"), "ms-settings:defaultapps"), (g::ADD, tr("Optional features"), "run:optionalfeatures.exe")],
@@ -99,11 +102,7 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
             (g::STASH, tr("Backup"), "ms-settings:backup"),
         ],
         Topic::Privacy => vec![(g::SHIELD, tr("Windows Security"), "windowsdefender:"), (g::LOCK, tr("All permissions"), "ms-settings:privacy")],
-        Topic::Time => vec![
-            (g::GLOBE, tr("Language and region"), "ms-settings:regionlanguage"),
-            (g::TEXT, tr("Formats"), "run:control.exe intl.cpl"),
-            (g::CLOCK, tr("Set the time manually"), "run:control.exe timedate.cpl"),
-        ],
+        Topic::Time => vec![(g::TEXT, tr("Formats"), "run:control.exe intl.cpl"), (g::CLOCK, tr("Set the time manually"), "run:control.exe timedate.cpl")],
         Topic::Gaming => vec![(g::CPU, tr("Graphics"), "own:graphics")],
         Topic::Access => vec![
             (g::TEXT, tr("Text size"), "ms-settings:easeofaccess-display"),
@@ -115,7 +114,7 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
     }
 }
 /// Where such a page is: in Windows' settings, or one of its older windows.
-fn page(to: &'static str) -> Act {
+pub(super) fn page(to: &'static str) -> Act {
     if let Some(t) = to.strip_prefix("own:").and_then(Topic::from_word) {
         return Act::Desk(Do::Go(t));
     }
@@ -125,7 +124,11 @@ fn page(to: &'static str) -> Act {
 fn here(t: Topic) -> Vec<&'static str> {
     match t {
         Topic::Paper => vec![tr("Wallpaper")],
-        Topic::Lock => vec![tr("Picture on the lock screen")],
+        Topic::Lock => vec![tr("Picture on the lock screen"), tr("Screen saver"), tr("Fun facts and tips on the lock screen")],
+        Topic::Cameras => vec![tr("Cameras")],
+        Topic::Region => {
+            vec![tr("Windows display language"), tr("Preferred languages"), tr("Country or region"), tr("Regional format"), tr("First day of the week"), tr("Short date"), tr("Short time")]
+        }
         Topic::Colors => vec![tr("Light"), tr("Dark"), tr("Accent"), tr("Follow the sun"), tr("Your own color"), tr("Transparent windows"), tr("Start and taskbar")],
         Topic::Motion => vec![tr("Animations")],
         Topic::Display => vec![tr("Brightness"), tr("Night light"), tr("Resolution"), tr("Refresh rate"), tr("Scale"), tr("Orientation"), tr("Main screen"), tr("Several screens"), "HDR"],
@@ -197,6 +200,7 @@ fn about(t: Topic) -> String {
         Topic::Clips => vec![tr("Remember what I copy")],
         Topic::Themes => vec![tr("Wallpaper"), tr("Colors"), tr("System sounds")],
         Topic::Options => vec![tr("Download updates over metered connections"), tr("Get me up to date")],
+        Topic::Cameras => vec![],
         Topic::Graphics => vec![tr("Graphics card for each app"), tr("Variable refresh rate")],
         Topic::Start => vec![tr("Start button"), tr("Show pinned apps"), tr("Search")],
         Topic::Bar => vec![tr("Place on the screen"), tr("Islands"), tr("Apps")],
@@ -529,7 +533,9 @@ fn rows(l: &mut List, t: Topic) {
             themes::rows(l);
         }
         Topic::Themes => themes::tiles(l),
-        Topic::Lock => l.button(gl(g::PICTURE), tr("Picture on the lock screen"), "", tr("Browse…"), Kind::Normal, set(Do::LockPaper)),
+        Topic::Lock => pages::lock(l),
+        Topic::Cameras => pages::cameras(l),
+        Topic::Region => pages::region(l),
         Topic::Motion => {
             l.section("Windows");
             l.switch(g::BOLT, tr("Animations"), "", st.look.animations, set(Do::Animations(!st.look.animations)));

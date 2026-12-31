@@ -17,7 +17,9 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::procs::Proc;
 use smooth_core::store;
 use smooth_platform::dials::Dial;
-use smooth_platform::{admin, audio, chimes, clipboard, clock, dials, gear, knobs, net, pair, power, printers, program, screens, sessions, space, taskbar, themes, updates, util, wallpaper, wins};
+use smooth_platform::{
+    admin, audio, cameras, chimes, clipboard, clock, dials, gear, knobs, net, pair, power, printers, program, region, screens, sessions, space, taskbar, themes, updates, util, wallpaper, wins,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -263,6 +265,8 @@ fn facts() -> Facts {
         contrast: win_prefs::contrast(),
         dials: Dial::ALL.into_iter().filter_map(|d| Some((d, d.now()?))).collect(),
         cards: dials::cards(),
+        region: region::region(),
+        saver: region::saver(),
     }
 }
 
@@ -711,6 +715,9 @@ impl App {
                 }
             }
             News::Zones(v) => st.desk.zones = v,
+            News::Savers(v) => st.desk.savers = v,
+            News::Places(countries, formats) => (st.desk.countries, st.desk.formats) = (countries, formats),
+            News::Cameras(v) => st.desk.cameras = v,
             News::Printers(v) => st.desk.printers = v,
             News::Mics(m) => {
                 if !matches!(self.grab, Grab::Slide(Slide::Mic, ..)) {
@@ -948,7 +955,7 @@ impl App {
             },
             Tick::Look => {
                 self.look_again();
-                if matches!(self.room, Room::Prefs(Topic::Themes | Topic::Colors | Topic::Personal)) {
+                if matches!(self.room, Room::Prefs(Topic::Themes | Topic::Colors | Topic::Personal | Topic::Access)) {
                     self.look_at_colours();
                 }
             }
@@ -1018,7 +1025,10 @@ impl App {
                 self.after(Tick::Rescan, 10_000);
             }
             Topic::Display => self.look_at_screens(),
-            Topic::Themes | Topic::Colors | Topic::Personal => self.look_at_colours(),
+            Topic::Themes | Topic::Colors | Topic::Personal | Topic::Access => self.look_at_colours(),
+            Topic::Lock if self.st.desk.savers.is_empty() => self.ask(|| News::Savers(region::savers())),
+            Topic::Region if self.st.desk.countries.is_empty() => self.ask(|| News::Places(region::countries(), region::formats())),
+            Topic::Cameras => self.ask(|| News::Cameras(cameras::cameras())),
             Topic::Updates if self.st.desk.updates.is_none() => self.look_for_updates(false),
             Topic::Storage => {
                 let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, ..Default::default() }));
@@ -2305,6 +2315,7 @@ impl App {
                     Task::AutoTime(on) => f.clock.auto = on,
                     Task::AutoZone(on) => f.clock.auto_zone = on,
                     Task::Dial(d, v) => drop(f.dials.insert(d, v)),
+                    Task::Camera(ref id, on) => self.st.desk.cameras.iter_mut().filter(|c| c.id == *id).for_each(|c| c.on = on),
                     _ => {}
                 }
                 self.as_admin(t);
@@ -2514,6 +2525,52 @@ impl App {
                     link.send(Msg::Desk(News::Facts(Box::new(facts()))));
                 });
             }
+            Do::Contrasts(which) => {
+                f.contrast = which.is_some();
+                for (n, t) in self.st.desk.colours.contrasts.iter_mut().enumerate() {
+                    t.on = which == Some(n);
+                }
+                match which.and_then(|n| self.st.desk.colours.contrasts.get(n)).cloned() {
+                    Some(t) => self.recolour(move || themes::choose(t.n, t.name)),
+                    None => self.recolour(|| win_prefs::set_contrast(false)),
+                }
+            }
+            Do::Saver(p) => {
+                f.saver.clone_from(&p);
+                self.change(move || region::set_saver(p.as_deref()));
+            }
+            Do::ShowSaver(p) => {
+                util::thread("saver", move || {
+                    util::run(&if p.contains('\\') { p } else { system32(&p) }, "/s", false);
+                });
+            }
+            Do::Local(x) => {
+                use region as r;
+                let now = &mut f.region;
+                match x.clone() {
+                    // The next time somebody signs in.
+                    Local::Display(_) => {}
+                    Local::Prefer(t) => now.languages.sort_by_key(|l| l.0 != t),
+                    Local::Forget(t) => now.languages.retain(|l| l.0 != t),
+                    Local::Country(c) => now.country = c,
+                    Local::Format(t) => now.format = t,
+                    Local::FirstDay(d) => now.first_day = d,
+                    Local::Date(p) => now.date = p,
+                    Local::Time(p) => now.time = p,
+                }
+                self.change(move || match &x {
+                    Local::Display(t) => r::set_display(t),
+                    Local::Prefer(t) => r::prefer(t),
+                    Local::Forget(t) => r::forget(t),
+                    Local::Country(c) => r::set_country(c),
+                    Local::Format(t) => r::set_format(t),
+                    Local::FirstDay(d) => r::set_first_day(*d),
+                    Local::Date(p) => r::set_date(p),
+                    Local::Time(p) => r::set_time(p),
+                });
+                // One of them changes what the others can be.
+                self.look_again();
+            }
             Do::Renew => {
                 util::thread("open", || {
                     // Newer versions of Windows only do it from their own page.
@@ -2527,7 +2584,7 @@ impl App {
             }
             Do::Repair => {
                 if self.sure("repair".into()) {
-                    self.change(dials::restart_to_repair);
+                    util::session::restart(true);
                 }
             }
             Do::Write(field) => {
@@ -2565,6 +2622,7 @@ impl App {
             Task::InstallUpdates | Task::PauseUpdates(_) => self.look_for_updates(false),
             Task::Rename(_) if ok => self.say(tr("The new name takes effect after a restart")),
             Task::SetClock if ok => self.say(tr("The clock is synced")),
+            Task::Camera(..) => self.ask(|| News::Cameras(cameras::cameras())),
             _ => {}
         }
         self.look_again();

@@ -27,6 +27,7 @@ use smooth_core::store::Manager;
 use smooth_core::{rect, Rect};
 use smooth_platform::admin::Task;
 use smooth_platform::audio::Mics;
+use smooth_platform::cameras::Camera;
 use smooth_platform::chimes::Chimes;
 use smooth_platform::clock::Clock;
 use smooth_platform::dials::Dial;
@@ -36,6 +37,7 @@ use smooth_platform::machine::Machine;
 use smooth_platform::pair::Heard;
 use smooth_platform::printers::Printer;
 use smooth_platform::program::{About, Change, Who};
+use smooth_platform::region::Region;
 use smooth_platform::services::{Service, Turn};
 use smooth_platform::sessions::Session as Seat;
 use smooth_platform::space::Space;
@@ -86,6 +88,8 @@ pub enum Topic {
     // Under one of the others.
     Graphics,
     Mouse,
+    Cameras,
+    Region,
     Options,
     // Under personalization.
     Paper,
@@ -111,7 +115,7 @@ pub enum Topic {
     Version,
 }
 impl Topic {
-    pub const ALL: [Topic; 44] = [
+    pub const ALL: [Topic; 46] = [
         Topic::System,
         Topic::Bluetooth,
         Topic::Internet,
@@ -135,6 +139,8 @@ impl Topic {
         Topic::About,
         Topic::Graphics,
         Topic::Mouse,
+        Topic::Cameras,
+        Topic::Region,
         Topic::Options,
         Topic::Paper,
         Topic::Colors,
@@ -165,7 +171,8 @@ impl Topic {
     pub fn parts(self) -> &'static [Topic] {
         match self {
             Topic::System => &[Topic::Display, Topic::Sound, Topic::Alerts, Topic::Power, Topic::Storage, Topic::Tasking, Topic::Clips, Topic::Recover, Topic::About],
-            Topic::Bluetooth => &[Topic::Mouse],
+            Topic::Bluetooth => &[Topic::Mouse, Topic::Cameras],
+            Topic::Time => &[Topic::Region],
             Topic::Display => &[Topic::Graphics],
             Topic::Updates => &[Topic::Options],
             // The three about the taskbar lead to each other.
@@ -241,6 +248,8 @@ impl Topic {
             Topic::Recover => "recovery",
             Topic::Graphics => "graphics",
             Topic::Mouse => "mouse",
+            Topic::Cameras => "cameras",
+            Topic::Region => "region",
             Topic::Options => "update-options",
             Topic::About => "about",
             Topic::Paper => "background",
@@ -442,6 +451,11 @@ pub enum Do {
     /// Which graphics card an app gets, or nothing to take it off the list.
     Card(String, Option<u32>),
     AddCard,
+    Contrasts(Option<usize>),
+    /// Nothing for none.
+    Saver(Option<String>),
+    ShowSaver(String),
+    Local(Local),
     /// Install Windows again.
     Renew,
     /// Restart into the repairs of Windows.
@@ -481,6 +495,8 @@ pub struct Facts {
     /// Those that this computer has.
     pub dials: HashMap<Dial, u32>,
     pub cards: Vec<(String, u32)>,
+    pub region: Region,
+    pub saver: Option<String>,
 }
 /// What Windows Update is doing for us.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -490,6 +506,19 @@ pub enum Busy {
 }
 
 /// Comes from other threads.
+/// What can be changed about languages and the region.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Local {
+    Display(String),
+    Prefer(String),
+    Forget(String),
+    Country(String),
+    Format(String),
+    FirstDay(usize),
+    Date(String),
+    Time(String),
+}
+
 pub enum News {
     Load(Box<win_tasks::Load>, Vec<Group>, HashMap<u32, String>),
     Names(Vec<(String, String)>),
@@ -517,6 +546,10 @@ pub enum News {
     /// Nothing if Windows Update did not answer.
     Updates(Option<Box<Updates>>),
     Zones(Vec<(String, String)>),
+    Savers(Vec<(String, String)>),
+    /// Every country and every format.
+    Places(Vec<(String, String)>, Vec<(String, String)>),
+    Cameras(Vec<Camera>),
     Printers(Vec<Printer>),
     Mics(Mics),
     Gear(Box<Gear>, HashMap<String, Route>),
@@ -592,6 +625,10 @@ pub struct Desk {
     pub updates: Option<Updates>,
     pub busy: Option<Busy>,
     pub zones: Vec<(String, String)>,
+    pub savers: Vec<(String, String)>,
+    pub countries: Vec<(String, String)>,
+    pub formats: Vec<(String, String)>,
+    pub cameras: Vec<Camera>,
     pub printers: Vec<Printer>,
     pub mics: Mics,
     pub gear: Gear,
@@ -753,6 +790,8 @@ pub fn instead(c: &Config, url: &str) -> Option<Room> {
         "multitasking" => Topic::Tasking,
         "clipboard" => Topic::Clips,
         "mousetouchpad" => Topic::Mouse,
+        "camera" => Topic::Cameras,
+        "regionlanguage" | "regionformatting" => Topic::Region,
         "display-advancedgraphics" => Topic::Graphics,
         "recovery" => Topic::Recover,
         "windowsupdate-options" => Topic::Options,

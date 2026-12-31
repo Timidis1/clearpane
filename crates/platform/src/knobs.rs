@@ -27,6 +27,8 @@ pub enum Knob {
     Predictions,
     Mono,
     Proxy,
+    /// Tips and more on the lock screen.
+    Facts,
 }
 struct Place {
     path: &'static str,
@@ -37,7 +39,7 @@ struct Place {
     usual: bool,
 }
 impl Knob {
-    pub const ALL: [Knob; 19] = [
+    pub const ALL: [Knob; 20] = [
         Knob::Advertising,
         Knob::SiteLanguages,
         Knob::Launches,
@@ -57,6 +59,7 @@ impl Knob {
         Knob::Predictions,
         Knob::Mono,
         Knob::Proxy,
+        Knob::Facts,
     ];
     fn place(self) -> Place {
         let p = |path, names, usual| Place { path, names, on: 1, off: 0, usual };
@@ -80,6 +83,7 @@ impl Knob {
             Knob::Autocorrect => p(r"Software\Microsoft\TabletTip\1.7", &["EnableAutocorrection"], true),
             Knob::Predictions => p(r"Software\Microsoft\Input\Settings", &["EnableHwkbTextPrediction"], false),
             Knob::Mono => p(r"Software\Microsoft\Multimedia\Audio", &["AccessibilityMonoMixState"], false),
+            Knob::Facts => p(r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", &["RotatingLockScreenOverlayEnabled", "SubscribedContent-338387Enabled"], true),
             Knob::Proxy => p(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", &["ProxyEnable"], false),
         }
     }
@@ -101,7 +105,7 @@ const SENSE: &str = r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Par
 const PAD: &str = r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad";
 
 /// Whoever keeps these in mind reads them again.
-fn tell(what: &str) {
+pub(crate) fn tell(what: &str) {
     let what = HSTRING::from(what);
     unsafe {
         SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(what.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None);

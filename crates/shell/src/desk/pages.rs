@@ -388,6 +388,89 @@ pub(super) fn options(l: &mut List) {
     l.dial(g::BELL, Dial::Remind, tr("Tell me when a restart is needed"), "");
 }
 
+/// Everything a fold can turn into, one below the other.
+fn long(l: &mut List, key: &str, gl: char, title: &str, now: &str, all: &[(String, String)], act: impl Fn(&str) -> Do) {
+    let shown = all.iter().find(|n| n.0 == now).map_or(now, |n| n.1.as_str());
+    if l.fold(key, gl, title, shown, "", all.len() > 1) {
+        for (id, name) in all {
+            l.one_of(gl, name, "", id == now, set(act(id)));
+        }
+    }
+}
+pub(super) fn lock(l: &mut List) {
+    let st = l.ui.st;
+    let f = &st.desk.facts;
+    l.button(gl(g::PICTURE), tr("Picture on the lock screen"), "", tr("Browse…"), Kind::Normal, set(Do::LockPaper));
+    l.knob(g::INFO, Knob::Facts, tr("Fun facts and tips on the lock screen"), "");
+    l.section(tr("Screen saver"));
+    let now = f.saver.clone().unwrap_or_default();
+    let mut all: Vec<Pick> = vec![(tr("None").into(), f.saver.is_none(), set(Do::Saver(None)))];
+    let same = |p: &str| smooth_platform::util::file_stem(p).eq_ignore_ascii_case(&smooth_platform::util::file_stem(&now));
+    all.extend(st.desk.savers.iter().map(|(p, name)| (name.clone(), same(p), set(Do::Saver(Some(p.clone()))))));
+    let shown = all.iter().find(|p| p.1).map_or_else(|| smooth_platform::util::file_stem(&now), |p| p.0.clone());
+    l.choose("saver", g::SCREEN, tr("Screen saver"), "", &shown, &all);
+    if f.saver.is_some() {
+        if let Some(s) = f.dials.get(&Dial::Saver).copied() {
+            let mut v = vec![1, 3, 5, 10, 15, 30, 60];
+            let m = s.div_ceil(60).max(1);
+            if !v.contains(&m) {
+                v.push(m);
+                v.sort_unstable();
+            }
+            let name = |m: u32| format!("{m} {}", tr("min"));
+            let v: Vec<Pick> = v.into_iter().map(|n| (name(n), n == m, set(Do::Dial(Dial::Saver, n * 60)))).collect();
+            l.choose("saver-wait", g::CLOCK, tr("Wait"), "", &name(m), &v);
+        }
+        l.dial(g::LOCK, Dial::SaverLock, tr("On resume, display logon screen"), "");
+        l.button(gl(g::PLAY), tr("Preview"), tr("Ends when you move the mouse"), tr("Show"), Kind::Normal, set(Do::ShowSaver(now)));
+    }
+    l.leads(g::POWER, tr("Screen off after"), "", set(Do::Go(Topic::Power)));
+}
+pub(super) fn cameras(l: &mut List) {
+    let v = &l.ui.st.desk.cameras;
+    if v.is_empty() {
+        l.note(tr("No cameras found"));
+    }
+    for c in v {
+        l.switch(g::CAMERA, &c.name, "", c.on, set(Do::Admin(Task::Camera(c.id.clone(), !c.on))));
+    }
+    l.leads(g::SHIELD, tr("What apps may use"), tr("Camera"), set(Do::Go(Topic::Privacy)));
+}
+pub(super) fn region(l: &mut List) {
+    let st = l.ui.st;
+    let r = &st.desk.facts.region;
+    let name = |v: &[(String, String)], id: &str| v.iter().find(|n| n.0 == id).map_or_else(|| id.to_string(), |n| n.1.clone());
+    l.section(tr("Language"));
+    let local = |x: Local| set(Do::Local(x));
+    let v: Vec<Pick> = r.displays.iter().map(|(t, n)| (n.clone(), *t == r.display, local(Local::Display(t.clone())))).collect();
+    let sub = if v.len() > 1 { tr("Takes effect after you sign in again") } else { "" };
+    l.choose("display-language", g::GLOBE, tr("Windows display language"), sub, &name(&r.displays, &r.display), &v);
+    l.section(tr("Preferred languages"));
+    for (n, (tag, name)) in r.languages.iter().enumerate() {
+        let key = format!("language:{tag}");
+        if n == 0 && r.languages.len() == 1 {
+            l.row(gl(g::TEXT), name, tr("Apps use this one if they can"), 0.0);
+        } else if l.fold(&key, g::TEXT, name, if n == 0 { tr("Apps use this one if they can") } else { "" }, "", true) {
+            let mut v: Vec<Pick> = vec![];
+            if n > 0 {
+                v.push((tr("Move to the top").into(), false, local(Local::Prefer(tag.clone()))));
+            }
+            v.push((tr("Remove").into(), false, local(Local::Forget(tag.clone()))));
+            l.chips(name, &v);
+        }
+    }
+    l.button(gl(g::ADD), tr("Add a language"), "", tr("Add"), Kind::Normal, super::prefs::page("ms-settings:regionlanguage-adddisplaylanguage"));
+    l.section(tr("Region"));
+    long(l, "country", g::PLACE, tr("Country or region"), &r.country, &st.desk.countries, |c| Do::Local(Local::Country(c.into())));
+    long(l, "format", g::GLOBE, tr("Regional format"), &r.format, &st.desk.formats, |c| Do::Local(Local::Format(c.into())));
+    let days: Vec<Pick> = (0..7).map(|d| (smooth_core::i18n::weekday(d).to_string(), d == r.first_day, local(Local::FirstDay(d)))).collect();
+    l.choose("first-day", g::CALENDAR, tr("First day of the week"), "", smooth_core::i18n::weekday(r.first_day), &days);
+    let v: Vec<Pick> = r.dates.iter().map(|(p, s)| (s.clone(), *p == r.date, local(Local::Date(p.clone())))).collect();
+    l.choose("short-date", g::CALENDAR, tr("Short date"), "", &name(&r.dates, &r.date), &v);
+    let v: Vec<Pick> = r.times.iter().map(|(p, s)| (s.clone(), *p == r.time, local(Local::Time(p.clone())))).collect();
+    l.choose("short-time", g::CLOCK, tr("Short time"), "", &name(&r.times, &r.time), &v);
+}
+
 /// Keyboard, touchpad and printers.
 pub(super) fn gear(l: &mut List) {
     use smooth_platform::prefs::{Keyboard, REPEATS};
@@ -463,7 +546,16 @@ pub(super) fn mono(l: &mut List) {
 }
 pub(super) fn seeing(l: &mut List) {
     let f = &l.ui.st.desk.facts;
-    l.switch(g::SUN, tr("High contrast"), "", f.contrast, set(Do::Contrast(!f.contrast)));
+    let themes = &l.ui.st.desk.colours.contrasts;
+    if themes.is_empty() {
+        l.switch(g::SUN, tr("High contrast"), "", f.contrast, set(Do::Contrast(!f.contrast)));
+    } else {
+        let now = themes.iter().position(|t| t.on).filter(|_| f.contrast);
+        let mut v: Vec<Pick> = vec![(tr("None").into(), !f.contrast, set(Do::Contrasts(None)))];
+        v.extend(themes.iter().enumerate().map(|(n, t)| (t.name.clone(), now == Some(n), set(Do::Contrasts(Some(n))))));
+        let shown = now.map_or(if f.contrast { tr("On") } else { tr("None") }, |n| themes[n].name.as_str());
+        l.choose("contrast", g::SUN, tr("Contrast themes"), "", shown, &v);
+    }
     let mut v = vec![1, 2, 3, 5, 8];
     if !v.contains(&f.pointer) {
         v.push(f.pointer);
@@ -484,9 +576,29 @@ pub(super) fn demo(st: &mut State) {
     f.rights = Right::ALL.map(|r| (r, knobs::Consent { on: r != Right::Place, locked: false, apps: vec![(DESKTOP.into(), true), ("Notes_x".into(), false)] })).into();
     f.dials = Dial::ALL.map(|d| (d, matches!(d, Dial::Hover | Dial::Vanish | Dial::Windowed | Dial::Remind) as u32)).into();
     f.dials.insert(Dial::Double, 500);
+    f.saver = Some("Bubbles.scr".into());
+    f.dials.insert(Dial::Saver, 600);
+    let two = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    f.region = Region {
+        languages: two(&[("en-US", "English (United States)"), ("pl-PL", "Polish (Poland)")]),
+        display: "en-US".into(),
+        displays: two(&[("en-US", "English (United States)"), ("pl-PL", "Polish (Poland)")]),
+        country: "PL".into(),
+        format: "en-US".into(),
+        first_day: 0,
+        date: "M/d/yyyy".into(),
+        dates: two(&[("M/d/yyyy", "4/5/2026"), ("yyyy-MM-dd", "2026-04-05"), ("dd-MMM-yy", "05-Apr-26")]),
+        time: "h:mm tt".into(),
+        times: two(&[("h:mm tt", "3:07 PM"), ("HH:mm", "15:07")]),
+    };
     f.cards = vec![(super::system32("notepad.exe"), 0), (super::system32("mspaint.exe"), 2)];
     let now = crate::views::bar::utc(st);
     let d = &mut st.desk;
+    d.savers = two(&[("Bubbles.scr", "Bubbles"), ("Mystify.scr", "Mystify"), ("Ribbons.scr", "Ribbons")]);
+    d.countries = two(&[("DE", "Germany"), ("PL", "Poland")]);
+    d.formats = two(&[("en-US", "English (United States)"), ("pl-PL", "Polish (Poland)")]);
+    d.cameras = vec![Camera { id: "a".into(), name: "Integrated Webcam".into(), on: true }, Camera { id: "b".into(), name: "USB3 Video".into(), on: false }];
+    d.open.extend(["saver", "language:pl-PL", "short-date"].map(String::from));
     d.open.insert(format!("right:{}", right(Right::Camera).1));
     d.open.insert(format!("card:{}", super::system32("mspaint.exe")));
     d.zones = vec![("W. Europe Standard Time".into(), "(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna".into())];

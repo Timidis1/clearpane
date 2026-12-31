@@ -25,6 +25,10 @@ pub enum Dial {
     Vanish,
     /// Ctrl shows where the pointer is.
     Sonar,
+    /// Seconds without anybody there until the screen saver comes.
+    Saver,
+    /// The password is asked for after it.
+    SaverLock,
     /// Dragging without holding the button.
     ClickLock,
     /// Games in a window are drawn like those on the whole screen.
@@ -53,13 +57,15 @@ pub const TRAILS: u32 = 7;
 pub const DOUBLE: std::ops::RangeInclusive<u32> = 200..=900;
 
 impl Dial {
-    pub const ALL: [Dial; 15] = [
+    pub const ALL: [Dial; 17] = [
         Dial::Hover,
         Dial::Double,
         Dial::Trail,
         Dial::Snap,
         Dial::Vanish,
         Dial::Sonar,
+        Dial::Saver,
+        Dial::SaverLock,
         Dial::ClickLock,
         Dial::Windowed,
         Dial::Variable,
@@ -88,6 +94,7 @@ impl Dial {
         match self {
             Dial::Double => DOUBLE.contains(&v),
             Dial::Trail => v <= TRAILS,
+            Dial::Saver => (60..=9999 * 60).contains(&v),
             _ => v <= 1,
         }
     }
@@ -108,6 +115,11 @@ impl Dial {
                 // One is none as well.
                 get(SPI_GETMOUSETRAILS, 0, &mut v).then_some(if v < 2 { 0 } else { v })
             }
+            Dial::Saver => {
+                let mut v = 0u32;
+                get(SPI_GETSCREENSAVETIMEOUT, 0, &mut v).then_some(v)
+            }
+            Dial::SaverLock => flag(SPI_GETSCREENSAVESECURE),
             Dial::Snap => flag(SPI_GETSNAPTODEFBUTTON),
             Dial::Vanish => flag(SPI_GETMOUSEVANISH),
             Dial::Sonar => flag(SPI_GETMOUSESONAR),
@@ -133,6 +145,8 @@ impl Dial {
             Dial::Hover => put(SPI_SETMOUSEWHEELROUTING, 0, as_pointer(if v == 1 { UNDER } else { 0 } as usize)),
             Dial::Double => put(SPI_SETDOUBLECLICKTIME, v, None),
             Dial::Trail => put(SPI_SETMOUSETRAILS, v, None),
+            Dial::Saver => put(SPI_SETSCREENSAVETIMEOUT, v, None),
+            Dial::SaverLock => put(SPI_SETSCREENSAVESECURE, v, None),
             Dial::Snap => put(SPI_SETSNAPTODEFBUTTON, v, None),
             Dial::Vanish => put(SPI_SETMOUSEVANISH, 0, as_pointer(v as usize)),
             Dial::Sonar => put(SPI_SETMOUSESONAR, 0, as_pointer(v as usize)),
@@ -220,16 +234,6 @@ pub fn set_card(app: &str, v: Option<u32>) -> bool {
     reg_set_text(HKEY_CURRENT_USER, DIRECTX, app, &new).is_ok()
 }
 
-/// Restart into the blue screen from which Windows is repaired or another system is started.
-pub fn restart_to_repair() -> bool {
-    tool("shutdown.exe", &["/r", "/o", "/t", "0"])
-}
-fn tool(exe: &str, args: &[&str]) -> bool {
-    use std::os::windows::process::CommandExt;
-    const NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new(crate::util::system(exe)).args(args).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,10 +242,10 @@ mod tests {
     fn every_dial_can_be_read() {
         for d in Dial::ALL {
             assert_eq!(Dial::from_word(&d.word()), Some(d));
-            if let Some(v) = d.now().filter(|_| d != Dial::Double && d != Dial::Trail) {
+            if let Some(v) = d.now().filter(|_| !matches!(d, Dial::Double | Dial::Trail | Dial::Saver)) {
                 assert!(d.fits(v), "{d:?} {v}");
             }
-            assert!(!d.set(5000));
+            assert!(!d.set(5_000_000));
         }
         assert!(cards().iter().all(|c| !c.0.is_empty() && c.1 <= 2));
         assert!(!set_card("", Some(1)) && !set_card(GLOBAL, None) && !set_card("a.exe", Some(3)));
