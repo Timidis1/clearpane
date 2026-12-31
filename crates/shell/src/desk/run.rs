@@ -1,4 +1,5 @@
 //! What makes these windows live: one program for each, which waits, hears what happened, and shows what that changed.
+mod ours;
 use super::tasks::Ask as TaskAsk;
 use super::tasks::Leaf;
 use super::*;
@@ -50,6 +51,10 @@ enum Tick {
     Trial,
     /// Something of the look is different; the transition may need another turn.
     Settle,
+    /// Everything gets another size, once the slider for it rests.
+    Size,
+    Towns,
+    Teams,
 }
 enum Grab {
     None,
@@ -107,6 +112,8 @@ struct App {
     timers: Vec<(Tick, Instant)>,
     /// How often colours were changed from here.
     changes: u32,
+    /// How often our own settings were.
+    seq: u32,
     /// What is being measured: what plays, what listens, and whether the microphone is open for it.
     meters: Option<(String, String, bool)>,
     /// Show the chosen row when it has been painted.
@@ -210,7 +217,10 @@ fn start(r: Room) -> Result<()> {
         win::visible(h, false);
         // Whoever closes the window has not said yes.
         screens::undo();
-        if let Some(a) = APP.take() {
+        if let Some(mut a) = APP.take() {
+            // What was typed last counts too.
+            a.set_field(None);
+            a.settle_size();
             a.keep();
         }
         win::destroy(h);
@@ -335,6 +345,7 @@ impl App {
             grab: Grab::None,
             timers: vec![],
             changes: 0,
+            seq: 0,
             meters: None,
             see: false,
             dirty: true,
@@ -358,6 +369,11 @@ impl App {
         jobs::apps(&a.link, false);
         if prefs {
             jobs::wallpapers(&a.link);
+            a.st.displays = Display::list(&util::monitors(), &util::monitor_names());
+            a.st.adapters = smooth_platform::stats::adapters();
+            a.st.fonts = a.gfx.shared.families();
+            a.look_at_us();
+            a.call();
             a.look_again();
             a.st.battery = power::battery();
         } else {
@@ -636,7 +652,7 @@ impl App {
                 st.stats = s;
                 st.battery = power::battery();
             }
-            _ => {}
+            m => self.found(m),
         }
     }
     fn news(&mut self, n: News) {
@@ -929,7 +945,7 @@ impl App {
             },
             Tick::Look => {
                 self.look_again();
-                if self.room == Room::Prefs(Topic::Themes) {
+                if matches!(self.room, Room::Prefs(Topic::Themes | Topic::Colors | Topic::Personal)) {
                     self.look_at_colours();
                 }
             }
@@ -946,6 +962,9 @@ impl App {
                 }
             }
             Tick::Settle => {}
+            Tick::Size => self.settle_size(),
+            Tick::Towns => self.seek_towns(),
+            Tick::Teams => self.seek_teams(),
         }
     }
     /// Only what somebody looks at is kept fresh.
@@ -992,7 +1011,7 @@ impl App {
                 self.after(Tick::Rescan, 10_000);
             }
             Topic::Display => self.look_at_screens(),
-            Topic::Themes => self.look_at_colours(),
+            Topic::Themes | Topic::Colors | Topic::Personal => self.look_at_colours(),
             Topic::Updates if self.st.desk.updates.is_none() => self.look_for_updates(false),
             Topic::Storage => {
                 let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, ..Default::default() }));
@@ -1002,7 +1021,12 @@ impl App {
                 }
             }
             Topic::Time if self.st.desk.zones.is_empty() => self.ask(|| News::Zones(clock::zones())),
-            Topic::System => {
+            // The disks and graphics cards are named there.
+            Topic::Islands => {
+                let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, gpu: true, ..Default::default() }));
+                self.after(Tick::Stats, 10_000);
+            }
+            Topic::Power | Topic::About => {
                 let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, ..Default::default() }));
                 self.after(Tick::Stats, 3000);
             }
@@ -1030,6 +1054,8 @@ impl App {
             More::Scale => self.restyle(),
             More::Close => self.quit = true,
             More::Maximize => self.act(Act::Desk(Do::Maximize)),
+            More::Step(false) => self.up(),
+            More::Heard(b) => self.hear(&b),
             More::Show(n) => {
                 unsafe {
                     let h = util::hwnd(self.win);
@@ -1087,17 +1113,16 @@ impl App {
                     return;
                 }
                 let at = changed_at();
-                if at != self.cfg_at {
+                // The shell knows better than what it has written down so far.
+                let told = self.to.is_some() && self.call();
+                if at != self.cfg_at && !told {
                     self.cfg_at = at;
                     let cfg = Config::load(&config_file());
-                    let look = (&cfg.look, cfg.general.size) != (&self.st.cfg.look, self.st.cfg.general.size);
-                    self.st.cfg = cfg;
-                    self.dirty = true;
-                    if look {
-                        self.restyle();
-                    }
+                    let was = std::mem::replace(&mut self.st.cfg, cfg);
+                    self.follow_cfg(&was);
                 }
                 if self.to.is_some() {
+                    self.look_at_us();
                     self.look_again();
                 }
             }
@@ -1114,6 +1139,10 @@ impl App {
             }
             Ev::Display => {
                 self.new_look();
+                if self.to.is_some() {
+                    self.st.displays = Display::list(&util::monitors(), &util::monitor_names());
+                    self.dirty = true;
+                }
                 if self.room == Room::Prefs(Topic::Display) {
                     self.look_at_screens();
                 }
@@ -1139,6 +1168,8 @@ impl App {
             (Ask::Value(v), Act::Slide(s)) => self.slide_to(&s, v.clamp(0.0, 1.0)),
             (Ask::Text(t), Act::Field(f)) => {
                 self.st.drafts.insert(f, TextBox::new(&t));
+                self.set_field(Some(f));
+                self.wrote();
                 self.dirty = true;
             }
             _ => {}
@@ -1481,6 +1512,9 @@ impl App {
     }
     fn slide_to(&mut self, s: &Slide, v: f32) {
         self.dirty = true;
+        if self.slide_ours(s, v) {
+            return;
+        }
         if *s == Slide::Mouse {
             let speed = 1 + (v * (win_prefs::SPEEDS - 1) as f32).round() as u32;
             if speed != self.st.desk.facts.mouse.speed {
@@ -1589,6 +1623,9 @@ impl App {
             self.st.wifi_ask = None;
             self.st.drafts.remove(&Field::WifiPassword);
         }
+        if let Some(f) = self.st.field {
+            self.commit(f);
+        }
         // An empty search is in nobody's interest.
         if self.st.field == Some(Field::Desk) && self.st.draft(Field::Desk).is_empty() {
             self.st.desk.find = false;
@@ -1599,12 +1636,32 @@ impl App {
         }
         self.dirty = true;
     }
+    /// Where one looks for something: among the settings that is always there.
+    fn search(&self) -> Field {
+        if self.room == Room::Tasks {
+            Field::Desk
+        } else {
+            Field::Find
+        }
+    }
     fn find(&mut self, on: bool) {
-        self.st.desk.find = on;
-        self.st.drafts.insert(Field::Desk, TextBox::default());
+        let f = self.search();
+        self.st.desk.find = on && f == Field::Desk;
+        self.st.drafts.insert(f, TextBox::default());
         self.show_focus(None);
-        self.set_field(on.then_some(Field::Desk));
+        self.set_field(on.then_some(f));
         self.dirty = true;
+    }
+    /// Back to the page that led here.
+    fn up(&mut self) {
+        let Room::Prefs(t) = self.room else { return };
+        if !self.st.draft(Field::Find).is_empty() {
+            self.find(false);
+        } else if self.st.desk.device.is_some() {
+            self.act(Act::Desk(Do::Device(None)));
+        } else if let Some(t) = t.under() {
+            self.act(Act::Desk(Do::Go(t)));
+        }
     }
     fn caret_to(&mut self, f: Field, x: f32, select: bool) {
         let Some((left, size)) = self.surface.as_ref().and_then(|s| s.page.edit(f)).map(|(r, q)| (r.x, q)) else { return };
@@ -1627,7 +1684,7 @@ impl App {
         }
         let Some(f) = self.st.field else { return };
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
-        self.dirty = true;
+        self.edited();
     }
     fn edit_key(&mut self, f: Field, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         let win = self.win;
@@ -1657,8 +1714,16 @@ impl App {
             }
             _ => return false,
         }
-        self.dirty = true;
+        self.edited();
         true
+    }
+    fn edited(&mut self) {
+        self.dirty = true;
+        self.wrote();
+        // Other things are found now, and the best of them is on top.
+        if self.st.field == Some(Field::Find) {
+            self.with(|cx, s| s.page.scroll_by(cx, &s.what.clone(), -1e6));
+        }
     }
     fn key(&mut self, k: VIRTUAL_KEY) {
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
@@ -1685,14 +1750,23 @@ impl App {
                 if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note)) {
                     return self.set_field(None);
                 }
-                if self.st.desk.find {
+                if self.st.desk.find || self.st.field == Some(Field::Find) || !self.st.draft(Field::Find).is_empty() {
                     return self.find(false);
+                }
+                if let Some(f) = self.st.field {
+                    if f == Field::Desk {
+                        self.st.drafts.remove(&f);
+                    }
+                    return self.set_field(None);
                 }
                 (self.st.desk.on, self.st.desk.sure) = (None, None);
                 self.show_focus(None);
                 self.dirty = true;
                 return;
             }
+            VK_BACK if self.st.field.is_none() && self.room != Room::Tasks => return self.up(),
+            VK_LEFT if win::held(VK_MENU) => return self.up(),
+            VK_RETURN if self.focus.is_none() && self.st.field.is_some_and(|f| self.enter(f)) => return,
             VK_RETURN if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note)) => return self.submit(),
             VK_RETURN | VK_SPACE if self.focus.is_some() => {
                 let act = self.focus.and_then(|p| self.surface.as_ref()?.page.spot(p)).map(|s| s.act.clone());
@@ -1785,10 +1859,14 @@ impl App {
             self.show_focus(None);
             return self.set_field(Some(f));
         }
-        if self.st.field == Some(Field::Desk) && !self.st.draft(Field::Desk).is_empty() {
-            self.st.field = None;
-            self.dirty = true;
-        } else if self.st.field == Some(Field::Desk) {
+        if let Some(f @ (Field::Desk | Field::Find)) = self.st.field {
+            if self.st.draft(f).is_empty() {
+                self.set_field(None);
+            } else {
+                self.st.field = None;
+                self.dirty = true;
+            }
+        } else if self.st.field.is_some_and(ours::kept) {
             self.set_field(None);
         }
         self.show_focus(Some(p));
@@ -1857,6 +1935,7 @@ impl App {
     }
     fn act(&mut self, act: Act) {
         self.dirty = true;
+        let Some(act) = self.ours(act) else { return };
         match act {
             Act::Desk(d) => self.do_it(d),
             Act::Close => {
@@ -1864,7 +1943,11 @@ impl App {
                 gear::stop_watching();
             }
             Act::Field(f) => self.set_field(Some(f)),
-            Act::Submit(_) => self.submit(),
+            Act::Submit(f) => {
+                if !self.enter(f) {
+                    self.submit()
+                }
+            }
             // What is asked for here is always the window of Windows.
             Act::Url(u) => {
                 util::thread("open", move || {
@@ -2048,13 +2131,18 @@ impl App {
             }
 
             Do::Go(t) => {
-                if self.st.desk.find {
-                    self.find(false);
-                }
-                self.set_field(None);
+                self.find(false);
+                self.st.drafts.remove(&Field::Desk);
                 self.st.desk.sure = None;
                 self.room = Room::Prefs(t);
+                self.look_at_us();
                 self.demand();
+                self.call();
+            }
+            Do::Reset(p) => {
+                if self.sure(reset_key(p)) {
+                    self.set(|c| *c = c.reset(&crate::views::settings::reset(p).1));
+                }
             }
             Do::Part(p, v) => self.part(p, v),
             Do::Paper(p) => {
@@ -2472,15 +2560,7 @@ impl App {
     }
     /// The shell changes itself. If it does not run, it finds the new settings when it starts.
     fn part(&mut self, p: Part, v: u8) {
-        p.apply(&mut self.st.cfg, v);
-        if !win::part(p.number(), v) {
-            let mut cfg = Config::load(&config_file());
-            p.apply(&mut cfg, v);
-            if cfg.save(&config_file()).is_err() {
-                self.say(tr("That did not work"));
-            }
-            self.cfg_at = changed_at();
-        }
+        self.set(|c| p.apply(c, v));
         if p == Part::Theme {
             let dark = match v {
                 2 => crate::app::night(&self.st.cfg),

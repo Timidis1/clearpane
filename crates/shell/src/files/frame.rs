@@ -59,6 +59,8 @@ pub enum More {
     Show(usize),
     /// The files, where to, and whether they move.
     Drop(Vec<String>, String, bool),
+    /// The shell has something to say.
+    Heard(Vec<u8>),
 }
 
 /// What the window has to know when Windows asks what is where.
@@ -239,6 +241,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             SHOW => {
                 push(More::Show(w.0));
                 LRESULT(0)
+            }
+            WM_COPYDATA => {
+                let Some(b) = win::heard(l) else { return LRESULT(0) };
+                push(More::Heard(b));
+                LRESULT(1)
             }
             WM_CLOSE => {
                 push(More::Close);

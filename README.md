@@ -61,8 +61,8 @@ Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>
 
 ### Keep what you like of Windows
 
-The file explorer, Task Manager, settings, title bars and right-click menu each have a switch. Right-click the bar, choose *Settings*,
-and turn one off under *General*: Windows shows its own again.
+The file explorer, Task Manager, settings, title bars and right-click menu each have a switch. Open the settings, go to
+*Smooth Clearpane → General* and turn one off: Windows shows its own again.
 
 The home panel, clipboard, search, lyrics, virtual desktops on the bar and the rest come from Smooth 0.7.1, whose [readme](https://github.com/fursonek/smooth#what-it-does) shows them.
 What changed in each version is in the [changelog](CHANGELOG.md).
@@ -73,7 +73,7 @@ Download `clearpane.exe` from the [latest release](https://github.com/Timidis1/c
 processor, take `clearpane-arm64.exe`.
 The file is not signed, so Windows may say that it protected your PC. *More info* and then *Run anyway* starts it.
 
-It asks GitHub for a new version when it starts, and when the PC wakes up after half a day or more. *Settings → About* has a switch for that.
+It asks GitHub for a new version when it starts, and when the PC wakes up after half a day or more. *Settings → Smooth Clearpane → About* has a switch for that.
 What goes online is in the [privacy policy](PRIVACY.md). How to check your download or report a security problem is in the [security policy](SECURITY.md).
 
 ## Using it

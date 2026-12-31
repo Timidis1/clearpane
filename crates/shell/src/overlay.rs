@@ -96,7 +96,6 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
     match &p.what {
-        What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
         What::Switcher if st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
@@ -119,7 +118,7 @@ fn centred(st: &State, w: &What) -> bool {
     *w == What::Start && st.cfg.search.start_at == StartAt::Middle
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Welcome(_) | What::Switcher)
 }
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
@@ -916,19 +915,6 @@ impl Overlay {
         }
         self.mask(st);
         failed
-    }
-
-    /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
-    pub fn move_settings(&mut self, st: &State, motion: Motion, by: (f32, f32)) -> (f32, f32) {
-        let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_))) else { return by };
-        let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
-        if r != s.rect {
-            let what = s.what.clone();
-            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-            let _ = s.update(&cx, &what, r, 0, None);
-            self.mask(st);
-        }
-        by
     }
 
     /// What popped up, the newest on top. `bar`: what is at the edge.

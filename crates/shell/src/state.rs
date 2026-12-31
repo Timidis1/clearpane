@@ -125,8 +125,6 @@ pub enum Menu {
     /// The graphics cards.
     Card,
     RecycleBin,
-    /// The question before a page of the settings starts over, or with About all of them.
-    Reset(Page),
     /// How much of the limits is on the bar.
     Limits,
     Stash(u64),
@@ -157,7 +155,12 @@ pub enum Part {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
+    /// The glass.
     Look,
+    /// The colours of our own things.
+    Colours,
+    Motion,
+    Fonts,
     Bar,
     /// What the islands are and show.
     Islands,
@@ -167,7 +170,12 @@ pub enum Page {
     Quick,
     Search,
     Alerts,
+    Switcher,
+    Clips,
     Keys,
+    /// The language, the clock and the calendars.
+    Time,
+    Games,
     Ai,
     Feeds,
     Sports,
@@ -176,9 +184,12 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 23] = [
         Page::General,
         Page::Look,
+        Page::Colours,
+        Page::Motion,
+        Page::Fonts,
         Page::Bar,
         Page::Islands,
         Page::Apps,
@@ -186,7 +197,11 @@ impl Page {
         Page::Quick,
         Page::Search,
         Page::Alerts,
+        Page::Switcher,
+        Page::Clips,
         Page::Keys,
+        Page::Time,
+        Page::Games,
         Page::Ai,
         Page::Feeds,
         Page::Sports,
@@ -1031,8 +1046,6 @@ pub struct State {
     pub led: Vec<Menu>,
     /// This is the copy that `--install` made.
     pub installed: bool,
-    /// How far the settings were moved from the middle of the screen.
-    pub settings_at: (f32, f32),
 }
 
 /// A screen, as the settings list it.
@@ -1226,7 +1239,6 @@ impl State {
             extras: vec![],
             led: vec![],
             installed: false,
-            settings_at: (0.0, 0.0),
         }
     }
     /// Whether things move, or are where they belong at once.

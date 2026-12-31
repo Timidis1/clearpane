@@ -3,7 +3,6 @@
 A folder cannot go into itself
 A sound for Caps Lock and Num Lock
 Above normal
-Account
 Account info
 Active time
 Add
@@ -30,17 +29,19 @@ Any time
 Any type
 App history
 Archives
-Auto arrange icons
 Artists
+Ascending
 At sunset
 Audio enhancements
 Authors
+Auto arrange icons
 Available
 Back 10 seconds
 Backup
 Base speed
 Below normal
 Bigger pictures
+Bluetooth & devices
 Boost
 Bottom left
 Bottom middle
@@ -74,6 +75,7 @@ Close it in {}, then try again.
 Close it, then try again.
 Close other tabs
 Close tab
+Collapse
 Color filters
 Command line
 Committed
@@ -85,7 +87,6 @@ Connection
 Connects by itself once it is
 Contacts
 Contrast themes
-Copy and delete popups
 Copying {}
 Copying, moving and deleting get windows from Clearpane
 Cores
@@ -107,6 +108,7 @@ Delete for good
 Delete for good?
 Delete this scheme
 Deleting {}
+Descending
 Description
 Desktop
 Desktop apps
@@ -115,17 +117,16 @@ Dimensions
 Disconnect network drive
 Disconnected
 Discord asks you once for permission
-Not approved by Discord yet. Your channel is read from its window.
 Discord has not approved this. Its terms forbid scraping and do not say whether reading your own window counts, so using it is at your own risk. An update of Discord can break it.
 Discord is not open
 Disk Cleanup
 Display settings
 Do this for all {}
 Does the device show the same number?
+Drag the parts of it on the bar to put them in another order.
 Driver
 Driver date
 Edit in Paint
-Effects
 Email
 Email and accounts
 Emails
@@ -140,6 +141,7 @@ Every month
 Every week
 Everything
 Exclusive use
+Expand
 Extend the desktop
 Extra large icons
 Extract All
@@ -197,7 +199,6 @@ In use
 Input
 Inside archives
 Installing updates…
-Internet
 Invert selection
 It cannot be restored.
 It does not wait for another program
@@ -206,6 +207,7 @@ It is asking for your permission
 It is stuck: it waits for something that waits for it
 It may have been moved or renamed.
 It waits for {}
+Item type
 Joins are only noticed while Discord shows the server of your channel.
 Keep both
 Keep the change
@@ -237,7 +239,6 @@ Live captions
 Live now
 Location
 Logical processors
-Look
 Looking for devices…
 Looking for updates…
 Looking…
@@ -265,7 +266,6 @@ Mono sound
 More
 More details
 More in Windows
-Show more options
 Mouse pointer
 Mouse speed
 Move to folder
@@ -273,10 +273,12 @@ Move to the Recycle Bin?
 Move to the left
 Move to the right
 Moving {}
+Multitasking
 Mute all other sounds
 Name
 Name of this PC
 Narrator
+Network & internet
 Network adapters
 Network use in the last {} days
 New
@@ -287,13 +289,12 @@ Next to the channel
 No
 No devices found
 No game scheduled
-Ascending
-Descending
 No groups
 No microphone
 No teams yet
 Non-paged pool
 None
+Not approved by Discord yet. Your channel is read from its window.
 Not enough space on {}
 Not known
 Not plugged in
@@ -308,6 +309,7 @@ On-screen keyboard
 One that is there
 Online speech recognition
 Only an administrator may do this
+Only its icon, with a few small hops
 Only letters, digits and hyphens, at most 15
 Only music
 Only while Start and the taskbar are dark
@@ -342,8 +344,6 @@ Personalize
 Personalized ads in apps
 Picture on the lock screen
 Pin to Quick access
-Unpin from Quick access
-Item type
 Pinch to zoom
 Play the startup sound
 Pointer precision
@@ -354,6 +354,7 @@ Portrait, flipped
 Postponed
 Press Shift, Ctrl, Alt and Win one after another
 Priority
+Privacy & security
 Processes
 Processors
 Programs may use it alone
@@ -399,7 +400,6 @@ Restart to finish the updates
 Restore
 Restore all
 Restoring {}
-Right-click menu
 Running
 Run…
 Saturation
@@ -437,6 +437,7 @@ Show # before rankings
 Show desktop icons
 Show it on Start and the taskbar
 Show it on title bars and borders
+Show more options
 Show my voice channel
 Show new songs
 Show notifications
@@ -518,12 +519,11 @@ This year
 Those programs go first
 Threads
 Tiles
-Time and typing
+Time & language
 Time zone
 Tiny
 Tips and ads from your diagnostic data
 Title
-Title bars
 Toggle keys
 Too big for the Recycle Bin.
 Too big for this drive
@@ -545,15 +545,14 @@ Undeafen
 Undo
 Uninstalled {}
 Unpacking {}
+Unpin from Quick access
 Up
 Up time
 Update speed
-Updates
 Updates are ready
 Use for calls
 Use for everything
 Use only this one
-Use these instead of the Windows ones
 Use this one
 User
 Users
@@ -611,7 +610,3 @@ thread|threads
 {} of {}
 {} selected
 {} weeks
-Collapse
-Expand
-Drag the parts of it on the bar to put them in another order.
-Only its icon, with a few small hops

@@ -1143,7 +1143,7 @@ impl App {
             More::Step(forward) => self.step(forward),
             More::Maximize => self.act(Act::Maximize, None),
             More::Devices => self.message(Msg::Drives),
-            More::Show(_) => {}
+            More::Show(_) | More::Heard(_) => {}
             More::Over(at) => {
                 let at = at.map(|(x, y)| self.unit_at(x, y));
                 self.over = at.and_then(|(x, y)| self.item_at(x, y)).filter(|i| self.entries[*i].folder && *self.trail.here() != Place::Bin);

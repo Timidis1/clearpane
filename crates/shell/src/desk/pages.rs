@@ -154,7 +154,7 @@ pub(super) fn storage(l: &mut List) {
             if let Some(r) = l.row(gl(icon), name, "", 100.0) {
                 let c = l.ui.c;
                 l.ui.right(&bytes(*n), r, 13.0, 400, c.dim);
-                l.ui.spot(r.inset(-10.0, 1.0), name, 11.0, set(Do::Folder(path.clone())));
+                l.ui.spot(super::prefs::card(r), name, super::prefs::ROUND, set(Do::Folder(path.clone())));
             }
         }
     }

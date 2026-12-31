@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
@@ -90,8 +91,8 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
-    /// The window for the settings of Windows switches a part of the shell: which one, and to what.
-    Part(usize, u8),
+    /// The window with the settings, which is a program of its own, has something to say.
+    Say(isize, Vec<u8>),
     /// Something dragged over a window, at a point of the desktop; `None` when it leaves.
     Drag(isize, crate::drop::Load, Option<(i32, i32)>),
     /// Let go there: files, or else pictures that are none yet, or else text.
@@ -380,6 +381,11 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
                 crate::folders::give_back();
                 smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2))
             }
+            WM_COPYDATA => {
+                let Some(b) = heard(l) else { return LRESULT(0) };
+                push(Ev::Say(w.0 as isize, b));
+                return LRESULT(1);
+            }
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
@@ -392,7 +398,6 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 && w.0 == PART => push(Ev::Part(l.0 as usize >> 8, l.0 as u8)),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
             _ => return DefWindowProcW(h, m, w, l),
         }
@@ -767,11 +772,36 @@ pub fn there() -> bool {
 pub fn call(c: Call) -> Option<u32> {
     call_at(&smooth_platform::util::data_dir(), c)
 }
-/// What `Call` leaves free.
-const PART: usize = 3;
-/// Whether there is a copy that heard it.
-pub fn part(n: usize, v: u8) -> bool {
-    unsafe { FindWindowW(HOST, &home()).is_ok_and(|h| PostMessageW(Some(h), call_message(), WPARAM(PART), LPARAM((n << 8 | v as usize) as isize)).is_ok()) }
+/// So that nothing else is taken for a word between the shell and the settings.
+const TALK: usize = 0x5350_454b;
+const MOST: u32 = 8 << 20;
+/// Whether the other window took it. One that hangs does not hold us up.
+pub fn send(to: isize, from: isize, b: &[u8]) -> bool {
+    let c = COPYDATASTRUCT { dwData: TALK, cbData: b.len() as u32, lpData: b.as_ptr() as _ };
+    let mut took = 0;
+    unsafe { SendMessageTimeoutW(hwnd(to), WM_COPYDATA, WPARAM(from as usize), LPARAM(&raw const c as isize), SMTO_ABORTIFHUNG, 500, Some(&mut took)).0 != 0 && took == 1 }
+}
+/// What came with `WM_COPYDATA`. Windows has copied it into this program.
+pub fn heard(l: LPARAM) -> Option<Vec<u8>> {
+    unsafe {
+        let c = (l.0 as *const COPYDATASTRUCT).as_ref()?;
+        let ok = c.dwData == TALK && !c.lpData.is_null() && c.cbData <= MOST;
+        ok.then(|| std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize).to_vec())
+    }
+}
+/// Tell the shell. False if none is running.
+pub fn tell(from: isize, b: &[u8]) -> bool {
+    unsafe { FindWindowW(HOST, &home()).is_ok_and(|h| send(id(h), from, b)) }
+}
+/// What the shell opens next may come to the front.
+pub fn let_shell_forward() {
+    unsafe {
+        if let Ok(h) = FindWindowW(HOST, &home()) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+        }
+    }
 }
 /// The same to the one that uses this data folder. Smooth understands it too, as long as the names of the window and the message stay.
 pub fn call_at(dir: &std::path::Path, c: Call) -> Option<u32> {

@@ -5,6 +5,14 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
+## Next
+
+- One window for all settings. Those of Clearpane used to open in a sheet of their own that closed as soon as you clicked elsewhere; now they are
+  in the same window as the rest, and it stays open while you try things.
+- The settings are where Windows has them, in the same order: notifications under *System*, Start, the taskbar and colors under
+  *Personalization*. What only Clearpane has is under *Smooth Clearpane*.
+- *Find a setting* looks through all of them at once.
+
 ## 0.7.1
 
 - Notifications that are set to a place other than the pill are shown again. They were cut off out of sight.

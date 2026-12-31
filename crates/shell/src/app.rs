@@ -58,6 +58,8 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    /// Tell the window with the settings what is new.
+    Live,
     Second,
     /// The next second on the clock of the bar.
     Clock,
@@ -119,8 +121,6 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
-    Towns,
-    Teams,
     Rescan,
     /// Switch night light, once the clicks have stopped.
     Night,
@@ -410,6 +410,8 @@ pub struct App {
     visible: bool,
     sports: Sports,
     pub discord: Option<crate::discord::Talk>,
+    /// The window with the settings, while it is open.
+    pub listener: Option<crate::live::Listener>,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
@@ -609,6 +611,7 @@ impl App {
             visible: true,
             sports: Sports::default(),
             discord: None,
+            listener: None,
             looks: 0,
             listening: None,
             mixing: false,
@@ -771,6 +774,9 @@ impl App {
             self.tell();
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
+            if self.listener.is_some() && !self.waiting(Tick::Live) {
+                self.after(Tick::Live, 200);
+            }
             self.refresh(dirty);
             if self.renew_tip() {
                 self.refresh(topic::VIEW);
@@ -1169,21 +1175,6 @@ impl App {
                     jobs::files(&self.link, q, self.st.cfg.search.everything);
                 }
             }
-            Tick::Towns => {
-                let q = self.st.draft(Field::Town).trim().to_string();
-                if q.chars().count() >= 2 {
-                    jobs::towns(&self.link, &q);
-                }
-            }
-            Tick::Teams => {
-                let q = self.st.draft(Field::Team).trim().to_string();
-                if q.chars().count() >= 2 {
-                    jobs::teams(&self.link, q);
-                } else {
-                    self.st.teams.clear();
-                    self.dirty |= topic::VIEW;
-                }
-            }
             Tick::Rescan => {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
@@ -1260,7 +1251,8 @@ impl App {
             }
             Tick::Limits => {
                 let by = match self.panel() {
-                    Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
+                    Some(What::Widget(Island::Ai)) => Audience::Panel,
+                    _ if self.listens(&[Page::Ai]) => Audience::Panel,
                     _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
                     _ => Audience::Nobody,
                 };
@@ -1284,14 +1276,12 @@ impl App {
                 }
             }
             Tick::Save => self.save(),
+            Tick::Live => self.tell_listener(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
             Tick::Settled => {
-                if let Some(size) = self.st.size.take() {
-                    self.set(|c| c.general.size = size);
-                }
                 self.reserve();
                 self.look_around();
             }
@@ -1358,7 +1348,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1481,11 +1471,7 @@ impl App {
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
-            Ev::Part(n, v) => {
-                if let Some(p) = crate::desk::Part::ALL.get(n) {
-                    self.set(|c| p.apply(c, v));
-                }
-            }
+            Ev::Say(h, b) => self.told(h, &b),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
@@ -2020,7 +2006,6 @@ impl App {
             }
             Msg::Words(found) => self.words(found),
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
-            Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
             Msg::Weather(_, w) => match w {
@@ -2031,21 +2016,6 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Here(_, Some((lat, lon))) => {
-                let town = smooth_core::feeds::Town { name: tr("Where I am").into(), region: String::new(), lat, lon };
-                self.set(|c| c.weather.town = Some(town));
-            }
-            Msg::Here(..) => self.say(tr("Windows does not tell where you are"), tr("Allow location access for desktop apps")),
-            Msg::Towns(_, v) => {
-                st.towns = v;
-                self.dirty |= topic::VIEW;
-            }
-            Msg::Teams(q, v) => {
-                if st.draft(Field::Team).trim() == q {
-                    st.teams = v;
-                    self.dirty |= topic::VIEW;
-                }
-            }
             Msg::Sports(s) => self.scores(s),
             Msg::Streaming(on) => {
                 if st.discord.streaming != on {
@@ -2095,7 +2065,7 @@ impl App {
             }
             Msg::Updated(Err(e)) => {
                 // These say it themselves.
-                if !matches!(self.panel(), Some(What::Update | What::Settings(Page::General | Page::About))) {
+                if self.panel() != Some(&What::Update) && !self.listens(&[Page::About]) {
                     self.say(tr("That did not work"), &e);
                 }
                 self.st.update.stage = Stage::Failed(e);
@@ -2131,18 +2101,8 @@ impl App {
                     c.bar.start_button = StartButton::Picture;
                 }
             }),
-            Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
-            Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
-            Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
-            Msg::Loaded(None) => self.say(tr("That did not work"), tr("This file does not hold settings of Smooth")),
-            Msg::Loaded(Some(new)) => {
-                // Which programs start is not for a file to say that may come from somebody else.
-                self.set(|c| {
-                    let general = smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() };
-                    *c = Config { general, tools: std::mem::take(&mut c.tools), ..*new };
-                });
-                self.say(tr("The settings are loaded"), "");
-            }
+            // Only the window with the settings asks for these.
+            Msg::Towns(..) | Msg::Here(..) | Msg::Teams(..) | Msg::ChosenTool(..) | Msg::Kept(_) | Msg::Loaded(_) => {}
             Msg::Picked(p) => self.picked(p),
             Msg::Desk(_) => {}
             Msg::Desktop(os::desktop::Event::Asked(s)) => self.desktop_menu(s),
@@ -2841,10 +2801,6 @@ impl App {
         if self.game || changed || moved {
             self.leave_to_game();
         }
-        // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::covers(front, p.monitor)) {
-            self.close(false);
-        }
         self.aside();
         self.surface();
         self.banners();
@@ -3008,6 +2964,16 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        // They have a window of their own.
+        if let What::Settings(p) = what {
+            self.close(false);
+            if !self.run.hands_off {
+                util::thread("open", move || {
+                    crate::desk::open(crate::desk::Room::Prefs(crate::desk::Topic::of(p)));
+                });
+            }
+            return;
+        }
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -3060,16 +3026,13 @@ impl App {
         self.st.monitor = monitor;
         self.show_focus(None);
         self.set_field(None);
-        // Choosing a page ends the search, also the one that was open before it.
-        self.st.drafts.remove(&Field::Find);
         if fresh {
             if what == What::Start {
                 self.theirs.opened();
             }
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        // Choosing the page that is there already ends a search for a setting.
-        if fresh || was || matches!(what, What::Settings(_)) {
+        if fresh || was {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
@@ -3198,15 +3161,6 @@ impl App {
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
-            }
-            What::Settings(_) => {
-                self.st.drafts.remove(&Field::Find);
-                let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
-                    self.st.drafts.insert(f, TextBox::new(t));
-                }
-                self.st.autostart = crate::install::autostart();
-                self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
         }
@@ -3422,9 +3376,6 @@ impl App {
         }
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
             self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
-        }
-        if what == What::Menu(Menu::Fonts) {
-            self.st.fonts = self.gfx.shared.families();
         }
         self.shown.tip = None;
         self.cancel(Tick::Tip);

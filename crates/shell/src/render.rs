@@ -150,6 +150,17 @@ fn up(st: &mut State, n: Popup) -> u16 {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
+    let mut all = views_of(st, name)?;
+    for w in &mut all {
+        if let What::Settings(p) = *w {
+            crate::desk::demo_prefs(st);
+            st.desk.trial = None;
+            *w = What::Desk(crate::desk::Room::Prefs(crate::desk::Topic::of(p)));
+        }
+    }
+    Some(all)
+}
+fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
@@ -203,10 +214,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 What::Desk(Room::Tasks)
             } else if n == "search" {
-                st.desk.find = true;
-                st.field = Some(Field::Desk);
-                st.drafts.insert(Field::Desk, TextBox::new("mo"));
-                What::Desk(Room::Prefs(Topic::Look))
+                st.field = Some(Field::Find);
+                st.drafts.insert(Field::Find, TextBox::new("mo"));
+                What::Desk(Room::Prefs(Topic::System))
             } else if ["device", "microphone", "sounds"].contains(&n) {
                 let open = ["sound:sides", "sound:quality", "sound:space", "sound:rest", "sound:calls", "sound:sets", "chimes:.Default", "chime:.Default:a", r"mix:C:\Windows\explorer.exe"];
                 st.desk.open.extend(open.map(String::from));
@@ -671,7 +681,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
-        "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "menu-desktop" | "menu-view" | "menu-sort" | "menu-new" | "menu-things" | "menu-more" => {
             st.spot = Spot { size: 48, grid: true, shown: true, paste: true, by: Some(By::Name), ..Default::default() };

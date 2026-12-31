@@ -168,11 +168,6 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Reset(p) => {
-            let (what, keys) = super::settings::reset(*p);
-            let does = Act::Set(std::rc::Rc::new(move |c| *c = c.reset(&keys)));
-            vec![says(QUESTION, what.into()), says(NOTE, tr("What you pinned, hid or named stays").into()), None, bad(g::RESTART, tr("Reset"), does), i(g::CLOSE, tr("Cancel"), Act::None)]
-        }
         Menu::End(p) => {
             let lost = says(NOTE, tr("What is not saved in it is lost").into());
             vec![says(QUESTION, ending(st, p)), lost, None, bad(g::STOP, tr("End task"), Act::EndProgram(p.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
@@ -408,6 +403,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
     }
+}
+
+/// The same for the settings, which show them all at once: what each is called, whether it is the one, and what chooses it.
+pub fn choices(st: &State, ctx: Ctx, m: &Menu) -> Vec<(String, bool, Act)> {
+    items(st, ctx, m).into_iter().flatten().map(|i| (i.label, i.glyph == g::CHECK, i.act)).collect()
 }
 
 /// The row of pictures above the rest: what is done most with files.

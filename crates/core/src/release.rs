@@ -10,7 +10,7 @@ pub const FILE: &str = if cfg!(target_arch = "aarch64") { "clearpane-arm64.exe" 
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Version(pub u32, pub u32, pub u32);
 impl Version {
     /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
@@ -30,14 +30,14 @@ impl fmt::Display for Version {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Note {
     Head(String),
     Item(String),
     Text(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Release {
     pub version: Version,
     pub notes: Vec<Note>,

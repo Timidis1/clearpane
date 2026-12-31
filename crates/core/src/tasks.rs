@@ -44,7 +44,7 @@ pub fn opened_since(order: &mut Vec<isize>, list: &[isize], exists: impl Fn(isiz
 }
 
 /// Why a window that could have a place on the taskbar has none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Aside {
     /// Its program asked Windows to leave it out.
     Asked,

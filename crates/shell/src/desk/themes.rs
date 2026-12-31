@@ -26,10 +26,6 @@ pub(super) fn rows(l: &mut List) {
     let st = l.ui.st;
     let c = &st.desk.colours;
     let set = |d: Do| Act::Desk(d);
-    if !c.themes.is_empty() {
-        l.section(tr("Themes"));
-        tiles(l);
-    }
     l.section(tr("Accent"));
     l.switch(g::PICTURE, tr("Take it from the wallpaper"), "", c.auto, set(if c.auto { Do::Accent(c.accent) } else { Do::AutoAccent }));
     swatches(l, &COLOURS);
@@ -53,7 +49,7 @@ pub(super) fn rows(l: &mut List) {
 }
 
 /// Every theme with its wallpaper, and a small window in its colours.
-fn tiles(l: &mut List) {
+pub(super) fn tiles(l: &mut List) {
     let st = l.ui.st;
     let all = &st.desk.colours.themes;
     let gap = 14.0;
@@ -67,31 +63,60 @@ fn tiles(l: &mut List) {
         let c = l.ui.c;
         for (n, t) in some.iter().enumerate() {
             let r = rect(r.x + n as f32 * (w + gap), r.y + 4.0, w, h);
-            let looks = t.looks.clone().unwrap_or_default();
-            let paper = if t.on { st.desk.facts.paper.clone().unwrap_or_default() } else { looks.wallpaper.clone() };
-            match st.icon(&format!("wall:{paper}")).filter(|_| !paper.is_empty()) {
-                Some(b) if l.ui.p.sees(r) => l.ui.p.image(&b, r, 10.0, 1.0),
-                _ => l.ui.p.fill(r, 10.0, if looks.dark { rgb(0x0c0c0e) } else { rgb(0xc9ced8) }),
-            }
-            l.ui.p.stroke(r, 10.0, 1.0, c.line);
-            let (dark, tint) = if t.on { (st.desk.colours.apps_dark, Some(st.desk.colours.accent)) } else { (looks.dark, looks.colour) };
-            let p = rect(r.right() - w * 0.46 - 8.0, r.bottom() - h * 0.46 - 8.0, w * 0.46, h * 0.46);
-            let (glass, ink) = if dark { (rgb(0x26262b), Color::WHITE) } else { (rgb(0xf6f6f9), Color::BLACK) };
-            l.ui.p.fill(p, 6.0, glass);
-            l.ui.p.stroke(p, 6.0, 1.0, ink.alpha(0.18));
-            l.ui.p.fill(rect(p.x + 8.0, p.y + 9.0, p.w * 0.5, 4.0), 2.0, ink.alpha(0.5));
-            l.ui.p.fill(rect(p.x + 8.0, p.y + 17.0, p.w * 0.32, 4.0), 2.0, ink.alpha(0.25));
-            if let Some(x) = tint {
-                let b = rect(p.right() - p.w * 0.36 - 7.0, p.bottom() - 15.0, p.w * 0.36, 8.0);
-                l.ui.p.fill(b, 4.0, rgb(x));
-                l.ui.p.stroke(b, 4.0, 1.0, ink.alpha(0.22));
-            }
-            if t.on {
-                l.ui.p.stroke(r.inset(-3.5, -3.5), 13.0, 2.5, c.accent);
-            }
+            tile(l.ui, r, t);
             l.ui.para(&t.name, rect(r.x + 1.0, r.bottom() + 8.0, w, names), 12.5, if t.on { c.text } else { c.dim });
             l.ui.spot(r, &t.name, 10.0, Act::Desk(Do::Theme(row * across + n))).role = Role::Radio(t.on);
         }
+    }
+}
+
+/// The desktop as it is, and beside it the first few themes.
+pub(super) fn head(l: &mut List) {
+    let st = l.ui.st;
+    let all = &st.desk.colours.themes;
+    let gap = 12.0;
+    let w = ((l.w - 3.0 * gap) / 5.0).floor();
+    let h = (w * 0.62).round();
+    let Some(r) = l.take(2.0 * h + gap + 16.0) else { return };
+    let c = l.ui.c;
+    let big = rect(r.x, r.y + 4.0, l.w - 3.0 * (w + gap), 2.0 * h + gap);
+    let paper = st.desk.facts.paper.as_ref().and_then(|p| st.icon(&format!("wall:{p}")));
+    match st.desktops.values().next().or(paper.as_ref()) {
+        Some(b) => l.ui.p.image(b, big, 14.0, 1.0),
+        None => l.ui.p.fill(big, 14.0, c.track),
+    }
+    l.ui.p.stroke(big, 14.0, 1.0, c.line);
+    l.ui.spot(big, tr("Background"), 14.0, Act::Desk(Do::Go(Topic::Paper)));
+    for (n, t) in all.iter().take(6).enumerate() {
+        let r = rect(big.right() + gap + (n % 3) as f32 * (w + gap), big.y + (n / 3) as f32 * (h + gap), w, h);
+        tile(l.ui, r, t);
+        l.ui.spot(r, &t.name, 10.0, Act::Desk(Do::Theme(n))).role = Role::Radio(t.on);
+    }
+}
+/// A theme: its wallpaper, and a small window in its colours.
+fn tile(ui: &mut Ui, r: Rect, t: &smooth_platform::themes::Choice) {
+    let (st, c, w, h) = (ui.st, ui.c, r.w, r.h);
+    let looks = t.looks.clone().unwrap_or_default();
+    let paper = if t.on { st.desk.facts.paper.clone().unwrap_or_default() } else { looks.wallpaper.clone() };
+    match st.icon(&format!("wall:{paper}")).filter(|_| !paper.is_empty()) {
+        Some(b) if ui.p.sees(r) => ui.p.image(&b, r, 10.0, 1.0),
+        _ => ui.p.fill(r, 10.0, if looks.dark { rgb(0x0c0c0e) } else { rgb(0xc9ced8) }),
+    }
+    ui.p.stroke(r, 10.0, 1.0, c.line);
+    let (dark, tint) = if t.on { (st.desk.colours.apps_dark, Some(st.desk.colours.accent)) } else { (looks.dark, looks.colour) };
+    let p = rect(r.right() - w * 0.46 - 8.0, r.bottom() - h * 0.46 - 8.0, w * 0.46, h * 0.46);
+    let (glass, ink) = if dark { (rgb(0x26262b), Color::WHITE) } else { (rgb(0xf6f6f9), Color::BLACK) };
+    ui.p.fill(p, 6.0, glass);
+    ui.p.stroke(p, 6.0, 1.0, ink.alpha(0.18));
+    ui.p.fill(rect(p.x + 8.0, p.y + 9.0, p.w * 0.5, 4.0), 2.0, ink.alpha(0.5));
+    ui.p.fill(rect(p.x + 8.0, p.y + 17.0, p.w * 0.32, 4.0), 2.0, ink.alpha(0.25));
+    if let Some(x) = tint {
+        let b = rect(p.right() - p.w * 0.36 - 7.0, p.bottom() - 15.0, p.w * 0.36, 8.0);
+        ui.p.fill(b, 4.0, rgb(x));
+        ui.p.stroke(b, 4.0, 1.0, ink.alpha(0.22));
+    }
+    if t.on {
+        ui.p.stroke(r.inset(-3.5, -3.5), 13.0, 2.5, c.accent);
     }
 }
 
@@ -136,7 +161,7 @@ fn own(l: &mut List) {
         l.ui.p.fill(s, 6.0, rgb(now));
         l.ui.p.stroke(s, 6.0, 1.0, c.text.alpha(0.18));
         l.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 18.0, r.y, 18.0, r.h), 11.0, c.dim);
-        l.ui.spot(r.inset(-10.0, 1.0), tr("Your own color"), 11.0, Act::Desk(Do::Unfold(KEY.into()))).detail = hex(now);
+        l.ui.spot(super::prefs::card(r), tr("Your own color"), super::prefs::ROUND, Act::Desk(Do::Unfold(KEY.into()))).detail = hex(now);
     }
     if !open {
         return;

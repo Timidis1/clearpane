@@ -16,7 +16,7 @@ use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
-use smooth_core::{feeds, quickadd, rect, Rect};
+use smooth_core::{quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
@@ -785,29 +785,9 @@ impl App {
                     self.say(tr("Copied"), &t);
                 }
             }
-            Act::Town(t) => {
-                self.st.drafts.insert(Field::Town, TextBox::default());
-                self.set_field(None);
-                self.set(|c| c.weather.town = Some(t));
-            }
-            Act::Follow(t) => {
-                self.st.drafts.insert(Field::Team, TextBox::default());
-                self.st.teams.clear();
-                self.set_field(None);
-                self.set(|c| c.follow(t));
-            }
-            Act::Discord(true) => {
-                self.set(|c| c.show_discord());
-                self.voice(true);
-            }
-            Act::Discord(false) => {
-                // First of all it has to stop, or it could write down again what is forgotten here.
-                self.discord = None;
-                crate::discord::forget(smooth_core::discord::app(&self.st.cfg.discord.app));
-                self.voice(false);
-            }
             Act::Call(c) => self.call(c),
-            Act::Here => jobs::here(&self.link),
+            // These are asked for in the window with the settings, which does them itself or has us do them.
+            Act::Town(_) | Act::Follow(_) | Act::Discord(_) | Act::Here | Act::Install | Act::ChooseTool(_) | Act::KeepSettings | Act::LoadSettings | Act::Claude(_) | Act::LookForUpdate => {}
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -816,49 +796,7 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::Install => {
-                if let Err(e) = crate::install::begin() {
-                    self.say(tr("That did not work"), &e.message());
-                }
-            }
-            Act::ChooseTool(t) => {
-                self.close(false);
-                jobs::choose_tool(&self.link, t);
-            }
-            Act::KeepSettings => {
-                self.close(false);
-                jobs::keep_settings(&self.link, self.st.cfg.clone());
-            }
-            Act::LoadSettings => {
-                self.close(false);
-                jobs::load_settings(&self.link);
-            }
-            Act::Claude(to) => {
-                let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
-                match &done {
-                    Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Ok(()) => {}
-                    Err(e) => self.say(tr("That did not work"), e),
-                }
-                if done.is_ok() || to == Claude::Off {
-                    self.set(|c| {
-                        c.ai.claude = to != Claude::Off;
-                        // Off is off: nothing is started either.
-                        c.ai.ask_claude &= c.ai.claude;
-                    });
-                }
-                self.after(Tick::Limits, 0);
-                self.st.claude_ready = crate::install::claude_ready();
-                self.dirty |= topic::VIEW | topic::LIMITS;
-            }
-            Act::LookForUpdate => self.look_for_update(),
-            Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-                    self.st.update.stage = Stage::Fetching(0.0);
-                    self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
-                }
-            }
+            Act::Update => self.take_update(),
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
@@ -1218,79 +1156,28 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
-            Field::Town => {
-                if let Some(t) = self.st.towns.first().cloned() {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| c.weather.town = Some(t));
-                }
-            }
-            Field::Team => {
-                if let Some(t) = self.st.teams.iter().find(|t| !self.st.cfg.sports.teams.iter().any(|x| x.same(t))).cloned() {
-                    clear(self);
-                    self.st.teams.clear();
-                    self.set_field(None);
-                    self.set(|c| c.follow(t));
-                }
-            }
-            Field::Calendar => {
-                let from = text.trim().trim_matches('"').to_string();
-                if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| {
-                        if !c.feeds.calendars.contains(&url) {
-                            c.feeds.calendars.push(url)
-                        }
-                    });
-                } else if !from.is_empty() {
-                    let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
-                    self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");
-                }
-            }
-            Field::Limits => {
-                // Explorer copies paths in quotes.
-                let from = text.trim().trim_matches('"').to_string();
-                if from.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| {
-                        if !c.ai.sources.contains(&from) {
-                            c.ai.sources.push(from)
-                        }
-                    });
-                } else if !from.is_empty() {
-                    self.say(tr("There is no such file"), &from);
-                }
-            }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            // These are in the window with the settings.
+            Field::Town | Field::Team | Field::Calendar | Field::Limits | Field::Name | Field::Words | Field::Engine | Field::Github => {}
         }
     }
-    /// Fields that hold a setting take effect when they are left.
+    pub fn take_update(&mut self) {
+        if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
+            self.st.update.stage = Stage::Fetching(0.0);
+            self.dirty |= topic::UPDATE;
+            crate::update::fetch(&self.link, r, self.run.trial);
+        }
+    }
+    /// A name takes effect when its field is left.
     pub fn commit_field(&mut self) {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
-        match f {
-            Field::FolderName => {
-                if let Some(id) = self.st.naming.take() {
-                    self.set(|c| c.bar.folders.rename(id, &t));
-                } else if let Some(id) = self.st.start_folder().map(|f| f.id) {
-                    self.arrange(|p| p.rename(id, &t));
-                }
-            }
-            Field::Name => self.set(|c| c.general.name = t),
-            Field::Words => self.set(|c| c.pill.words = t),
-            Field::Engine => {
-                let own = if t.is_empty() || t.contains("://") { t } else { format!("https://{t}") };
-                self.set(|c| c.search.own = own)
-            }
-            Field::Github => {
-                let name = feeds::github_user(&t).to_string();
-                self.set(|c| c.feeds.github = name)
-            }
-            _ => {}
+        if f != Field::FolderName {
+            return;
+        }
+        if let Some(id) = self.st.naming.take() {
+            self.set(|c| c.bar.folders.rename(id, &t));
+        } else if let Some(id) = self.st.start_folder().map(|f| f.id) {
+            self.arrange(|p| p.rename(id, &t));
         }
     }
 

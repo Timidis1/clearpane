@@ -14,6 +14,7 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod live;
 mod overlay;
 mod pick;
 mod render;
@@ -101,7 +102,7 @@ fn main() {
         }
         "--settings" => {
             outlive();
-            desk::run(desk::Room::Prefs(desk::Topic::from_word(arg(1)).unwrap_or(desk::Topic::Look)))
+            desk::run(desk::Room::Prefs(desk::Topic::from_word(arg(1)).unwrap_or(desk::Topic::System)))
         }
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::ID, env!("CARGO_PKG_VERSION")),
