@@ -1,6 +1,6 @@
 # Privacy
 
-Last changed: December 29, 2026
+Last changed: December 30, 2026
 
 Smooth Clearpane runs on your PC. It has no account, no ads and no tracking, and there is no server of ours. Nothing you do in it is sent to the
 people who make it.
@@ -37,7 +37,7 @@ Like any program that asks a website for something, Clearpane shows that website
 
 | Who | What for | When |
 |---|---|---|
-| GitHub | new versions | a few times a day, unless you switch it off |
+| GitHub | new versions | when it starts, and when the PC wakes up after half a day or more, unless you switch it off |
 | GitHub | public contributions | if you enter a name |
 | Discord | signing in, pictures | if you connect it |
 | Open-Meteo | weather and air quality for the town you chose, or for where you are to about a kilometre | if you choose one of them |
