@@ -61,8 +61,8 @@ Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>
 
 ### Keep what you like of Windows
 
-The file explorer, Task Manager, settings, title bars and right-click menu each have a switch. Turn one off under *Look* in the settings, and Windows shows
-its own again.
+The file explorer, Task Manager, settings, title bars and right-click menu each have a switch. Right-click the bar, choose *Settings*,
+and turn one off under *General*: Windows shows its own again.
 
 The home panel, clipboard, search, lyrics, virtual desktops on the bar and the rest come from Smooth 0.7.1, whose [readme](https://github.com/fursonek/smooth#what-it-does) shows them.
 What changed in each version is in the [changelog](CHANGELOG.md).
