@@ -203,6 +203,8 @@ pub enum Do {
     First(usize),
     Pick(String),
     Unfold(String),
+    /// Fold the output, or the input, or open it again.
+    Fold(bool),
     End(String),
     Place(String),
     NewTask,
@@ -348,7 +350,9 @@ pub enum News {
     /// Whose process each is, and who is signed in.
     Owners(HashMap<u32, String>, Vec<Seat>),
     Services(Vec<Service>),
-    Used(Vec<Used>),
+    /// What is known so far, and whether that is all.
+    Used(Vec<Used>, bool),
+    Starters(Vec<win_prefs::Starter>),
     Makers(HashMap<String, String>),
     About(Box<About>),
     /// What was done to whom, and what came of it.
@@ -403,6 +407,8 @@ pub struct Desk {
     pub sessions: Vec<Seat>,
     pub services: Vec<Service>,
     pub used: Option<Vec<Used>>,
+    /// More of it may come.
+    pub counting: bool,
     /// Who made what starts with Windows.
     pub makers: HashMap<String, String>,
     pub about: Option<About>,
@@ -414,6 +420,8 @@ pub struct Desk {
     pub on: Option<String>,
     pub over: Option<String>,
     pub open: HashSet<String>,
+    /// The output and the input on the page about sound.
+    pub unfolded: [bool; 2],
 
     pub facts: Facts,
     /// The apps that start with Windows instead of all of them.

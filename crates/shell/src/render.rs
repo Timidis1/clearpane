@@ -135,6 +135,10 @@ fn sing(st: &mut State) {
         t.position = 89.0;
     }
 }
+/// A line that hardly fits anywhere.
+fn sing_long(st: &mut State) {
+    st.lyrics = Some(vec![smooth_core::lyrics::Line { at: 87.0, text: "And I keep on walking down the harbour while the lamps are swaying".into() }].into());
+}
 /// What a timer says at its end.
 fn over(st: &State) -> Toast {
     let note = os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), title: tr("Time is up").into(), body: smooth_core::i18n::exact(600), source: None, ..st.notes[0].clone() };
@@ -150,11 +154,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-pieces" => {
+            use smooth_core::config::Piece::*;
+            st.cfg.status.order = vec![Clock, Symbols, Weather, Keyboard, Devices];
+            st.piece_drag = Some(crate::state::PieceDrag { monitor: 1, piece: Weather, to: 1, grip: 0.0 });
+            return Some(vec![]);
+        }
         n if n.starts_with("desk-") => {
             use crate::desk::{Room, Topic};
             crate::desk::demo_tasks(st);
             crate::desk::demo_prefs(st);
             let n = &n[5..];
+            if let Some(n) = n.strip_prefix("sound-") {
+                st.desk.trial = None;
+                st.desk.unfolded = [false, n != "folded"];
+                st.sound.sessions.push(os::audio::Session { exe: r"C:\A program with quite a long name.exe".into(), volume: 0.5, muted: false, playing: true });
+                return Some(vec![What::Desk(Room::Prefs(Topic::Sound))]);
+            }
             if n == "tasks" || n == "find" {
                 if n == "find" {
                     st.desk.find = true;
@@ -206,7 +222,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Desk(Room::Prefs(Topic::from_word(n)?))
             }
         }
-        "player" | "podcast" => {
+        "player" | "player-lyrics" | "player-lyrics-long" | "podcast" => {
+            if name.starts_with("player-lyrics") {
+                sing(st);
+            }
+            if name == "player-lyrics-long" {
+                sing_long(st);
+            }
             if name == "podcast" {
                 if let Some(t) = &mut st.track {
                     (t.duration, t.position) = (4980.0, 1330.0);
@@ -408,6 +430,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.pointed = st.switch.get(st.selected).copied();
             What::Switcher
         }
+        "folder" | "folder-rename" | "folder-over" => {
+            use smooth_core::start::Tile;
+            let id = |i: usize| st.taskbar_pins[i].clone();
+            let mut folders = smooth_core::folders::Folders::default();
+            folders.group(&id(2), &Tile::App(id(1)), "Tools");
+            folders.group(&id(3), &Tile::Folder(1), "");
+            st.numbers.insert(id(2).to_lowercase(), "3".into());
+            if name == "folder-over" {
+                st.app_drag = Some(crate::state::AppDrag { app: id(4), onto: Tile::App(id(0)), key: id(0), armed: true, x: 0.0 });
+            } else {
+                folders.group(&id(4), &Tile::Folder(1), "");
+            }
+            (st.cfg.bar.pins, st.cfg.bar.folders) = (Some(st.taskbar_pins.clone()), folders);
+            if name == "folder-rename" {
+                let mut field = TextBox::new("Tools");
+                field.select_all();
+                st.field = Some(Field::FolderName);
+                st.drafts.insert(Field::FolderName, field);
+            }
+            What::BarFolder(1)
+        }
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
@@ -577,11 +620,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Vpn)
         }
         "sound" => What::Quick(Quick::Sound),
-        "player-lyrics" => {
-            sing(st);
-            st.tab = Tab::Lyrics;
-            What::Player
-        }
         "lyrics" => {
             sing(st);
             st.tab = Tab::Lyrics;
@@ -730,6 +768,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
                     "music-lyrics" => sing(st),
+                    "music-lyrics-break" => {
+                        sing(st);
+                        st.track.as_mut()?.position = 40.0;
+                    }
+                    "music-lyrics-long" => {
+                        sing(st);
+                        sing_long(st);
+                    }
                     "music-keys" => st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false }),
                     "music-long" => {
                         st.track.as_mut()?.title = "Northern Lights over the Old Harbour".into();
@@ -922,7 +968,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             let mut sprites = vec![];
             for (i, s) in out.sprites.iter().enumerate() {
                 let (w, h) = ((s.r.w * scale * 1.5).ceil() as u32, (s.r.h * scale * 1.5).ceil() as u32);
-                let bgra = gfx.offscreen(w, h, scale * 1.5, |p| draw_sprite(p, &st.pal, &s.draw, p.area()))?;
+                let bgra = gfx.offscreen(w, h, scale * 1.5, |p| views::sprite(p, &st, ctx, &s.draw, p.area()))?;
                 let name = file(&format!("-{i}"));
                 os::image::save_png(&dir.join(&name), &Pixels { w, h, bgra })?;
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
@@ -986,7 +1032,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         }
         // As on the screen, where a dot goes beneath those before it.
         for s in out.sprites.iter().rev() {
-            draw_sprite(p, &st.pal, &s.draw, s.r);
+            views::sprite(p, st, ctx, &s.draw, s.r);
             if let Some(b) = &s.badge {
                 b.draw(p, b.place(s.r));
             }
@@ -1013,7 +1059,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
             p.inner(rect(r.x, r.y - scroll.min(h - r.h).max(0.0), r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
-                if let Some(d) = st.pin_drag.as_ref().filter(|d| d.folder.is_some() == matches!(w, What::StartFolder(_))) {
+                if let What::BarFolder(id) = w {
+                    for (t, r) in st.folded(*id, ctx.monitor).iter().zip(&ui.out.pin_cells) {
+                        views::start::bar_tile(&ui, *r, t);
+                    }
+                } else if let Some(d) = st.pin_drag.as_ref().filter(|d| d.folder.is_some() == matches!(w, What::StartFolder(_))) {
                     for (i, tile) in d.tiles.iter().enumerate() {
                         if i != d.from {
                             if let Some(&r) = ui.out.pin_cells.get(d.position(i)) {

@@ -146,7 +146,7 @@ impl App {
     }
     /// What one may want to sort by here.
     fn orders(&self) -> Vec<By> {
-        let mut v = vec![By::Name, By::Date, By::Size, By::Kind];
+        let mut v = vec![By::Name, By::Date, By::Kind, By::Size];
         for (by, _) in self.table().wanted() {
             if !v.contains(&by) {
                 v.push(by);
@@ -166,14 +166,19 @@ impl App {
             if *self.trail.here() != Place::Bin {
                 m.push(Item::row(g::MORE, tr("More"), menu::MORE, Act::SortAll));
             }
+            if let Some((by, down)) = now {
+                // The same once more turns it around.
+                let way = |on: bool, label| Item::choice(on, label, if on { Act::None } else { Act::Sort(by) });
+                m.extend([Item::Line, way(!down, tr("Ascending")), way(down, tr("Descending"))]);
+            }
             m.extend([Item::Line, Item::row(glyph::GROUP, tr("Group by"), menu::MORE, Act::GroupMenu)]);
         }
         self.open_menu(m, at, false);
     }
     pub fn group_menu(&mut self, at: Option<(i32, i32)>) {
         let now = self.order().1;
-        let mut m = vec![Item::choice(now.is_none(), tr("No groups"), Act::Group(None)), Item::Line];
-        m.extend(self.orders().into_iter().map(|b| Item::choice(now == Some(b), self.column(b), Act::Group(Some(b)))));
+        let mut m: Vec<Item> = self.orders().into_iter().map(|b| Item::choice(now == Some(b), self.column(b), Act::Group(Some(b)))).collect();
+        m.extend([Item::Line, Item::choice(now.is_none(), tr("No groups"), Act::Group(None))]);
         self.open_menu(m, at, false);
     }
 

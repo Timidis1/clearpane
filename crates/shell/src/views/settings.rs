@@ -460,6 +460,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.seconds",
             "status.date",
             "status.two_lines",
+            "status.order",
             "status.calendar",
             "status.hidden",
             "status.battery_percent",
@@ -911,6 +912,12 @@ fn islands(l: &mut List) {
         c.bar.place_tray();
     });
     l.section(island_name(Island::Status));
+    let order = tr("Drag the parts of it on the bar to put them in another order.");
+    if cfg.status.order == Piece::ALL {
+        l.note(order);
+    } else {
+        l.button(order, "", tr("Reset"), Act::Set(Rc::new(|c| c.status.order = Piece::ALL.to_vec())));
+    }
     let symbol = |l: &mut List, name: &str, s: Symbol| {
         let on = cfg.status.shows(s);
         l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));
@@ -1564,7 +1571,7 @@ fn about(l: &mut List) {
             _ => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
         }
     }
-    l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+    l.toggle(tr("Look for new versions"), tr("Asks GitHub when the PC starts; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(smooth_core::ORIGIN, "github.com/fursonek/smooth", tr("Open"), Act::Url("https://github.com/fursonek/smooth".into()));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
@@ -1638,6 +1645,7 @@ mod tests {
             "general.welcomed",
             "games.exes",
             "bar.pins",
+            "bar.folders",
             "bar.start_pins",
             "bar.hidden_apps",
             "bar.always_show",

@@ -71,6 +71,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Home => tr("Home").into(),
         What::Player => tr("Music").into(),
         What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
+        What::BarFolder(id) => st.cfg.bar.folders.get(*id).map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -124,7 +125,7 @@ pub fn topics(w: &What) -> u64 {
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | ICONS | SOUND,
-        What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start | What::StartFolder(_) | What::BarFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -189,13 +190,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
             match st.keys {
                 _ if st.pill(monitor) != Pill::Media => String::new(),
                 Some(k) if k.monitor == monitor => "keys".into(),
-                _ => {
-                    if bar::singing(st) {
-                        "words".into()
-                    } else {
-                        String::new()
-                    }
-                }
+                _ => String::new(),
             } + if st.pill_lies(monitor) { " lies" } else { "" },
         ),
         // Every game is a page of its own, so that they fade into each other.
@@ -238,6 +233,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Calendar => home::month_size(st, ctx),
         What::Start => start::size(st, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
+        What::BarFolder(id) => start::bar_folder_size(st, ctx, *id),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
@@ -274,7 +270,7 @@ pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) => 24.0,
+        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::BarFolder(_) => 24.0,
         _ => 28.0,
     };
     round * st.cfg.look.corners / 100.0
@@ -288,6 +284,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Calendar => home::month(ui),
         What::Start => start::draw(ui),
         What::StartFolder(_) => start::folder(ui),
+        What::BarFolder(id) => start::bar_folder(ui, *id),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
@@ -312,6 +309,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+/// Paint what a view has put on a layer of its own.
+pub fn sprite(p: &mut smooth_compose::Painter, st: &State, ctx: Ctx, d: &crate::ui::Drawn, r: smooth_core::Rect) {
+    use crate::ui::Drawn;
+    match d {
+        Drawn::Piece(what, held) => p.inner(r, |p| bar::paint_piece(p, st, ctx, *what, *held)),
+        d => crate::ui::draw_sprite(p, &st.pal, d, r),
+    }
+}
+
 pub use bar::singing;
 pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
@@ -320,6 +326,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Home | What::Player => home::body(ui),
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
+        What::BarFolder(id) => start::bar_folder_body(ui, *id),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
@@ -362,11 +369,11 @@ mod tests {
         let plain = pill(&st, 1);
         st.keys = Some(Keys { monitor: 1, width: 200.0, hold: false });
         assert_eq!((change(&plain, &pill(&st, 1)), change(&plain, &pill(&st, 2))), (Change::Content, Change::InPlace));
-        // The words take the place of the title, and that of the next line is no news.
+        // The title stays where it is when the words come, go on or stop.
         let line = |at| smooth_core::lyrics::Line { at, text: "La".into() };
         st.lyrics = Some([line(0.0), line(1.0)].into());
         let words = pill(&st, 2);
-        assert_eq!((change(&plain, &words), change(&words, &pill(&st, 1))), (Change::Content, Change::Content));
+        assert_eq!((change(&plain, &words), change(&words, &pill(&st, 1))), (Change::InPlace, Change::Content));
         st.track.as_mut().unwrap().position = 1.5;
         assert_eq!(change(&words, &pill(&st, 2)), Change::InPlace);
     }

@@ -6,10 +6,11 @@ use smooth_compose::{Align, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Palette;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
+use smooth_motion::{Motion, Spring};
 use std::rc::Rc;
 use windows::core::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::{ContainerVisual, SpriteVisual};
 use windows_numerics::Vector2;
 
 pub enum Item {
@@ -58,6 +59,26 @@ const WORDS: f32 = 24.0;
 const SIZE: f32 = 13.0;
 const CORNER: f32 = 16.0;
 
+/// Where a menu opens, in pixels of the screen.
+#[derive(Clone, Copy)]
+pub enum At {
+    Point(i32, i32),
+    Middle(i32, i32),
+    /// Next to the row of another menu that it belongs to: the left and right edge of that menu, and the top of the row.
+    Row(i32, i32, i32),
+}
+/// The left edge of a menu that is `w` wide, next to one from `l` to `r`: to the right if there is room, else to the left.
+fn next_to(l: f32, r: f32, w: f32, screen: (f32, f32)) -> f32 {
+    /// Two pieces of glass with a little air between them.
+    const GAP: f32 = 4.0;
+    let right = r + GAP;
+    if right + w <= screen.1 || l - screen.0 < screen.1 - r {
+        right
+    } else {
+        l - w - GAP
+    }
+}
+
 pub struct Menu {
     pub win: isize,
     _target: DesktopWindowTarget,
@@ -70,15 +91,23 @@ pub struct Menu {
     /// Everything that can be chosen, in units of the interface.
     pub spots: Vec<(Rect, Act, String)>,
     pub at: Option<usize>,
+    /// The row whose own menu is open next to this one. It stays marked.
+    pub leads: Option<usize>,
     /// Of the glass in the window, in pixels.
     origin: (f32, f32),
+    /// Moves what is on the glass, for a menu that is taller than the screen: how far it has gone, and how far it can go.
+    scroller: ContainerVisual,
+    gone: f32,
+    most: f32,
+    /// The thin bar that tells how far.
+    thumb: SpriteVisual,
     size: (f32, f32),
     scale: f32,
 }
 
 impl Menu {
     #[allow(clippy::too_many_arguments)]
-    pub fn open(gfx: &Rc<Gfx>, owner: isize, items: Vec<Item>, at: (i32, i32), centred: bool, style: &GlassStyle, pal: &Palette, motion: Motion, k: f32) -> Result<Menu> {
+    pub fn open(gfx: &Rc<Gfx>, owner: isize, items: Vec<Item>, place: At, style: &GlassStyle, pal: &Palette, motion: Motion, k: f32) -> Result<Menu> {
         let wide = |s: &str, size: f32| gfx.shared.measure(s, size, 400, None).0;
         let (mut w, mut h) = (180.0f32, PAD);
         let mut spots = vec![];
@@ -122,14 +151,26 @@ impl Menu {
             }
         }
         h += PAD;
-        let (pw, ph) = ((w * k).round(), (h * k).round());
+        let (pw, full) = ((w * k).round(), (h * k).round());
         let room = (style.shadow_reach * 1.2).ceil();
+        let at = match place {
+            At::Point(x, y) | At::Middle(x, y) => (x, y),
+            At::Row(l, _, y) => (l, y),
+        };
         let (l, t, r, b) = frame::work_area(at.0, at.1);
-        let mut x = at.0 as f32 - if centred { pw / 2.0 } else { 0.0 };
-        let mut y = at.1 as f32;
+        // Never taller than the screen: the rest is scrolled to.
+        let ph = full.min((b - t) as f32 - 12.0);
+        let mut x = match place {
+            At::Point(x, _) => x as f32,
+            At::Middle(x, _) => x as f32 - pw / 2.0,
+            At::Row(left, right, _) => next_to(left as f32, right as f32, pw, (l as f32, r as f32 - 6.0)),
+        };
+        // The first row beside the one it belongs to.
+        let beside = matches!(place, At::Row(..));
+        let mut y = at.1 as f32 - if beside { PAD * k } else { 0.0 };
         if y + ph > b as f32 - 6.0 {
             // Upwards if there is room, as every menu does.
-            y = if y - ph > t as f32 { y - ph } else { b as f32 - 6.0 - ph };
+            y = if !beside && y - ph > t as f32 { y - ph } else { b as f32 - 6.0 - ph };
         }
         x = x.min(r as f32 - 6.0 - pw).max(l as f32 + 6.0);
         y = y.max(t as f32 + 6.0);
@@ -144,13 +185,34 @@ impl Menu {
         let target = frame::target(gfx, win, &root)?;
         let glow = Frame::new(gfx, whole, 0.0, pal.raised)?;
         let layer = gfx.layer()?;
-        smooth_compose::parts::glide(&layer.visual, room, room, None)?;
-        glass.content.Children()?.InsertAtTop(&glow.visual)?;
-        glass.content.Children()?.InsertAtTop(&layer.visual)?;
-        let mut m = Menu { win, _target: target, glass, glow, layer, items, tops, spots, at: None, origin: (room, room), size: (w, h), scale: k };
+        let sight = gfx.compositor.CreateContainerVisual()?;
+        sight.SetSize(Vector2 { X: pw, Y: ph })?;
+        sight.SetClip(&gfx.compositor.CreateInsetClip()?)?;
+        smooth_compose::parts::glide(&sight, room, room, None)?;
+        let scroller = gfx.compositor.CreateContainerVisual()?;
+        scroller.Children()?.InsertAtTop(&glow.visual)?;
+        scroller.Children()?.InsertAtTop(&layer.visual)?;
+        sight.Children()?.InsertAtTop(&scroller)?;
+        glass.content.Children()?.InsertAtTop(&sight)?;
+        let most = full - ph;
+        let thumb = gfx.compositor.CreateSpriteVisual()?;
+        if most > 0.0 {
+            thumb.SetBrush(&gfx.compositor.CreateColorBrushWithColor(smooth_compose::glass::ui_color(pal.dim))?)?;
+            thumb.SetSize(Vector2 { X: (2.0 * k).round(), Y: ((ph - 2.0 * CORNER * k) * ph / full).round() })?;
+            sight.Children()?.InsertAtTop(&thumb)?;
+        }
+        let mut m = Menu { win, _target: target, glass, glow, layer, items, tops, spots, at: None, leads: None, origin: (room, room), scroller, gone: 0.0, most, thumb, size: (w, h), scale: k };
         m.paint(pal)?;
+        if most > 0.0 {
+            m.slide(None)?;
+            smooth_compose::parts::soft_edges(gfx, &m.layer, &m.scroller.cast()?, 0.0, ph, full, 30.0 * k)?;
+        }
         crate::win::visible(win, true);
-        let from = (at.0 as f32 - x + room, at.1 as f32 - y + room);
+        // It grows out of what was clicked.
+        let from = match place {
+            At::Row(_, right, y0) => (if x + pw / 2.0 > right as f32 { room } else { room + pw }, y0 as f32 - y + room),
+            _ => (at.0 as f32 - x + room, at.1 as f32 - y + room),
+        };
         m.glass.pop_in(from, motion.popover())?;
         m.point(None, motion)?;
         Ok(m)
@@ -225,11 +287,31 @@ impl Menu {
             }
         })
     }
+    /// Is a place on the screen on its glass, and not on the shadow around it?
+    pub fn holds(&self, x: i32, y: i32) -> bool {
+        let (ox, oy, ..) = frame::client(self.win);
+        let all = rect(self.origin.0, self.origin.1, self.size.0 * self.scale, (self.size.1 * self.scale).round() - self.most);
+        all.contains((x - ox) as f32, (y - oy) as f32)
+    }
+    /// Where the menu of a row belongs.
+    pub fn next_to(&self, n: usize) -> At {
+        let (ox, oy, ..) = frame::client(self.win);
+        let (left, top) = (ox as f32 + self.origin.0, oy as f32 + self.origin.1 - self.gone + self.spots[n].0.y * self.scale);
+        At::Row(left.round() as i32, (left + self.size.0 * self.scale).round() as i32, top.round() as i32)
+    }
+    /// Does this one lead to a menu of its own?
+    pub fn leads_on(&self, n: usize) -> bool {
+        let rows = self.items.iter().zip(&self.tops).filter(|(i, _)| matches!(i, Item::Row { key, .. } if *key == MORE));
+        self.spots.get(n).is_some_and(|s| rows.into_iter().any(|(_, top)| *top == s.0.y))
+    }
     /// What is at a place on the screen.
     pub fn under(&self, x: i32, y: i32) -> Option<usize> {
+        if !self.holds(x, y) {
+            return None;
+        }
         let (ox, oy, ..) = frame::client(self.win);
         let to = |v: i32, o: i32, by: f32| ((v - o) as f32 - by) / self.scale;
-        let (x, y) = (to(x, ox, self.origin.0), to(y, oy, self.origin.1));
+        let (x, y) = (to(x, ox, self.origin.0), to(y, oy, self.origin.1 - self.gone));
         self.spots.iter().position(|s| s.0.contains(x, y))
     }
     pub fn point(&mut self, at: Option<usize>, motion: Motion) -> Result<bool> {
@@ -239,12 +321,36 @@ impl Menu {
         self.at = at;
         match at {
             Some(n) => {
-                let r = self.spots[n].0.scale(self.scale).offset(self.origin.0, self.origin.1);
+                let r = self.spots[n].0.scale(self.scale);
                 self.glow.go(r, 10.0 * self.scale, motion.follow(), motion.content_in())?;
             }
             None => self.glow.hide(motion.content_out())?,
         }
         Ok(true)
+    }
+    /// Turn it by so many pixels. `false` when it is all there, or at its end.
+    pub fn scroll(&mut self, by: f32, motion: Motion) -> Result<bool> {
+        let to = (self.gone + by).clamp(0.0, self.most).round();
+        if to == self.gone {
+            return Ok(false);
+        }
+        self.gone = to;
+        self.slide(motion.follow())?;
+        Ok(true)
+    }
+    fn slide(&self, on: Option<Spring>) -> Result<()> {
+        smooth_compose::parts::glide(&self.scroller, 0.0, -self.gone, on)?;
+        let (full, k) = ((self.size.1 * self.scale).round(), self.scale);
+        let (high, end) = (full - self.most, CORNER * k);
+        // The bar and the way it goes are as long in proportion as what is seen of the menu.
+        smooth_compose::parts::glide(&self.thumb, ((self.size.0 - 4.0) * k).round(), (end + (high - 2.0 * end) * self.gone / full).round(), on)
+    }
+    /// Bring a row into sight that the keys have gone to.
+    pub fn reveal(&mut self, n: usize, motion: Motion) -> Result<bool> {
+        let r = self.spots[n].0.scale(self.scale);
+        let (air, high) = (30.0 * self.scale, (self.size.1 * self.scale).round() - self.most);
+        let (up, down) = (r.y - air - self.gone, r.bottom() + air - high - self.gone);
+        self.scroll(if up < 0.0 { up } else { down.max(0.0) }, motion)
     }
     /// The next one with the arrow keys.
     pub fn step(&self, dx: i32, dy: i32) -> usize {
@@ -271,5 +377,17 @@ impl Menu {
     }
     pub fn close(self) {
         crate::win::destroy(self.win);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_to;
+    #[test]
+    fn a_menu_opens_on_the_side_that_has_room() {
+        let screen = (0.0, 1000.0);
+        assert_eq!(next_to(100.0, 300.0, 250.0, screen), 304.0);
+        assert_eq!(next_to(700.0, 900.0, 250.0, screen), 446.0, "to the left at the right edge");
+        assert_eq!(next_to(50.0, 900.0, 250.0, screen), 904.0, "room nowhere: the bigger side, and it is moved in from there");
     }
 }

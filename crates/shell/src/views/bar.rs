@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Piece, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -457,16 +457,39 @@ pub fn device_color(percent: u8, c: &Palette) -> Color {
     }
 }
 
+/// The symbol of a piece that opens the quick settings.
 /// The symbols that open the quick settings, from left to right.
 fn symbols(st: &State) -> Vec<Symbol> {
-    let all = [
-        (Symbol::Microphone, !st.in_use.microphone.is_empty()),
-        (Symbol::Camera, !st.in_use.camera.is_empty()),
-        (Symbol::Network, true),
-        (Symbol::Sound, true),
-        (Symbol::Battery, st.battery.is_some()),
-    ];
-    all.into_iter().filter(|(s, there)| *there && st.cfg.status.shows(*s)).map(|(s, _)| s).collect()
+    use Symbol::*;
+    let there = |s: &Symbol| match s {
+        Microphone => !st.in_use.microphone.is_empty(),
+        Camera => !st.in_use.camera.is_empty(),
+        Battery => st.battery.is_some(),
+        _ => true,
+    };
+    [Microphone, Camera, Network, Sound, Battery].into_iter().filter(|s| there(s) && st.cfg.status.shows(*s)).collect()
+}
+/// All of a date in numbers is too long for an upright bar.
+fn date(st: &State, down: bool) -> String {
+    st.bar_date(if down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date })
+}
+/// What is on the status island now, in its order.
+pub fn pieces(st: &State, down: bool) -> Vec<Piece> {
+    let cfg = &st.cfg.status;
+    let dated = !date(st, down).is_empty();
+    let there = |p: Piece| match p {
+        Piece::Weather => st.weather.is_some() && cfg.shows(Symbol::Weather),
+        Piece::Keyboard => st.keyboard.layout().is_some(),
+        Piece::Devices => cfg.devices && !rings(&st.net.devices).is_empty(),
+        Piece::Symbols => !symbols(st).is_empty(),
+        Piece::Clock => dated || cfg.shows(Symbol::Clock),
+    };
+    let mut all: Vec<Piece> = cfg.order.iter().copied().filter(|p| there(*p)).collect();
+    // With everything hidden there would be no island left to click on.
+    if all.is_empty() {
+        all.push(Piece::Clock);
+    }
+    all
 }
 /// Is there always one of them to click on? What is only in use now and then does not count.
 pub fn opens_quick(st: &State) -> bool {
@@ -474,7 +497,10 @@ pub fn opens_quick(st: &State) -> bool {
 }
 /// What they say, in words.
 pub fn status(st: &State) -> Vec<String> {
-    let words = |s: &Symbol| match s {
+    symbols(st).into_iter().filter_map(|s| status_word(st, s)).collect()
+}
+fn status_word(st: &State, s: Symbol) -> Option<String> {
+    match s {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
         Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
@@ -484,8 +510,7 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
         Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
-    };
-    symbols(st).iter().filter_map(words).collect()
+    }
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
@@ -623,6 +648,184 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
 }
 
+/// The status island. Says where each piece is, along the bar.
+fn lay(f: &mut Flow, st: &State, ctx: Ctx) -> Vec<(Piece, f32, f32)> {
+    let mut all = pieces(st, f.down);
+    // The one on the pointer is there already, before it is let go.
+    let held = st.piece_drag.filter(|d| d.monitor == ctx.monitor);
+    if let Some(d) = held {
+        if let Some(from) = all.iter().position(|p| *p == d.piece) {
+            smooth_core::layout::move_item(&mut all, from, d.to);
+        }
+    }
+    let mut out = vec![];
+    f.gap(6.0);
+    for p in all {
+        let at = seat(f, st, p, held.is_some_and(|d| d.piece == p));
+        out.push((p, at.0, at.1));
+    }
+    f.gap(6.0);
+    out
+}
+/// Where the pieces of the status island are, in the order one reads.
+pub fn piece_seats(st: &State, sh: &Shared, ctx: Ctx) -> Vec<(Piece, f32, f32)> {
+    lay(&mut Flow::new(None, sh, st, ctx, Island::Status), st, ctx)
+}
+/// A piece with the place to click on around it. Says where it begins and ends.
+fn seat(f: &mut Flow, st: &State, p: Piece, held: bool) -> (f32, f32) {
+    let from = f.x;
+    let side = if f.down { 7.0 } else { 9.0 };
+    f.gap(side);
+    // Painted on a layer of its own, so that it can glide.
+    let mut dry = Flow { ui: None, sh: f.sh, c: f.c, x: f.x, h: f.h, down: f.down };
+    piece(&mut dry, st, p);
+    let at = (f.x, dry.x);
+    if let Some(ui) = &mut f.ui {
+        let r = Flow { ui: None, sh: f.sh, c: f.c, x: at.1 + ROUND, h: f.h, down: f.down }.since(at.0 - ROUND, 0.0);
+        ui.out.sprites.push(Sprite { key: piece_key(p), r, draw: Drawn::Piece(p, held), badge: None, magnify: false });
+    }
+    f.x = at.1;
+    f.gap(side);
+    let r = f.since(from, 4.0);
+    if let Some(ui) = &mut f.ui {
+        let (label, detail, tip, act) = wording(st, p);
+        let s = ui.spot(r, label, 16.0, act);
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        (s.detail, s.tip) = (detail, tip);
+    }
+    at
+}
+/// What such a button is called, what it says, and what it does.
+fn wording(st: &State, p: Piece) -> (&'static str, String, Option<String>, Act) {
+    match p {
+        Piece::Weather => (tr("Weather"), st.weather.as_ref().map_or(String::new(), |w| degrees(st, w.temp)), None, Act::Toggle(What::Weather)),
+        Piece::Keyboard => {
+            let name = st.keyboard.layout().map_or(String::new(), |l| l.name.clone());
+            (tr("Keyboard language"), name.clone(), Some(name), Act::Open(What::Menu(Menu::Keyboard)))
+        }
+        Piece::Devices => {
+            let words: Vec<_> = rings(&st.net.devices).iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
+            ("Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)))
+        }
+        Piece::Clock => {
+            let day = Date::of(st.now);
+            let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
+            let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
+            (tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens))
+        }
+        Piece::Symbols => {
+            let words = status(st);
+            (tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)))
+        }
+    }
+}
+/// How much room a piece has on both sides on its layer.
+const ROUND: f32 = 6.0;
+pub fn piece_key(p: Piece) -> String {
+    format!("piece:{p:?}")
+}
+/// What is on that layer. `held`: it is on the pointer.
+pub fn paint_piece(p: &mut smooth_compose::Painter, st: &State, ctx: Ctx, what: Piece, held: bool) {
+    let (sh, a) = (p.shared(), p.area());
+    let mut ui = Ui::new(p, st, ctx);
+    if held {
+        ui.p.fill(if st.cfg.bar.edge.upright() { a.inset(5.0, 0.0) } else { a.inset(0.0, 5.0) }, 10.0, ui.c.raised);
+    }
+    let mut f = Flow::new(Some(&mut ui), sh, st, ctx, Island::Status);
+    f.x = ROUND;
+    piece(&mut f, st, what);
+    ui.done();
+}
+fn piece(f: &mut Flow, st: &State, p: Piece) {
+    let c = f.c;
+    match p {
+        Piece::Weather => {
+            let Some(w) = &st.weather else { return };
+            f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+            f.step(5.0);
+            f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+        }
+        Piece::Keyboard => {
+            let Some(l) = st.keyboard.layout() else { return };
+            // As wide as the widest of them, so that the clock stays where it is.
+            let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
+            f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+        }
+        Piece::Devices => {
+            for (n, (d, v)) in rings(&st.net.devices).iter().enumerate() {
+                f.gap(if n > 0 { 7.0 } else { 0.0 });
+                f.add(20.0, |ui, r| {
+                    let col = device_color(*v, &c);
+                    ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
+                    ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                });
+            }
+        }
+        Piece::Symbols => {
+            let mut before = None;
+            for s in symbols(st) {
+                f.gap(match before {
+                    None => 0.0,
+                    Some(Symbol::Microphone | Symbol::Camera) => 7.0,
+                    Some(_) => 8.0,
+                });
+                sign_of(f, st, s);
+                before = Some(s);
+            }
+        }
+        Piece::Clock => {
+            let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
+            let date = date(st, f.down);
+            // With everything hidden the time stays.
+            let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty();
+            if f.down {
+                return lines(f, if clock { &time } else { "" }, &date);
+            }
+            if !clock {
+                return f.text(&date, 13.0, 400, c.dim);
+            }
+            if st.cfg.status.two_lines && !date.is_empty() {
+                let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
+                return f.add(w, |ui, r| {
+                    ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
+                    ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
+                });
+            }
+            if !date.is_empty() {
+                f.text(&date, 13.0, 400, c.dim);
+                f.gap(7.0);
+            }
+            f.sized(&time, &like, 13.5, 600, c.text);
+        }
+    }
+}
+fn sign_of(f: &mut Flow, st: &State, s: Symbol) {
+    let c = f.c;
+    match s {
+        Symbol::Microphone => f.icon(g::MIC, 13.0, c.warn),
+        Symbol::Camera => f.icon(g::CAMERA, 13.0, c.good),
+        // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+        Symbol::Network if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+        Symbol::Network => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+        Symbol::Sound => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+        Symbol::Battery => {
+            let Some(b) = &st.battery else { return };
+            f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+            let low = b.percent <= Status::LOW && !b.plugged;
+            let number = match st.cfg.status.battery_percent {
+                Percentage::Always => true,
+                Percentage::Low => low,
+                Percentage::Never => false,
+            };
+            if number {
+                f.step(3.0);
+                f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+            }
+        }
+        Symbol::Clock | Symbol::Weather => {}
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -635,115 +838,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
-            f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
-                let from = f.x;
-                // The clickable area goes under what is drawn, so reserve it first.
-                let side = if f.down { 7.0 } else { 9.0 };
-                f.gap(side);
-                draw(f);
-                f.gap(side);
-                let r = f.since(from, 4.0);
-                if let Some(ui) = &mut f.ui {
-                    let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
-                    s.detail = detail;
-                    s.tip = tip;
-                }
-            };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
-                chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.step(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
-            }
-            if let Some(l) = st.keyboard.layout() {
-                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
-                    // As wide as the widest of them, so that the clock stays where it is.
-                    let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                    f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
-                });
-            }
-            let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
-            if !rings.is_empty() {
-                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
-                chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
-                    for (n, (d, v)) in rings.iter().enumerate() {
-                        f.gap(if n > 0 { 7.0 } else { 0.0 });
-                        f.add(20.0, |ui, r| {
-                            let col = device_color(*v, &c);
-                            ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
-                        });
-                    }
-                });
-            }
-            let shown = symbols(st);
-            if !shown.is_empty() {
-                let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
-                        }
-                        match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
-                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
-                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
-                            (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
-                                let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
-                                if number {
-                                    f.step(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                });
-            }
-            // All of a date in numbers is too long for an upright bar.
-            let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
-            // With everything hidden there would be no island left to click on.
-            let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty() && f.x == 6.0;
-            if !clock && date.is_empty() {
-                f.gap(6.0);
-                return;
-            }
-            let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
-            let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
-            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
-                let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
-                if f.down {
-                    return lines(f, if clock { &time } else { "" }, &date);
-                }
-                if !clock {
-                    return f.text(&date, 13.0, 400, c.dim);
-                }
-                if st.cfg.status.two_lines && !date.is_empty() {
-                    let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
-                    return f.add(w, |ui, r| {
-                        ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
-                        ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
-                    });
-                }
-                if !date.is_empty() {
-                    f.text(&date, 13.0, 400, c.dim);
-                    f.gap(7.0);
-                }
-                f.sized(&time, &like, 13.5, 600, c.text);
-            });
-            f.gap(6.0);
+            lay(f, st, ctx);
             return;
         }
         _ => {}
@@ -1053,6 +1148,9 @@ pub struct AppButton {
 }
 pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
     let id = t.id.clone();
+    if let Some(f) = st.folder(t) {
+        return AppButton { name: f.name.clone(), act: Act::Toggle(What::BarFolder(f.id)), key: id, menu: Act::Open(What::Menu(Menu::BarFolder(f.id))) };
+    }
     match st.one(t) {
         Some(w) => AppButton { name: w.title.clone(), act: Act::One(id.clone(), w.hwnd), key: st.icon_of(&id, w.hwnd), menu: Act::Open(What::Menu(Menu::One(id, w.hwnd))) },
         None => AppButton { name: st.app_name(&id), act: Act::App(id.clone()), key: id.clone(), menu: Act::Open(What::Menu(Menu::App(id))) },
@@ -1066,7 +1164,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
         return (0.0, 0.0);
     }
     let all = st.tasks_on(ctx.monitor);
-    let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
+    let n = all.iter().filter(|t| !t.windows.is_empty() && st.folder(t).is_none()).count() as f32;
     let each = ((ctx.w * 0.42 - all.len() as f32 * SLOT) / n.max(1.0)).min(130.0).floor();
     if each < 44.0 {
         (0.0, 0.0)
@@ -1099,7 +1197,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
-        let title = if t.windows.is_empty() { 0.0 } else { title };
+        let folder = st.folder(t);
+        let title = if t.windows.is_empty() || folder.is_some() { 0.0 } else { title };
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
@@ -1126,14 +1225,28 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 (Some(p), _) => p,
                 (_, Some(Badge::Number(n))) => n.clone(),
                 _ if alert => tr("Wants your attention").into(),
+                _ if folder.is_some() => tr("Folder").into(),
                 _ => String::new(),
             };
             let icon = place(r, icon, edge);
-            let draw = match st.app_icon(&t.id) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
+            // The one on the pointer is shown in the folder it would go to.
+            let joins = st.app_drag.as_ref().filter(|d| d.armed && d.key == key);
+            let apps = folder.map(|f| f.apps.clone()).or_else(|| joins.map(|_| vec![t.id.clone()]));
+            let (draw, size) = match (apps, st.app_icon(&t.id)) {
+                (Some(mut v), _) => {
+                    // Those that are out of sight are not in it for now.
+                    v.retain(|a| !st.cfg.bar.hidden_apps.contains(a));
+                    if let Some(d) = joins {
+                        v.truncate(3);
+                        v.push(d.app.clone());
+                    }
+                    let size = icon.w * if joins.is_some() { 1.36 } else { 1.15 };
+                    (Drawn::Folder(super::start::folder_parts(st, v.iter().map(String::as_str))), size)
+                }
+                (None, Some(b)) => (Drawn::Icon(b, 1.0), icon.w),
+                (None, None) => (Drawn::Letter(name), icon.w),
             };
-            ui.out.sprites.push(Sprite { key: key.clone(), r: icon, draw, badge, magnify: true });
+            ui.out.sprites.push(Sprite { key: key.clone(), r: icon.center(size, size), draw, badge, magnify: true });
             if alert {
                 ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0, c.warn.alpha(0.22));
             }
@@ -1239,36 +1352,42 @@ const COVER: f32 = 48.0;
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
     let full = ui.p.measure(&t.title, 13.0, 600);
-    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+    let words = has_words(st);
+    let (title, artist) = if t.artist.is_empty() && !words { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
     let style = Ui::style(13.0, 600, c.text, Align::Left);
     if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
         ui.out.marquee = Some((title, t.title.clone(), style));
     } else {
         ui.p.text(&t.title, title, style);
     }
-    if let Some(a) = artist {
-        ui.text(&t.artist, a, 11.5, 400, c.dim);
+    let Some(a) = artist else { return };
+    if !words {
+        return ui.text(&t.artist, a, 11.5, 400, c.dim);
     }
+    // The title never moves. Below it are the words, and who sings them while there are none.
+    ui.out.verse = Some(match sung(st, ui.p.shared()).0 {
+        Some(line) => (a, line, Ui::style(WORDS.0, WORDS.1, c.text, Align::Left)),
+        None => (a, t.artist.clone(), Ui::style(11.5, 400, c.dim, Align::Left)),
+    });
 }
 
-/// How wide the words of a song may be. One width for all of them, or the neighbours would move with every line.
-const LYRIC: f32 = 300.0;
+/// How wide a song in the pill can be, and at least is if there are words to it. That is one width for all of the lines, or
+/// the neighbours would move with every one. A longer line comes in parts.
+const SONG: f32 = 210.0;
+const SUNG: f32 = 180.0;
+/// How large and how bold they are.
+const WORDS: (f32, u16) = (12.0, 400);
+fn has_words(st: &State) -> bool {
+    st.lyrics.as_ref().is_some_and(|l| !l.is_empty())
+}
 /// Whether the pill shows the words of the song.
 pub fn singing(st: &State) -> bool {
-    st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
+    has_words(st) && st.music().is_some_and(|t| t.playing)
 }
-fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
-    let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
-    let song = [t.title.as_str(), t.artist.as_str()];
-    let (line, below) = match line {
-        Some(l) => (l, song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
-        None => (song[0], song[1].to_string()),
-    };
-    // A long line is written smaller before it is cut short.
-    let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
-    let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
-    ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+/// The part of the words that is sung now, and when the next one comes if that is still the same line.
+pub fn sung(st: &State, sh: &Shared) -> (Option<String>, Option<f64>) {
+    let (Some(lines), Some(t)) = (st.lyrics.as_ref(), st.music().filter(|_| singing(st))) else { return (None, None) };
+    smooth_core::lyrics::sung(lines, t.now(), |s| sh.measure(s, WORDS.0, WORDS.1, None).0 <= SUNG)
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
@@ -1355,13 +1474,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let shown = w.clamp(60.0, SONG);
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
-                if singing(st) {
-                    f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
-                } else {
-                    f.add(shown, |ui, r| song(ui, st, t, r));
-                }
+                f.add(if has_words(st) { shown.max(SUNG) } else { shown }, |ui, r| song(ui, st, t, r));
                 f.gap(14.0);
                 f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
                 f.gap(16.0);
@@ -1449,7 +1564,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(8.0);
             if let Some(p) = file {
                 f.add(30.0, |ui, r| {
-                    ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
+                    ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Open file location"), Act::Reveal(p.clone()));
                 });
             }
             if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
@@ -1858,6 +1973,25 @@ mod tests {
         }
     }
     #[test]
+    fn the_words_of_a_song_do_not_make_the_pill_much_longer() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.lyrics = true;
+        st.track = Some(smooth_platform::media::Track { title: "A song with quite a long title of its own".into(), artist: "Somebody".into(), ..crate::state::tests::track("player", true) });
+        let wide = |st: &State| size(st, &sh, crate::ui::tests::screen(1080.0), Island::Pill).0;
+        let plain = wide(&st);
+        let long = "word ".repeat(40);
+        for text in ["", "Oh", &long] {
+            st.lyrics = Some(vec![smooth_core::lyrics::Line { at: 0.0, text: text.into() }].into());
+            assert!(singing(&st));
+            assert!((wide(&st) - plain).abs() <= 1.0, "{} instead of {plain}", wide(&st));
+        }
+        // Next to a short title it is still in bounds.
+        st.track.as_mut().unwrap().title = "Oh".into();
+        assert!(wide(&st) <= plain);
+    }
+    #[test]
     fn the_island_of_the_desktops_stays_as_wide_whichever_is_shown() {
         use super::*;
         use smooth_platform::desks;
@@ -2046,6 +2180,36 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn the_pieces_of_the_clock_can_be_moved() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        for edge in [Edge::Bottom, Edge::Left] {
+            let mut st = State::new(Default::default(), plain());
+            st.cfg.bar.edge = edge;
+            let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+            let names = |st: &State| piece_seats(st, &sh, ctx).iter().map(|p| p.0).collect::<Vec<_>>();
+            assert_eq!(names(&st), [Piece::Symbols, Piece::Clock]);
+            // On the pointer it is where it would go, but only on its own screen.
+            st.piece_drag = Some(crate::state::PieceDrag { monitor: 1, piece: Piece::Clock, to: 0, grip: 0.0 });
+            let seats = piece_seats(&st, &sh, ctx);
+            assert_eq!(names(&st), [Piece::Clock, Piece::Symbols]);
+            assert!(seats.iter().all(|p| p.1 < p.2) && seats.windows(2).all(|p| p[0].2 <= p[1].1), "{seats:?}");
+            assert!(seats.last().unwrap().2 < edge.turn(size(&st, &sh, ctx, Island::Status)).0);
+            st.piece_drag.as_mut().unwrap().monitor = 2;
+            assert_eq!(names(&st), [Piece::Symbols, Piece::Clock]);
+            // What is hidden has no place.
+            st.piece_drag = None;
+            st.cfg.status.put(Piece::Clock, None);
+            st.cfg.status.show(Symbol::Network, false);
+            assert_eq!(names(&st), [Piece::Clock, Piece::Symbols]);
+            // The date goes along with the time, and stays without it.
+            st.cfg.status.show(Symbol::Clock, false);
+            assert_eq!(names(&st), [Piece::Clock, Piece::Symbols]);
+            st.cfg.status.date = DateShows::Off;
+            assert_eq!(names(&st), [Piece::Symbols]);
+        }
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

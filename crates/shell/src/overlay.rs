@@ -105,6 +105,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         w if in_the_middle(w) => layout::middle(ctx, s),
         w if centred(st, w) => views::start::middle(st, ctx, s),
         What::StartFolder(_) => p.from.center(s.0, s.1),
+        What::Menu(_) if p.from.w > 0.0 => layout::next_to(st, ctx, p.from, s),
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
@@ -181,6 +182,8 @@ impl Side {
 pub struct Shown {
     pub panel: Option<Panel>,
     pub menu: Option<Panel>,
+    /// Those that opened next to it, each beside a row of the one before.
+    pub subs: Vec<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
@@ -194,6 +197,8 @@ pub struct Shown {
 /// The layers of a screen, from the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
+    /// A menu next to the one, and so on.
+    Sub(u8),
     Menu,
     Sheet,
     Pop,
@@ -202,6 +207,21 @@ pub enum Slot {
     Bar(Island),
 }
 
+/// As many menus can be open next to the first one.
+pub const SUBS: usize = 5;
+impl Slot {
+    /// How many menus are before this one, if it is one.
+    pub fn level(self) -> Option<usize> {
+        match self {
+            Slot::Menu => Some(0),
+            Slot::Sub(n) => Some(n as usize + 1),
+            _ => None,
+        }
+    }
+    pub fn of_level(n: usize) -> Slot {
+        n.checked_sub(1).map_or(Slot::Menu, |n| Slot::Sub(n as u8))
+    }
+}
 /// How often to ask again for the same strip. Explorer may have its reasons, and asking moves maximised windows.
 const STRIP_TRIES: u8 = 5;
 
@@ -255,6 +275,7 @@ pub struct Overlay {
     pop: Option<Surface>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
+    subs: [Option<Surface>; SUBS],
     tip: Option<Surface>,
     /// Who has joined the voice channel, above its island. Clicks go through it.
     bubble: Option<Surface>,
@@ -354,6 +375,7 @@ impl Overlay {
             pop: None,
             sheet: None,
             menu: None,
+            subs: Default::default(),
             tip: None,
             bubble: None,
             cargo: None,
@@ -451,7 +473,7 @@ impl Overlay {
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let own = self.bar.iter_mut().map(|b| &mut b.1).chain(self.cards.iter_mut().map(|c| &mut c.1));
-        for s in own.chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
+        for s in own.chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().chain(&mut self.subs).flatten()) {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -637,6 +659,12 @@ impl Overlay {
         // Beside an upright bar a panel comes out of its island and goes back into it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
+            if let What::BarFolder(id) = w {
+                // Out of its button, and back into it.
+                let apps = bar.iter().find(|b| b.0 == Island::Apps && side.shows(b.0)).map(|b| &b.1)?;
+                let r = apps.page.out.sprites.iter().find(|s| s.key == smooth_core::folders::key(*id))?.r;
+                return Some(Shape { rect: px(r.offset(apps.rect.x, apps.rect.y), scale), radius: r.h * 0.3 * scale });
+            }
             let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
@@ -794,15 +822,17 @@ impl Overlay {
         let joined = joined.map(|i| Panel { what: What::Joined, monitor: self.m.id, from: i.1 });
         let popover = floating(&panel, false);
         let grows = if popover.as_ref().is_some_and(|p| centred(st, &p.what)) { (0.5, 0.5) } else { grow };
+        let opens = (st.rtl as u8 as f32, 0.0);
         let slots = [
             (&mut self.pop, popover, grows),
             (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) }),
             // It opens to where one reads on.
-            (&mut self.menu, menu, (st.rtl as u8 as f32, 0.0)),
+            (&mut self.menu, menu, opens),
             (&mut self.tip, tip, grow),
             (&mut self.bubble, joined, grow),
         ];
-        for (slot, want, anchor) in slots {
+        let subs = self.subs.iter_mut().enumerate().map(|(n, s)| (s, shown.subs.get(n).filter(|p| p.monitor == self.m.id).cloned(), opens));
+        for (slot, want, anchor) in slots.into_iter().chain(subs) {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
@@ -852,7 +882,7 @@ impl Overlay {
                         continue;
                     }
                     let at = match &p.what {
-                        What::Menu(_) => (p.from.x, p.from.y),
+                        What::Menu(_) => (if r.x < p.from.x { r.right() } else { p.from.x.max(r.x) }, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         What::Switcher => foot(r),
                         _ => edge.turn((edge.turn(p.from.center_point()).0, edge.turn(foot(r)).1)),
@@ -1071,7 +1101,7 @@ impl Overlay {
     }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().chain(&self.subs).flatten()) {
             let _ = s.glass.settle();
         }
     }
@@ -1147,7 +1177,9 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain(self.cards.iter().map(|c| &c.1)).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in
+            self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain(self.cards.iter().map(|c| &c.1)).chain([&self.pop, &self.sheet, &self.menu].into_iter().chain(&self.subs).flatten())
+        {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
         }
@@ -1194,7 +1226,9 @@ impl Overlay {
         for (_, s) in &mut self.cards {
             s.swapped = false;
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
+        for (slot, s) in
+            [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)].into_iter().chain(self.subs.iter_mut().enumerate().map(|(n, s)| (Slot::Sub(n as u8), s)))
+        {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
@@ -1209,6 +1243,7 @@ impl Overlay {
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),
+            Slot::Sub(n) => self.subs.get(n as usize)?.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
             Slot::Card(k) => self.cards.iter().find(|c| c.0 == k).map(|c| &c.1),
@@ -1220,6 +1255,7 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
+            Slot::Sub(n) => self.subs.get_mut(n as usize)?.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
             Slot::Card(k) => self.cards.iter_mut().find(|c| c.0 == k).map(|c| &mut c.1),
@@ -1253,7 +1289,7 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu];
+        let mut slots: Vec<_> = (0..=SUBS).rev().map(Slot::of_level).collect();
         slots.extend(self.cards().map(Slot::Card));
         slots.extend([Slot::Sheet, Slot::Pop]);
         // An open panel covers its neighbours.
@@ -1570,7 +1606,7 @@ impl Overlay {
             }
         };
         let own = self.bar.iter_mut().map(|b| &mut b.1).chain(self.cards.iter_mut().map(|c| &mut c.1));
-        for s in own.chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().flatten()) {
+        for s in own.chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.bubble, &mut self.cargo].into_iter().chain(&mut self.subs).flatten()) {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));

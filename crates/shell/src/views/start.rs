@@ -1,8 +1,9 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::Painter;
 use smooth_core::applist::{self, Row};
-use smooth_core::color::{rgb, Color};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::Tile;
@@ -231,6 +232,20 @@ fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone
     }
 }
 
+/// A folder on the bar: as flat as everything else there, with its first apps as large as they can be.
+pub fn draw_folder(p: &Painter, c: &Palette, all: &[Drawn], r: Rect) {
+    crate::ui::plate(p, c, r, r.h * 0.3, c.text.alpha(0.13));
+    let n = all.len().min(4);
+    let (size, off) = (r.h * 0.39, r.h * 0.215);
+    for (i, d) in all.iter().take(4).enumerate() {
+        let y = if n <= 2 { 0.0 } else { off * if i < 2 { -1.0 } else { 1.0 } };
+        crate::ui::draw_sprite(p, c, d, r.center(size, size).offset(off * if i % 2 == 0 { -1.0 } else { 1.0 }, y));
+    }
+}
+pub fn folder_parts<'a>(st: &State, apps: impl Iterator<Item = &'a str>) -> Vec<Drawn> {
+    apps.take(4).map(|id| st.app_icon(id).map_or_else(|| Drawn::Letter(st.app_name(id)), |b| Drawn::Icon(b, 1.0))).collect()
+}
+
 pub fn drag_icon(ui: &Ui, tile: &Tile) {
     let r = ui.p.area().center(ICON_SIZE, ICON_SIZE);
     match tile {
@@ -250,19 +265,80 @@ pub fn folder_size(st: &State, ctx: Ctx) -> (f32, f32) {
     (436.0, height.min(size(st, ctx).1 - 32.0))
 }
 
+/// The name of a folder over what is in it, to be changed by a click.
+fn folder_name(ui: &mut Ui, header: Rect, name: &str, edit: Act) {
+    if ui.st.field == Some(Field::FolderName) {
+        ui.field(header.inset(if header.w > 300.0 { 24.0 } else { 4.0 }, 0.0), Field::FolderName, tr("Folder name"), None, 16.0);
+    } else {
+        let width = (ui.p.measure(name, 16.0, 600) + 32.0).clamp(72.0, header.w);
+        let title = header.center(width, header.h);
+        let s = ui.spot(title, name, 12.0, edit);
+        s.tip = Some(tr("Rename").into());
+        ui.center(name, title.inset(8.0, 0.0), 16.0, 600, ui.c.text);
+    }
+}
+
+/// How many apps of a folder on the bar are next to each other: about as many as below each other.
+fn abreast(n: usize) -> usize {
+    (1..).find(|c| c * c >= n).unwrap().clamp(2, 5)
+}
+pub fn bar_folder_size(st: &State, ctx: Ctx, id: u32) -> (f32, f32) {
+    let n = st.folded(id, ctx.monitor).len();
+    let cols = abreast(n);
+    (cols as f32 * TILE + 28.0, (n.div_ceil(cols).max(1) as f32 * TILE + 66.0).min(ctx.h - 90.0))
+}
+pub fn bar_folder(ui: &mut Ui, id: u32) {
+    let Some(f) = ui.st.cfg.bar.folders.get(id) else { return };
+    let n = ui.st.folded(id, ui.ctx.monitor).len();
+    let mut a = ui.p.area().inset(14.0, 12.0);
+    folder_name(ui, a.cut_top(34.0), &f.name, Act::NameFolder(id));
+    a.cut_top(8.0);
+    ui.out.body = Some((a, TILE * n.div_ceil(abreast(n)).max(1) as f32));
+}
+/// One of the apps in it. Each is on a layer of its own, so they come one after another and glide.
+pub fn bar_tile(ui: &Ui, r: Rect, t: &smooth_core::tasks::Task) {
+    paint_tile(ui, r, &Tile::App(t.id.clone()), None);
+    let icon = tile_icon(r.inset(4.0, 3.0));
+    if let Some(b) = ui.st.badge(t) {
+        b.draw(ui.p, b.place(icon));
+    }
+    if !t.windows.is_empty() {
+        let w = if t.windows.len() > 1 { 9.0 } else { 4.0 };
+        ui.p.fill(rect(icon.cx() - w / 2.0, icon.bottom() + 3.0, w, 4.0), 2.0, if ui.st.alert(t) { ui.c.warn } else { ui.c.accent });
+    }
+}
+pub fn bar_folder_body(ui: &mut Ui, id: u32) {
+    let st = ui.st;
+    let tasks = st.folded(id, ui.ctx.monitor);
+    let cols = abreast(tasks.len());
+    let mut a = ui.p.area();
+    for row in tasks.chunks(cols) {
+        for (i, r) in a.cut_top(TILE).columns(cols, 0.0).into_iter().enumerate() {
+            ui.out.pin_cells.push(r);
+            let Some(t) = row.get(i).filter(|_| st.pin_drag.is_none()) else { continue };
+            let q = r.inset(4.0, 3.0);
+            let (name, badge, alert) = (st.app_name(&t.id), st.badge(t), st.alert(t));
+            let s = ui.spot(q, &name, 16.0, Act::App(t.id.clone()));
+            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+            s.tip = Some(name);
+            s.detail = match &badge {
+                _ if alert => tr("Wants your attention").into(),
+                Some(crate::ui::Badge::Number(n)) => n.clone(),
+                _ => String::new(),
+            };
+        }
+    }
+    if let Some(d) = &st.pin_drag {
+        if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == smooth_core::start::Target::Insert) {
+            ui.chosen(r.inset(5.0, 4.0), 16.0, 0.13);
+        }
+    }
+}
+
 pub fn folder(ui: &mut Ui) {
     let Some(f) = ui.st.start_folder() else { return };
     let mut a = ui.p.area().inset(PAD, PAD);
-    let header = a.cut_top(38.0);
-    if ui.st.field == Some(Field::FolderName) {
-        ui.field(header.inset(24.0, 0.0), Field::FolderName, tr("Folder name"), None, 16.0);
-    } else {
-        let width = (ui.p.measure(&f.name, 16.0, 600) + 32.0).clamp(72.0, header.w);
-        let title = header.center(width, header.h);
-        let s = ui.spot(title, &f.name, 12.0, Act::EditFolder(f.id));
-        s.tip = Some(tr("Rename").into());
-        ui.center(&f.name, title.inset(8.0, 0.0), 16.0, 600, ui.c.text);
-    }
+    folder_name(ui, a.cut_top(38.0), &f.name, Act::EditFolder(f.id));
     a.cut_top(6.0);
     ui.out.body = Some((a, TILE * f.apps.len().div_ceil(FOLDER_COLS).max(1) as f32));
 }

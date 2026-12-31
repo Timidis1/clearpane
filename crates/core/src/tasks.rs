@@ -388,7 +388,12 @@ pub struct Shortcut {
 pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
-        let id = mend_pin(p, shortcuts, apps, shared);
+        let mut id = mend_pin(p, shortcuts, apps, shared);
+        if out.contains(&id) {
+            // Two that stand for the same app are still two on the taskbar, so the second goes by its shortcut.
+            let Some(s) = shortcuts.iter().find(|s| s.id == *p && *p != id && !s.file.is_empty()) else { continue };
+            id.clone_from(&s.file);
+        }
         if !out.contains(&id) {
             out.push(id);
         }
@@ -397,17 +402,38 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)], shar
 }
 
 pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: &[&str]) -> String {
-    let known = apps.iter().any(|a| a.0 == p);
+    if let Some(a) = apps.iter().find(|a| a.0.eq_ignore_ascii_case(p)) {
+        return a.0.into();
+    }
     let shortcut = shortcuts.iter().find(|s| s.id == p);
     let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
-    let app = if known { None } else { match_window("", exe, "", "", apps, shared) };
-    match app {
+    match match_window("", exe, "", "", apps, shared) {
         Some(i) => apps[i].0,
-        None if known || apps.is_empty() => p,
-        None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
-        None => exe,
+        None if apps.is_empty() => p,
+        None if exe.contains(":\\") => exe,
+        // A part of Windows or a program on another computer is started by its shortcut. An app from the Store has none.
+        None => shortcut.map(|s| s.file.as_str()).filter(|f| !f.is_empty()).unwrap_or(p),
     }
     .to_string()
+}
+
+/// What is pinned to the taskbar, each under a name of its own. Shortcuts that start the same program in different ways
+/// can have the same one, and then the later ones go by their files.
+pub fn distinct(pins: Vec<Shortcut>) -> Vec<Shortcut> {
+    let mut out: Vec<Shortcut> = vec![];
+    let has = |out: &[Shortcut], id: &str| out.iter().any(|o| o.id.eq_ignore_ascii_case(id));
+    for mut p in pins {
+        if !p.file.is_empty() && out.iter().any(|o| o.file == p.file) {
+            continue;
+        }
+        if has(&out, &p.id) {
+            p.id.clone_from(&p.file);
+        }
+        if !p.id.is_empty() && !has(&out, &p.id) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// The app that a shortcut or a program stands for when somebody puts it on the bar. One in no list of apps goes by its
@@ -723,6 +749,30 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps, &[]), good);
         assert_eq!(mend(&pins, &shortcuts, &[], &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn no_pin_of_the_taskbar_is_lost() {
+        let apps = [("Browser", r"C:\B\browser.exe"), ("Store_x!App", "")];
+        let of = |id: &str, program: &str, file: &str| Shortcut { id: id.into(), program: program.into(), file: file.into() };
+        let pinned = distinct(vec![
+            of("Browser", r"C:\B\browser.exe", r"C:\Pins\Browser.lnk"),
+            // Without a name of its own it goes by its program, which is the same app.
+            of(r"C:\B\browser.exe", "", r"C:\Pins\Work.lnk"),
+            of(r"C:\B\browser.exe", "", r"C:\Pins\Bank.lnk"),
+            of("Store_X!App", "", ""),
+            of("Hidden_x!App", "", ""),
+            of("Other_x!App", "", ""),
+            of("::{26EE0668}", "::{26EE0668}", r"C:\Pins\Control Panel.lnk"),
+            of(r"\\server\tool.exe", r"\\server\tool.exe", r"C:\Pins\Tool.lnk"),
+            // Really the same one again.
+            of("Browser", r"C:\B\browser.exe", r"C:\Pins\Browser.lnk"),
+            of("", "", ""),
+        ]);
+        let pins: Vec<String> = pinned.iter().map(|p| p.id.clone()).collect();
+        let want = ["Browser", r"C:\Pins\Work.lnk", r"C:\Pins\Bank.lnk", "Store_x!App", "Hidden_x!App", "Other_x!App", r"C:\Pins\Control Panel.lnk", r"C:\Pins\Tool.lnk"];
+        let good = mend(&pins, &pinned, &apps, &[]);
+        assert_eq!(good, s(&want));
+        assert_eq!(mend(&good, &pinned, &apps, &[]), good, "and they stay");
     }
     #[test]
     fn profiles_of_a_browser_stay_apart() {

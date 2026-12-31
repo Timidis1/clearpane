@@ -92,7 +92,7 @@ pub fn draw(ui: &mut Ui, key: u16) {
         Popup::Note(t) => {
             super::note::face(ui, t, picture);
             if let To::File(p) = &t.to {
-                ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
+                ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::FOLDER, tr("Open file location"), Act::Reveal(p.clone()));
                 a.cut_right(6.0);
             }
             if let Some((label, name, act, w)) = super::note::extra(ui.p.shared(), t) {

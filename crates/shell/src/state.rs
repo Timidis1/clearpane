@@ -9,6 +9,7 @@ use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, 
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::folders;
 use smooth_core::habits::Habits;
 use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
@@ -41,6 +42,8 @@ pub enum What {
     Calendar,
     Start,
     StartFolder(u32),
+    /// The apps of a folder on the bar.
+    BarFolder(u32),
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -86,6 +89,7 @@ pub enum Menu {
     One(String, isize),
     StartApp(String),
     StartFolder(u32),
+    BarFolder(u32),
     /// The letters all apps begin with.
     Letters,
     /// Asks first: many uninstallers do not.
@@ -386,6 +390,11 @@ pub enum Act {
     Ungroup(u32),
     /// Put an app into a folder, or into a new one together with another.
     Group(String, Tile),
+    /// The same for the folders on the bar.
+    NameFolder(u32),
+    Scatter(u32),
+    IntoFolder(String, Tile),
+    TakeOut(String),
     /// Take over what is pinned in the Start menu of Windows.
     TakePins,
     /// Open or close a folder in the list of all apps.
@@ -767,6 +776,28 @@ pub enum Pill {
 /// Start, end, title, place, number of an own event, address of its video call.
 pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>);
 
+/// An app of the bar that is held over another one, or over a folder. `armed`: long enough to mean it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppDrag {
+    pub app: String,
+    pub onto: Tile,
+    /// The button of that.
+    pub key: String,
+    pub armed: bool,
+    /// Where along the bar the pointer is.
+    pub x: f32,
+}
+
+/// A piece of the status island being moved, and the place among the others it would get now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PieceDrag {
+    pub monitor: isize,
+    pub piece: smooth_core::config::Piece,
+    /// How far from its middle it is held, along the bar.
+    pub grip: f32,
+    pub to: usize,
+}
+
 /// A tray icon on the pointer. The settings change when it is let go.
 pub struct TrayDrag {
     pub key: String,
@@ -908,6 +939,10 @@ pub struct State {
     /// What programs have put under the previews of their windows.
     pub thumbs: HashMap<isize, Vec<ThumbButton>>,
     pub tray_drag: Option<TrayDrag>,
+    pub piece_drag: Option<PieceDrag>,
+    pub app_drag: Option<AppDrag>,
+    /// The folder on the bar that is being given a name.
+    pub naming: Option<u32>,
 
     pub weather: Option<Weather>,
     /// The day whose hours the weather shows.
@@ -992,6 +1027,8 @@ pub struct State {
     pub kinds: Vec<(String, String)>,
     /// Empty while they are being collected.
     pub extras: Vec<smooth_core::extras::Page>,
+    /// The menus that are open next to the first one.
+    pub led: Vec<Menu>,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -1128,6 +1165,9 @@ impl State {
             tray: vec![],
             thumbs: Default::default(),
             tray_drag: None,
+            piece_drag: None,
+            app_drag: None,
+            naming: None,
             weather: None,
             forecast: 0,
             towns: vec![],
@@ -1184,6 +1224,7 @@ impl State {
             spot: Default::default(),
             kinds: vec![],
             extras: vec![],
+            led: vec![],
             installed: false,
             settings_at: (0.0, 0.0),
         }
@@ -1447,20 +1488,38 @@ impl State {
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         let all = self.apps_on(monitor);
-        if self.cfg.bar.several == Several::Apart {
-            smooth_core::tasks::apart(all, &self.opened)
-        } else {
-            all
+        let all = if self.cfg.bar.several == Several::Apart { smooth_core::tasks::apart(all, &self.opened) } else { all };
+        folders::fold(all, &self.cfg.bar.folders)
+    }
+    /// The folder that a button stands for.
+    pub fn folder(&self, t: &Task) -> Option<&Folder> {
+        self.cfg.bar.folders.get(folders::of_key(&t.id)?)
+    }
+    /// The apps in a folder of the bar, as that screen has them.
+    pub fn folded(&self, id: u32, monitor: isize) -> Vec<Task> {
+        let Some(f) = self.cfg.bar.folders.get(id) else { return vec![] };
+        let mut all = self.apps_on(monitor);
+        all.retain(|t| f.apps.contains(&t.id));
+        all.sort_by_key(|t| f.apps.iter().position(|a| *a == t.id));
+        all
+    }
+    /// The apps behind a button of the bar.
+    pub fn behind(&self, a: &Act) -> Vec<String> {
+        match a {
+            Act::Toggle(What::BarFolder(id)) => self.cfg.bar.folders.get(*id).map_or(vec![], |f| f.apps.clone()),
+            a => a.app().cloned().into_iter().collect(),
         }
     }
     /// The window that a button stands for, if each has its own.
     pub fn one(&self, t: &Task) -> Option<&os::wins::Win> {
-        let w = t.windows.first().filter(|_| self.cfg.bar.several == Several::Apart)?;
+        let w = t.windows.first().filter(|_| self.cfg.bar.several == Several::Apart && self.folder(t).is_none())?;
         self.wins.iter().find(|x| x.hwnd == *w)
     }
     /// The picture on the bar that a window of an app has: that of the app, or one of its own.
     pub fn icon_of(&self, id: &str, window: isize) -> String {
-        if self.cfg.bar.several == Several::Apart {
+        if let Some(f) = self.cfg.bar.folders.with(id) {
+            folders::key(f.id)
+        } else if self.cfg.bar.several == Several::Apart {
             format!("{id}#{window}")
         } else {
             id.to_string()
@@ -1717,6 +1776,15 @@ impl State {
         if !self.cfg.bar.badges {
             return None;
         }
+        if self.folder(t).is_some() {
+            let all: Vec<Badge> = self.parts(t).iter().filter_map(|t| self.badge(t)).collect();
+            let sum: u32 = all.iter().filter_map(|b| if let Badge::Number(n) = b { n.trim_end_matches('+').parse().ok() } else { None }).fold(0, u32::saturating_add);
+            return match sum {
+                0 => all.into_iter().next(),
+                1..100 => Some(Badge::Number(sum.to_string())),
+                _ => Some(Badge::Number("99+".into())),
+            };
+        }
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
         let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
@@ -1726,8 +1794,16 @@ impl State {
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
         t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
     }
+    /// The apps of a folder with the windows that its button has.
+    fn parts(&self, t: &Task) -> Vec<Task> {
+        let own = |id: &String| t.windows.iter().copied().filter(|w| self.owner.get(w) == Some(id)).collect();
+        self.folder(t).map_or(vec![], |f| f.apps.iter().map(|id| Task { id: id.clone(), windows: own(id), pinned: true }).collect())
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
+        if self.folder(t).is_some() {
+            return self.parts(t).iter().any(|t| self.alert(t));
+        }
         let here = |a: &Agent| match a.within[..] {
             [] => !t.windows.is_empty() && self.app_by(a.by).is_some_and(|p| p.id == t.id),
             _ => self.window(a).is_some_and(|w| t.windows.contains(&w.hwnd)),
@@ -1933,6 +2009,32 @@ pub mod tests {
         st.opened = vec![11, 10];
         assert_eq!(shown(&st, 1), "pin0 a1 a1 b1 c1");
         assert_eq!(st.tasks_on(1).iter().filter_map(|t| st.one(t)).map(|w| w.hwnd).collect::<Vec<_>>(), [11, 10, 12, 13]);
+    }
+    #[test]
+    fn a_folder_on_the_bar_speaks_for_its_apps() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let task = |id: &str, windows: &[isize]| Task { id: id.into(), windows: windows.to_vec(), pinned: true };
+        st.tasks = vec![task("a", &[1]), task("b", &[2, 3]), task("c", &[]), task("d", &[4])];
+        for (w, id) in [(1, "a"), (2, "b"), (3, "b"), (4, "d")] {
+            st.owner.insert(w, id.into());
+        }
+        st.cfg.bar.folders.group("d", &Tile::App("b".into()), "Tools");
+        for several in [Several::Show, Several::Apart] {
+            st.cfg.bar.several = several;
+            let all = st.tasks_on(1);
+            assert_eq!(all.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "folder:1", "c"]);
+            assert!(all[1].windows == [2, 3, 4] && st.one(&all[1]).is_none() && st.folder(&all[1]).is_some_and(|f| f.name == "Tools"));
+        }
+        assert_eq!(st.folded(1, 1), [task("b", &[2, 3]), task("d", &[4])]);
+        assert_eq!((st.icon_of("d", 4), st.icon_of("a", 1)), ("folder:1".into(), "a#1".into()));
+        assert_eq!(st.behind(&Act::Toggle(What::BarFolder(1))), ["b", "d"]);
+        let folder = st.tasks_on(1).remove(1);
+        assert!(st.badge(&folder).is_none() && !st.alert(&folder));
+        st.numbers.extend([("b".to_string(), "4".to_string()), ("d".to_string(), "3".to_string()), ("a".to_string(), "9".to_string())]);
+        st.attention.insert(4);
+        assert!(st.badge(&folder) == Some(Badge::Number("7".into())) && st.alert(&folder));
+        st.numbers.insert("d".into(), "98".into());
+        assert!(st.badge(&folder) == Some(Badge::Number("99+".into())));
     }
     #[test]
     fn screens_are_told_apart() {

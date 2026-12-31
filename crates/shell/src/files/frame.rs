@@ -165,7 +165,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         if !main {
             return match m {
                 WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-                WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => win::proc(h, m, w, l),
+                WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL => win::proc(h, m, w, l),
                 _ => DefWindowProcW(h, m, w, l),
             };
         }
@@ -368,16 +368,22 @@ pub fn popup(owner: isize, x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
         Ok(id(win))
     }
 }
-/// While something is being tried out it can stand where nobody sees it: `SMOOTH_TEST=-6000,0`.
+/// While something is being tried out it can stand where nobody sees it: `SMOOTH_TEST=-6000,0`. With two more numbers it
+/// takes that much for the whole screen, such as `SMOOTH_TEST=0,0,1366,768`.
 fn aside() -> Option<(i32, i32)> {
-    let at = std::env::var("SMOOTH_TEST").ok()?;
-    let (x, y) = at.split_once(',')?;
-    Some((x.parse().ok()?, y.parse().ok()?))
+    let all = tried()?;
+    Some((*all.first()?, *all.get(1)?))
+}
+fn tried() -> Option<Vec<i32>> {
+    std::env::var("SMOOTH_TEST").ok()?.split(',').map(|n| n.trim().parse().ok()).collect()
 }
 /// The part of the screen without bars, around a point.
 pub fn work_area(x: i32, y: i32) -> (i32, i32, i32, i32) {
-    // The menus of a window that stands aside stay with it.
-    if aside().is_some() {
+    if let Some([l, t, w, h]) = tried().as_deref() {
+        return (*l, *t, l + w, t + h);
+    }
+    // The menus of a window that stands beside every screen stay with it.
+    if aside().is_some() && unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_invalid() {
         return (x - 2000, 0, x + 2000, 2000);
     }
     unsafe {

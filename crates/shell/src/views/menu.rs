@@ -89,19 +89,23 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
             }
             v.extend(search::place(st, id).map(|(glyph, label, act)| i(glyph, label, act)));
+            // Pinning and closing come last, where Windows has them. What only I have is above.
             if windows > 1 {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
             v.push(None);
-            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            if !st.cfg.bar.locked {
+                v.extend(folders(st, ctx, id).into_iter().map(|(glyph, label, act)| i(glyph, &label, act)));
+            }
             v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())));
             if st.cfg.bar.icons.contains_key(id) {
                 v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())));
             }
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
+            v.push(None);
+            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from taskbar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to taskbar"), Act::Pin(id.clone())) });
             if open {
-                v.push(None);
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
@@ -121,8 +125,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
-            v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
+            let mut pins = pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act));
+            v.extend(pins.next());
             let start = st.start_pins();
             if let Some(f) = st.start_folder().filter(|f| f.apps.contains(id)) {
                 v.push(i(g::BACK, tr("Move out of folder"), Act::MoveOut(f.id, id.clone())));
@@ -131,7 +136,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.extend(start.folders().take(4).map(|f| i(g::FOLDER, &tr("Move to {}").replacen("{}", &f.name, 1), Act::Group(id.clone(), Tile::Folder(f.id)))));
                 v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.app_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
             }
-            v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.extend(pins);
+            v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if st.cfg.search.all_apps && !start.contains(id) {
                 let (k, hidden) = (id.clone(), st.cfg.search.hidden.contains(id));
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if hidden { c.search.hidden.retain(|x| *x != k) } else { c.search.hidden.push(k.clone()) }));
@@ -147,13 +153,16 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::StartFolder(id) => {
             vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
         }
+        Menu::BarFolder(id) => {
+            vec![i(g::FOLDER, tr("Open folder"), Act::Open(What::BarFolder(*id))), i(g::EDIT, tr("Rename"), Act::NameFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Scatter(*id))]
+        }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, key: "", pic: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
-            let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone()))];
+            let mut v = vec![i(g::FOLDER, tr("Open file location"), Act::Reveal(p.exe.clone()))];
             if may_end(p) {
                 v.extend([None, bad(g::STOP, tr("End task"), Act::Open(What::Menu(Menu::End(p.clone()))))]);
             }
@@ -169,7 +178,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             vec![says(QUESTION, ending(st, p)), lost, None, bad(g::STOP, tr("End task"), Act::EndProgram(p.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
-            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))];
+            let mut v =
+                vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Open file location"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy as path"), Act::Copy(path.clone()))];
             // The search finds files that are on no list.
             if st.recent.iter().any(|r| r.1.eq_ignore_ascii_case(path)) {
                 v.extend([None, i(g::CLOSE, tr("Remove from the list"), Act::Unlist(path.clone()))]);
@@ -187,12 +197,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
-                None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
+                None,
+                // The two that Windows has, in its order.
+                i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
+                i(g::ISLANDS, tr("Taskbar settings"), Act::Open(What::Settings(Page::Islands))),
             ]);
             v
         }
@@ -250,19 +260,25 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::System => {
             let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
-            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
+            let mut v: Vec<_> = tools
+                .into_iter()
+                .filter_map(|t| {
+                    let (glyph, label, act) = search::tool(t)?;
+                    Some(i(glyph, if t == "About this PC" { tr("System") } else { label }, act))
+                })
+                .collect();
             v.extend([
                 i(g::CODE, tr("Terminal"), Act::Terminal(false)),
                 i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
-                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
+                i(g::SETTINGS, tr("Settings"), Act::Url("ms-settings:".into())),
                 i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
                 i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
                 i(g::WINDOW, tr("Run"), Act::RunDialog),
                 None,
-                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
-                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+                Some(Item { glyph: g::POWER, label: tr("Shut down or sign out").into(), act: Act::Open(What::Menu(Menu::Power)), bad: false, key: MORE, pic: None }),
+                i(g::HIDE, tr("Desktop"), Act::ShowDesktop),
             ]);
             v
         }
@@ -296,7 +312,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if desks.all.len() > 1 {
                 v.push(i(g::CLOSE, tr("Close desktop"), Act::CloseDesktop));
             }
-            v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
+            v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, i(g::ISLANDS, tr("Taskbar settings"), Act::Open(What::Settings(Page::Islands)))]);
             v
         }
         Menu::Drive => {
@@ -340,13 +356,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
                 None,
-                i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
                 i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+                i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             ]);
             v
         }
         Menu::Tray(pid, key) => {
-            let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
+            let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from taskbar")) } else { (g::PIN, tr("Pin to taskbar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::HIDE, tr("Hide this icon"), super::quick::toggle_hidden(key.clone()))];
             if let Some(pid) = pid {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
@@ -372,13 +388,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 StashKind::Files(f) => {
                     if let Some(f) = f.first() {
                         v.push(i(g::WINDOW, tr("Open"), Act::Url(f.clone())));
-                        v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())));
+                        v.push(i(g::FOLDER, tr("Open file location"), Act::Reveal(f.clone())));
                     }
                 }
                 StashKind::Text(_) if x.color().is_some() => v.extend(x.color().into_iter().flat_map(|c| [c.css_rgb(), c.css_hsl()]).map(|t| i(g::COPY, &t, Act::Copy(t.clone())))),
                 StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
                 StashKind::Image(p) => {
-                    v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
+                    v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Open file location"), Act::Reveal(p.clone()))]);
                     if st.reads == Some(true) {
                         v.push(i(g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())));
                     }
@@ -425,7 +441,6 @@ fn desktop(st: &State, part: Part) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, key, act| Some(Item { glyph, label: label.into(), act, bad: false, key, pic: None });
     let to = |p| Act::Open(What::Menu(Menu::Desktop(p)));
     let mark = |on| if on { g::CHECK } else { NONE };
-    let back = |label| i(g::BACK, label, "", to(Part::First));
     match part {
         Part::First if !s.things.is_empty() => things(&s.things),
         Part::First => {
@@ -446,18 +461,22 @@ fn desktop(st: &State, part: Part) -> Vec<Option<Item>> {
                 v.push(i(glyph::TERMINAL, tr("Open in Terminal"), "", Act::OnDesktop(Do::Terminal)));
             }
             v.push(None);
-            v.push(i(g::MORE, tr("More options"), MORE, Act::Extras));
+            v.push(i(g::MORE, tr("Show more options"), MORE, Act::Extras));
             v
         }
         Part::More(page) => {
             let Some(p) = st.extras.get(page as usize) else { return vec![] };
-            let mut v = vec![if page == 0 { back(tr("More options")) } else { i(g::BACK, &p.title, "", to(Part::More(p.parent))) }, None];
-            v.extend(p.rows.iter().enumerate().map(|(n, r)| {
-                let r = r.as_ref()?;
-                let key = if r.page.is_some() { MORE } else { "" };
-                let act = r.page.map_or(Act::Extra(r.id), |p| to(Part::More(p)));
-                Some(Item { glyph: mark(r.checked), label: r.name.clone(), act, bad: false, key, pic: r.icon.is_some().then(|| crate::icons::extra(page as usize, n)) })
-            }));
+            let mut v: Vec<_> = p
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(n, r)| {
+                    let r = r.as_ref()?;
+                    let key = if r.page.is_some() { MORE } else { "" };
+                    let act = r.page.map_or(Act::Extra(r.id), |p| to(Part::More(p)));
+                    Some(Item { glyph: mark(r.checked), label: r.name.clone(), act, bad: false, key, pic: r.icon.is_some().then(|| crate::icons::extra(page as usize, n)) })
+                })
+                .collect();
             if p.rows.is_empty() {
                 v.push(i(NONE, tr("Nothing found"), "", Act::None));
             }
@@ -466,37 +485,36 @@ fn desktop(st: &State, part: Part) -> Vec<Option<Item>> {
         Part::View => {
             let size = |label, px, on| i(mark(on), label, "", Act::OnDesktop(Do::Icons(px)));
             vec![
-                back(tr("View")),
-                None,
                 size(tr("Large icons"), 96, s.size > 64),
                 size(tr("Medium icons"), 48, (33..=64).contains(&s.size)),
                 size(tr("Small icons"), 32, s.size <= 32),
                 None,
-                i(mark(s.arranged), tr("Arrange icons by themselves"), "", Act::OnDesktop(Do::Arrange(!s.arranged))),
-                i(mark(s.grid), tr("Align icons to a grid"), "", Act::OnDesktop(Do::Grid(!s.grid))),
+                i(mark(s.arranged), tr("Auto arrange icons"), "", Act::OnDesktop(Do::Arrange(!s.arranged))),
+                i(mark(s.grid), tr("Align icons to grid"), "", Act::OnDesktop(Do::Grid(!s.grid))),
+                None,
                 i(mark(s.shown), tr("Show desktop icons"), "", Act::OnDesktop(Do::Show)),
             ]
         }
         Part::Sort => {
-            let mut v = vec![back(tr("Sort by")), None];
-            v.extend(By::ALL.map(|b| {
+            let v = By::ALL.map(|b| {
                 let name = match b {
                     By::Name => tr("Name"),
                     By::Size => tr("Size"),
-                    By::Kind => tr("Type"),
-                    By::Date => tr("Date"),
+                    By::Kind => tr("Item type"),
+                    By::Date => tr("Date modified"),
                 };
                 i(mark(s.by == Some(b)), name, "", Act::OnDesktop(Do::Sort(b)))
-            }));
-            v
+            });
+            v.into()
         }
         Part::New => {
-            let mut v = vec![back(tr("New")), None, i(g::FOLDER, tr("Folder"), "", Act::OnDesktop(Do::NewFolder(tr("New folder").into())))];
+            let mut v = vec![i(g::FOLDER, tr("Folder"), "", Act::OnDesktop(Do::NewFolder(tr("New folder").into())))];
             v.extend(st.kinds.iter().map(|(end, name)| i(g::FILE, name, "", Act::OnDesktop(Do::NewFile(end.clone())))));
             v
         }
     }
 }
+const PICTURE: [&str; 9] = ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "heic"];
 fn things(v: &[Thing]) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, key, act| Some(Item { glyph, label: label.into(), act, bad: false, key, pic: None });
     let verb = |v| Act::OnDesktop(Do::Verb(v));
@@ -514,21 +532,24 @@ fn things(v: &[Thing]) -> Vec<Option<Item>> {
         } else if file && !t.folder && !ends(t, &["url"]) {
             m.push(i(glyph::OPEN_WITH, tr("Open with"), "", Act::OnDesktop(Do::OpenWith(t.path.clone()))));
         }
-        if ends(t, &["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "heic"]) {
-            m.push(i(g::EDIT, tr("Edit in Paint"), "", Act::OnDesktop(Do::Paint(t.path.clone()))));
-            m.push(i(g::BRUSH, tr("Set as wallpaper"), "", Act::Wallpaper(t.path.clone())));
+        if ends(t, &PICTURE) {
+            m.push(i(g::BRUSH, tr("Set as desktop background"), "", Act::Wallpaper(t.path.clone())));
         }
     }
-    m.push(None);
+    if file {
+        m.push(i(g::COPY, tr("Copy as path"), "Ctrl+Shift+C", Act::Copy(paths.join("\r\n"))));
+    }
+    m.extend([i(g::INFO, tr("Properties"), "Alt+Enter", verb(Verb::Properties)), None]);
+    if let Some(t) = one.filter(|t| ends(t, &PICTURE)) {
+        m.push(i(g::EDIT, tr("Edit in Paint"), "", Act::OnDesktop(Do::Paint(t.path.clone()))));
+    }
     if file && v.iter().all(|t| t.delete) {
         m.push(i(glyph::MOVE, tr("Move to folder"), "", Act::OnDesktop(Do::MoveTo(paths.clone()))));
     }
-    if file {
-        m.push(i(g::COPY, tr("Copy the path"), "Ctrl+Shift+C", Act::Copy(paths.join("\r\n"))));
+    if m.last().is_some_and(|l| l.is_some()) {
+        m.push(None);
     }
-    m.push(i(g::MORE, tr("More options"), MORE, Act::Extras));
-    m.push(None);
-    m.push(i(g::INFO, tr("Properties"), "Alt+Enter", verb(Verb::Properties)));
+    m.push(i(g::MORE, tr("Show more options"), MORE, Act::Extras));
     m
 }
 /// The letters stand in rows, so that they are close to each other.
@@ -550,8 +571,17 @@ fn letters(ui: &mut Ui) {
 
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
-fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+fn scrolls(ctx: Ctx, m: &Menu, items: &[Option<Item>]) -> bool {
+    // Other programs can add any number of things.
+    *m == Menu::Fonts || matches!(m, Menu::Desktop(_)) && height(items, 26.0) > ctx.h - 90.0
+}
+/// The menu that opens next to one when this is chosen in it, as in Windows. The others take its place.
+pub fn leads(from: &Menu, a: &Act) -> Option<Menu> {
+    match (from, a) {
+        (Menu::Desktop(_), Act::Extras) => Some(Menu::Desktop(Part::More(0))),
+        (Menu::Desktop(_), Act::Open(What::Menu(m @ Menu::Desktop(_)))) | (Menu::System, Act::Open(What::Menu(m @ Menu::Power))) => Some(m.clone()),
+        _ => None,
+    }
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {
@@ -595,7 +625,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let cols = columns(m);
     let w = w.chain(keys).fold(least, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let first = &v[..v.len().div_ceil(cols)];
-    let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(first, row_height(ctx, first)) };
+    let h = if scrolls(ctx, m, &v) { height(&v, ROW).min(if *m == Menu::Fonts { SEEN } else { ctx.h - 90.0 }) } else { height(first, row_height(ctx, first)) };
     ((w.ceil() + 54.0) * cols as f32 + 14.0, above + h + 14.0)
 }
 
@@ -614,7 +644,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
     }
     let mut items = items(ui.st, ui.ctx, m);
-    if scrolls(m) {
+    if scrolls(ui.ctx, m, &items) {
         ui.out.body = Some((a, height(&items, ROW)));
         return;
     }
@@ -622,14 +652,14 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     let row = row_height(ui.ctx, &items[..n]);
     while !items.is_empty() {
         let rest = items.split_off(n.min(items.len()));
-        rows(ui, a.cut_left(w), std::mem::replace(&mut items, rest), row);
+        rows(ui, m, a.cut_left(w), std::mem::replace(&mut items, rest), row);
     }
 }
 /// The rows of a menu that scrolls.
 pub fn body(ui: &mut Ui, m: &Menu) {
-    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW);
+    rows(ui, m, ui.p.area(), items(ui.st, ui.ctx, m), ROW);
 }
-fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
+fn rows(ui: &mut Ui, m: &Menu, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
     let c = ui.c;
     for i in items {
         let r = a.cut_top(tall(&i, row));
@@ -644,6 +674,10 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
+        }
+        // It stays marked while its menu is open next to it.
+        if leads(m, &i.act).is_some_and(|to| ui.st.led.contains(&to)) {
+            ui.p.fill(r, 11.0, c.raised);
         }
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
@@ -664,9 +698,48 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
     }
 }
 
+/// What dragging does with an app and the folders of the bar, for the keyboard.
+fn folders(st: &State, ctx: Ctx, id: &str) -> Vec<(char, String, Act)> {
+    let all = &st.cfg.bar.folders;
+    if all.with(id).is_some() {
+        return vec![(g::BACK, tr("Move out of folder").into(), Act::TakeOut(id.into()))];
+    }
+    let mut v: Vec<_> = all.0.iter().take(3).map(|f| (g::FOLDER, tr("Move to {}").replacen("{}", &f.name, 1), Act::IntoFolder(id.into(), Tile::Folder(f.id)))).collect();
+    let apps: Vec<_> = st.apps_on(ctx.monitor).into_iter().map(|t| t.id).filter(|a| all.with(a).is_none()).collect();
+    let next = apps.iter().position(|a| a == id).and_then(|n| apps.get(n + 1).or(n.checked_sub(1).map(|n| &apps[n])));
+    v.extend(next.map(|a| (g::ADD, tr("New folder with {}").replacen("{}", &st.app_name(a), 1), Act::IntoFolder(id.into(), Tile::App(a.clone())))));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_menu_opens_next_to_its_row_and_stays_on_the_screen() {
+        use crate::layout::next_to;
+        let mut st = crate::ui::tests::state();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1366.0, h: 768.0 };
+        let row = |x, y| rect(x, y, 200.0, 34.0);
+        let r = next_to(&st, ctx, row(100.0, 300.0), (180.0, 200.0));
+        assert_eq!((r.x, r.y + 7.0), (304.0, 300.0), "level with the row");
+        let r = next_to(&st, ctx, row(1150.0, 700.0), (180.0, 200.0));
+        assert!(r.right() == 1146.0 && r.bottom() < 768.0 - 40.0, "above the bar: {r:?}");
+        st.rtl = true;
+        assert_eq!(next_to(&st, ctx, row(600.0, 300.0), (180.0, 200.0)).right(), 596.0);
+        // However much other programs add.
+        let one = smooth_core::extras::Row { name: "Something".into(), ..Default::default() };
+        st.extras = vec![smooth_core::extras::Page { rows: vec![Some(one); 60], ..Default::default() }];
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        assert!(size(&st, &sh, ctx, &Menu::Desktop(Part::More(0))).1 < 768.0 - 60.0);
+    }
+    #[test]
+    fn only_some_rows_lead_to_a_menu_next_to_it() {
+        let to = |m| Act::Open(What::Menu(m));
+        assert_eq!(leads(&Menu::Desktop(Part::First), &Act::Extras), Some(Menu::Desktop(Part::More(0))));
+        assert_eq!(leads(&Menu::Desktop(Part::First), &to(Menu::Desktop(Part::View))), Some(Menu::Desktop(Part::View)));
+        assert_eq!(leads(&Menu::System, &to(Menu::Power)), Some(Menu::Power));
+        assert_eq!(leads(&Menu::StartApp("a".into()), &to(Menu::Uninstall("a".into()))), None, "a question takes the place of the menu");
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

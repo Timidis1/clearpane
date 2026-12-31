@@ -244,7 +244,8 @@ fn list(st: &State) -> Vec<Line> {
         Leaf::History => match &d.used {
             None => out.push(Line::Note(tr("Looking…").into())),
             Some(all) => {
-                out.push(Line::Note(tr("Network use in the last {} days").replace("{}", &usage::DAYS.to_string())));
+                let title = tr("Network use in the last {} days").replace("{}", &usage::DAYS.to_string());
+                out.push(Line::Note(if d.counting { format!("{title}  ·  {}", tr("Looking…")) } else { title }));
                 let mut v: Vec<(usize, String, &Used)> = all.iter().enumerate().map(|(n, u)| (n, used_name(st, u).0, u)).filter(|u| hits(st, &query, &[&u.1])).collect();
                 v.sort_by(|a, b| {
                     turned(
@@ -704,6 +705,10 @@ pub enum Ask {
     /// A name to tell, what to change, and how.
     Change(String, Who, Change),
 }
+/// What programs call themselves.
+fn named(all: Vec<String>) -> Vec<(String, String)> {
+    all.into_iter().map(|exe| (wins::describe(&exe), exe)).map(|(name, exe)| (exe, name)).collect()
+}
 /// Measures every second and tells.
 pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
     let (tx, rx) = channel();
@@ -732,11 +737,15 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
                 }
                 // The addresses of the network may change.
                 if turn == 1 || turn % 30 == 0 && turn > 0 {
-                    link.send(Msg::Desk(News::Machine(Box::new(os::machine::machine()))));
+                    // On some PCs that takes a while, and no page has to wait for it.
+                    let link = link.clone();
+                    util::thread("machine", move || link.send(Msg::Desk(News::Machine(Box::new(os::machine::machine())))));
                 }
-                let new: Vec<(String, String)> = groups.iter().filter(|g| !g.exe.is_empty() && known.insert(g.exe.clone())).map(|g| (g.exe.clone(), wins::describe(&g.exe))).collect();
+                let new: Vec<String> = groups.iter().filter(|g| !g.exe.is_empty() && known.insert(g.exe.clone())).map(|g| g.exe.clone()).collect();
                 if !new.is_empty() {
-                    link.send(Msg::Desk(News::Names(new)));
+                    // Every program has to be opened for that, a hundred of them at first.
+                    let link = link.clone();
+                    util::thread("names", move || link.send(Msg::Desk(News::Names(named(new)))));
                 }
                 if turn > 0 && matches!(leaf, Leaf::Details | Leaf::Users) {
                     link.send(Msg::Desk(News::Owners(program::owners(), sessions::all())));
@@ -744,6 +753,7 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
                 if turn > 0 && leaf == Leaf::Services {
                     let mut v = services::all();
                     if groups_of.is_empty() {
+                        link.send(Msg::Desk(News::Services(v.clone())));
                         groups_of = v.iter().map(|s| s.name.clone()).zip(services::groups(&v)).collect();
                     }
                     v.iter_mut().for_each(|s| s.group = groups_of.get(&s.name).cloned().unwrap_or_default());
@@ -757,12 +767,30 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
             if leaf == Leaf::History && !asked {
                 asked = true;
                 let link = link.clone();
-                // It takes some seconds.
+                // It takes some seconds, or a minute where many networks are known. Until then there is what it was last time.
                 util::thread("usage", move || {
-                    let v = usage::used();
-                    let names = v.iter().filter(|u| u.app.contains('\\')).map(|u| (u.app.clone(), wins::describe(&u.app))).collect();
-                    link.send(Msg::Desk(News::Names(names)));
-                    link.send(Msg::Desk(News::Used(v)));
+                    let file = util::data_dir().join("used.json");
+                    let kept: Vec<(String, u64, u64, u64)> = smooth_core::store::load(&file);
+                    let last: Vec<Used> = kept.into_iter().map(|(app, down, up, metered)| Used { app, down, up, metered }).collect();
+                    let mut named_already: HashSet<String> = HashSet::new();
+                    let mut show = |v: &[Used], all: bool| {
+                        let new = v.iter().filter(|u| u.app.contains('\\') && named_already.insert(u.app.clone())).map(|u| u.app.clone()).collect();
+                        link.send(Msg::Desk(News::Used(v.to_vec(), all)));
+                        link.send(Msg::Desk(News::Names(named(new))));
+                    };
+                    if !last.is_empty() {
+                        show(&last, false);
+                    }
+                    let v = usage::used(|v| {
+                        if last.is_empty() {
+                            show(&v, false);
+                        }
+                    });
+                    // An answer that failed does not take away what was there.
+                    let v = if v.is_empty() { last.clone() } else { v };
+                    show(&v, true);
+                    let keep: Vec<_> = v.into_iter().map(|u| (u.app, u.down, u.up, u.metered)).collect();
+                    let _ = smooth_core::store::save(&file, &keep);
                 });
             }
             let wait = if turn < 2 { 120 } else { pace };

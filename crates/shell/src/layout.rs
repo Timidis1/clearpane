@@ -76,6 +76,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = long(*ctx, Island::Apps);
     }
+    // The words of a song make the pill wider than its player. The others come closer then, instead of leaving a gap.
+    if let Some((_, s)) = grown.filter(|g| g.0 == Island::Pill) {
+        items.iter_mut().filter(|i| i.kind == Island::Pill).for_each(|i| i.w = i.w.min(s.0));
+    }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows_around([&left, &middle, &right], bar.middle.island(), width, GAP, margin);
     if let Some((i, s)) = grown {
@@ -241,7 +245,28 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     if point.off < strip(st) {
         return above(st, ctx, edge.place(screen, Seat { off: strip(st), ..point }), s, 4.0);
     }
-    within(ctx, rect(if st.rtl { x - s.0 } else { x }, if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y }, s.0, s.1))
+    let low = ctx.h - MARGIN - if edge == Edge::Bottom { strip(st) } else { 0.0 };
+    beside_bar(st, ctx, rect(if st.rtl { x - s.0 } else { x }, if y + s.1 > low { y - s.1 } else { y }, s.0, s.1))
+}
+/// A menu of size `s` next to the row `from` of another one, which is as wide as that menu. Its first row is level with it.
+pub fn next_to(st: &State, ctx: Ctx, from: Rect, s: (f32, f32)) -> Rect {
+    const GAP: f32 = 4.0;
+    let (left, right) = (from.x - GAP - s.0, from.right() + GAP);
+    let (fits_left, fits_right) = (left >= MARGIN, right + s.0 <= ctx.w - MARGIN);
+    let x = if fits_right && !(st.rtl && fits_left) || !fits_left && !st.rtl { right } else { left };
+    beside_bar(st, ctx, rect(x, from.y - 7.0, s.0, s.1))
+}
+/// As close to that place as the edges of the screen and the bar allow, if there is enough room beside the bar.
+fn beside_bar(st: &State, ctx: Ctx, r: Rect) -> Rect {
+    let (bar, mut r) = (strip(st), within(ctx, r));
+    match st.cfg.bar.edge {
+        Edge::Bottom => r.y = r.y.min(ctx.h - MARGIN - bar - r.h).max(MARGIN),
+        Edge::Top if r.h + bar + 2.0 * MARGIN <= ctx.h => r.y = r.y.max(MARGIN + bar),
+        Edge::Left => r.x = r.x.max(MARGIN + bar),
+        Edge::Right => r.x = r.x.min(ctx.w - MARGIN - bar - r.w).max(MARGIN),
+        Edge::Top => {}
+    }
+    r
 }
 /// The same place on an island that slides back because the panel next to it closes.
 pub fn follow_island(edge: Edge, at: (f32, f32), was: Rect, is: Rect) -> (f32, f32) {
@@ -309,6 +334,25 @@ mod tests {
     }
     fn apart(a: Rect, b: Rect) -> bool {
         a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom()
+    }
+    #[test]
+    fn a_player_smaller_than_the_pill_leaves_no_gap() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.pill.at_rest = smooth_core::config::AtRest::Words;
+        st.cfg.pill.words = "word ".repeat(200);
+        let rest = islands(&st, &sh, &mut ctx, None);
+        let n = rest.iter().position(|p| p.0 == Island::Pill).unwrap();
+        for w in [200.0, 272.0, 700.0] {
+            let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (w, 460.0))));
+            let n = open.iter().position(|p| p.0 == Island::Pill).unwrap();
+            let r = open[n].1;
+            assert_eq!(r.w, w);
+            let gaps = [n.checked_sub(1).map(|i| r.x - open[i].1.right()), open.get(n + 1).map(|p| p.1.x - r.right())];
+            assert!(gaps.iter().flatten().all(|g| (g - GAP).abs() <= 1.0), "{w}: {gaps:?}");
+        }
+        assert!(rest[n].1.w > 272.0);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), rest, "and back");
     }
     #[test]
     fn the_pill_can_rest_in_other_ways() {

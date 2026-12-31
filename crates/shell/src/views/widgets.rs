@@ -195,7 +195,10 @@ fn more_apps(ui: &mut Ui) {
             let AppButton { name, act, menu, .. } = button(st, t);
             ui.spot(r, &name, 14.0, act).alt = menu;
             let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
-            ui.picture(&IconRef::App(t.id.clone()), icon);
+            match st.folder(t) {
+                Some(f) => super::start::draw_folder(ui.p, &ui.c, &super::start::folder_parts(st, f.apps.iter().map(String::as_str)), icon),
+                None => ui.picture(&IconRef::App(t.id.clone()), icon),
+            }
             if let Some(b) = st.badge(t) {
                 b.draw(ui.p, b.place(icon));
             }

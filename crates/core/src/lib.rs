@@ -22,6 +22,7 @@ pub mod feeds;
 pub mod files;
 pub mod finger;
 pub mod flow;
+pub mod folders;
 pub mod gpu;
 pub mod habits;
 pub mod hush;

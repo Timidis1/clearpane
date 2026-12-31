@@ -73,6 +73,9 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Unpin(_)
             | Act::StartPin(..)
             | Act::ResetIcon(_)
+            | Act::Scatter(_)
+            | Act::IntoFolder(..)
+            | Act::TakeOut(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
             | Act::EndTask(_)
@@ -120,9 +123,11 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
-        let was = self.shown.menu.as_ref().map(|p| (p.from.x, p.from.y));
-        // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        // A menu is gone once something was chosen from it, unless that leads to another one next to it.
+        let chosen = at.slot.level().is_some();
+        if let Some((level, to)) = at.slot.level().and_then(|n| Some((n, self.leads(n, &a)?))) {
+            return self.nest(level, to, at.from, true);
+        }
         if chosen {
             self.close_menu();
         }
@@ -144,12 +149,7 @@ impl App {
                         }
                     }
                 }
-                let place = self.shown.menu.as_ref().map(|p| (p.from.x, p.from.y)).or(was);
-                match (&m, place) {
-                    // The next page of the same menu stays where it is.
-                    (Menu::Desktop(_), Some((x, y))) => self.open_menu(What::Menu(m), at.monitor, x, y),
-                    _ => self.open_menu(What::Menu(m), at.monitor, point.0, point.1),
-                }
+                self.open_menu(What::Menu(m), at.monitor, point.0, point.1);
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -165,7 +165,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(Island::Apps))).then_some(at.from);
+                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(Island::Apps) | What::BarFolder(_))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -238,6 +238,22 @@ impl App {
                 self.st.drafts.insert(Field::FolderName, name);
                 self.set_field(Some(Field::FolderName));
             }
+            Act::NameFolder(id) => {
+                let w = What::BarFolder(id);
+                if !self.is_open(&w, at.monitor) || self.soft {
+                    self.open(w, Some(at.monitor), None);
+                }
+                let Some(f) = self.st.cfg.bar.folders.get(id) else { return };
+                let mut name = TextBox::new(&f.name);
+                name.select_all();
+                self.set_field(None);
+                self.st.drafts.insert(Field::FolderName, name);
+                self.st.naming = Some(id);
+                self.set_field(Some(Field::FolderName));
+            }
+            Act::Scatter(id) => self.set(|c| c.bar.folders.ungroup(id)),
+            Act::IntoFolder(app, onto) => self.group_apps(&app, &onto),
+            Act::TakeOut(app) => self.take_out_app(&app),
             Act::TakePins => jobs::start_pins(&self.link),
             Act::AppFolder(name) => {
                 if !self.st.open_folders.remove(&name) {
@@ -850,11 +866,8 @@ impl App {
             Act::Quit => self.quit(),
             Act::RestartExplorer => restart_explorer(),
             Act::Desk(_) => {}
-            Act::Extras => {
-                let (x, y) = was.unwrap_or((at.x, at.y));
-                self.open_menu(What::Menu(Menu::Desktop(Part::First)), at.monitor, x, y);
-                self.more_page();
-            }
+            // It only leads somewhere.
+            Act::Extras => {}
             Act::Extra(id) => {
                 if let Some(e) = self.extras.take() {
                     e.choose(id);
@@ -1116,6 +1129,38 @@ impl App {
             self.show_folder(None);
         }
     }
+    /// Put an app of the bar into a folder there, or into a new one with another app. From then on it is pinned.
+    pub fn group_apps(&mut self, app: &str, onto: &Tile) {
+        let mut folders = self.st.cfg.bar.folders.clone();
+        let last = match onto {
+            Tile::App(other) => Some(other.clone()),
+            Tile::Folder(id) => folders.get(*id).and_then(|f| f.apps.last().cloned()),
+        };
+        let Some(last) = last.filter(|_| folders.group(app, onto, tr("New folder"))) else { return };
+        if !self.st.order.contains(&last) {
+            self.st.order.push(last.clone());
+        }
+        smooth_core::tasks::put(&mut self.st.order, &[app.to_string()], Some(&last));
+        let ids = [app.to_string(), last];
+        let pins = self.st.order.iter().filter(|o| ids.contains(o) || self.st.pins().contains(o)).cloned().collect();
+        let profiles: Vec<_> = ids.iter().filter_map(|id| Some((id.clone(), self.st.profile(id)?.clone()))).collect();
+        self.set(|c| {
+            (c.bar.pins, c.bar.folders) = (Some(pins), folders);
+            c.bar.profiles.extend(profiles);
+        });
+    }
+    /// It goes right behind the folder.
+    pub fn take_out_app(&mut self, app: &str) {
+        let Some(f) = self.st.cfg.bar.folders.with(app) else { return };
+        let rest: Vec<String> = f.apps.iter().filter(|a| *a != app).cloned().collect();
+        smooth_core::folders::shift(&mut self.st.order, &[app.to_string()], &rest, true);
+        let pins = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
+        self.set(|c| {
+            c.bar.pins = Some(pins);
+            c.bar.folders.take_out(app);
+        });
+        self.windows();
+    }
     pub fn show_folder(&mut self, id: Option<u32>) {
         self.show_focus(None);
         self.set_field(id.is_none().then_some(Field::Search));
@@ -1229,7 +1274,9 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::FolderName => {
-                if let Some(id) = self.st.start_folder().map(|f| f.id) {
+                if let Some(id) = self.st.naming.take() {
+                    self.set(|c| c.bar.folders.rename(id, &t));
+                } else if let Some(id) = self.st.start_folder().map(|f| f.id) {
                     self.arrange(|p| p.rename(id, &t));
                 }
             }

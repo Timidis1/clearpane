@@ -216,6 +216,10 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// The first of the apps in a folder.
+    Folder(Vec<Drawn>),
+    /// A piece of the status island, and whether it is on the pointer. What it says changes, so it is never the same as before.
+    Piece(smooth_core::config::Piece, bool),
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
@@ -229,6 +233,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Folder(a), Drawn::Folder(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
         }
@@ -589,7 +594,7 @@ impl<'a, 'p> Ui<'a, 'p> {
 }
 
 /// In a contrast theme the outline shows the shape, and the fill is the background text is meant for.
-fn plate(p: &Painter, c: &Palette, r: Rect, radius: f32, col: Color) {
+pub fn plate(p: &Painter, c: &Palette, r: Rect, radius: f32, col: Color) {
     match c.edge {
         Some(e) => {
             p.fill(r, radius, c.solid);
@@ -610,6 +615,9 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Folder(all) => crate::views::start::draw_folder(p, c, all, r),
+        // That takes more than a palette: `views::sprite`.
+        Drawn::Piece(..) => {}
         // Four drops around a point, or four squares; the same in every language.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

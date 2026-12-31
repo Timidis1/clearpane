@@ -69,6 +69,8 @@ pub enum Tick {
     Windows,
     /// The menu with what other programs have added is closed.
     Extras,
+    /// The pointer has rested on a row of a menu.
+    Nest,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -180,8 +182,6 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How long the pill of an upright bar lies there for what has just begun.
 const TOLD: Duration = Duration::from_millis(3500);
-/// How often to look for a new version, in milliseconds.
-const LOOK: u64 = 6 * 60 * 60_000;
 
 /// When to ask for games again.
 struct Sports {
@@ -371,13 +371,19 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// Where the pill was that has turned into the smaller player. Until the pointer has been in that, it stays open there too.
+    pub zone: Option<Rect>,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     /// Whoever knows what other programs have added to the menu that is open.
     pub extras: Option<os::extras::Extras>,
     marks: smooth_core::marks::Marks,
-    /// Somebody has asked for them already.
-    want_extras: bool,
+    /// Somebody has asked for them already. `true`: with a click, not only by pointing.
+    want_extras: Option<bool>,
+    /// Windows did not tell what there is.
+    no_extras: bool,
+    /// The keyboard goes into the menu that opens.
+    pub focus_sub: bool,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -576,10 +582,13 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            zone: None,
             before: 0,
             extras: None,
             marks: Default::default(),
-            want_extras: false,
+            want_extras: None,
+            no_extras: false,
+            focus_sub: false,
             passing: None,
             active: false,
             tray_menu: None,
@@ -671,6 +680,12 @@ impl App {
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
+        }
+        // To look at the menu of the desktop without a click on it: `SMOOTH_MENU=300,200`.
+        let at = std::env::var("SMOOTH_MENU").ok().filter(|_| run.hands_off);
+        if let Some((x, y)) = at.as_deref().and_then(|s| s.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+            a.st.kinds = os::desktop::kinds();
+            a.desktop_menu(os::desktop::Spot { at: (x, y), size: 48, grid: true, shown: true, ..Default::default() });
         }
         Ok(a)
     }
@@ -1076,6 +1091,7 @@ impl App {
             // Nobody is choosing any more, so whoever waits for it can go.
             Tick::Extras if !self.desktop_open() => self.extras = None,
             Tick::Extras => {}
+            Tick::Nest => self.nest_now(),
             Tick::Haul => self.haul(),
             Tick::Look => {
                 // Win+Shift+Arrow moves a window to another screen without a word.
@@ -1108,7 +1124,9 @@ impl App {
                 }
             }
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && self.in_zone() {
+                    self.after(Tick::Unhover, 260);
+                } else if self.soft {
                     self.close(false);
                 }
             }
@@ -1251,11 +1269,8 @@ impl App {
                 }
             }
             Tick::Update => {
-                if self.st.cfg.general.updates {
-                    if !self.st.update.busy() {
-                        crate::update::look(&self.link);
-                    }
-                    self.after(Tick::Update, LOOK);
+                if self.st.cfg.general.updates && !self.st.update.busy() {
+                    crate::update::look(&self.link);
                 }
             }
             Tick::Clean => {
@@ -1621,6 +1636,7 @@ impl App {
     }
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
+        let id = &self.st.cfg.bar.folders.with(id).map_or_else(|| id.to_string(), |f| smooth_core::folders::key(f.id));
         // It was pressed, so at least it has to come back.
         let p = if self.st.cfg.bar.hop { p } else { Poke::Up };
         for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
@@ -2134,16 +2150,15 @@ impl App {
                 }
                 drop(icons);
                 st.extras = v;
-                if std::mem::take(&mut self.want_extras) {
-                    self.more_page();
+                if let Some(click) = self.want_extras.take() {
+                    self.more_page(click);
                 }
                 self.dirty |= topic::VIEW;
             }
             Msg::Extras(None) => {
-                if std::mem::take(&mut self.want_extras) {
-                    self.close_menu();
-                    // Better the menu of Windows than none.
-                    os::desktop::act(os::desktop::Do::Windows, self.st.spot.at, |_| {});
+                self.no_extras = true;
+                if self.want_extras.take() == Some(true) {
+                    self.windows_menu();
                 }
             }
             Msg::Refused(e) => self.say(tr("That did not work"), &e),
@@ -2395,14 +2410,16 @@ impl App {
         matches!(self.panel(), Some(What::Home | What::Player))
     }
     fn sings(&self) -> bool {
-        let read = self.music_card() && self.st.tab == Tab::Lyrics;
+        let read = self.music_card() && self.st.tab == Tab::Lyrics || self.panel() == Some(&What::Player);
         let shown = self.sees_music() && crate::views::singing(&self.st);
         (read || shown) && self.st.music().is_some_and(|t| t.playing)
     }
     fn next_line(&self) -> Option<u64> {
         let now = self.st.music()?.now();
-        let next = self.st.lyrics.as_ref()?.iter().find(|l| l.at > now)?;
-        Some(((next.at - now) * 1000.0) as u64 + 5)
+        let line = self.st.lyrics.as_ref()?.iter().map(|l| l.at).find(|at| *at > now);
+        let part = crate::views::bar::sung(&self.st, &self.gfx.shared).1;
+        let next = line.into_iter().chain(part).min_by(f64::total_cmp)?;
+        Some(((next - now).max(0.0) * 1000.0) as u64 + 5)
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
@@ -2419,6 +2436,10 @@ impl App {
         let s = self.screens.iter().find(|s| s.input == win)?;
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
         let what = self.st.pill(s.m.id);
+        // The player opens there, and needs nothing in front of it.
+        if self.st.points(s.m.id) {
+            return None;
+        }
         if s.edge.upright() {
             return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
@@ -2583,7 +2604,9 @@ impl App {
             pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
         }
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        let mut folders = st.cfg.bar.folders.clone();
+        folders.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.folders) = (bar, start, folders));
     }
 
     /// Pin what was dropped between the apps to that place.
@@ -2689,6 +2712,10 @@ impl App {
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+            self.close(!self.soft);
+        }
+        // A folder whose apps are all hidden is not on the bar either.
+        if matches!(self.shown.panel, Some(Panel { what: What::BarFolder(id), monitor, .. }) if self.st.folded(id, monitor).is_empty()) {
             self.close(!self.soft);
         }
         // Nor is there anything left when all apps have room on the bar again.
@@ -2963,7 +2990,7 @@ impl App {
             None => self.here(),
         });
         // What belongs to another island needs that one back first, and what was clicked may move with it.
-        let of_apps = matches!(what, What::Windows(_) | What::Widget(Island::Apps)) || in_the_middle(&what);
+        let of_apps = matches!(what, What::Windows(_) | What::BarFolder(_) | What::Widget(Island::Apps)) || in_the_middle(&what);
         let from = if !of_apps && self.shown.spread.take().is_some() {
             self.refresh(topic::VIEW);
             None
@@ -2974,12 +3001,12 @@ impl App {
             What::Widget(i) => *i,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
             What::Start if floats(&self.st, &what) => Island::Apps,
-            What::Windows(_) => Island::Apps,
+            What::Windows(_) | What::BarFolder(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !floats(&self.st, &what) {
+            if !floats(&self.st, &what) && !matches!(what, What::BarFolder(_)) {
                 return Some(s.island(island).unwrap_or_else(|| s.anchor(&self.st)));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -3039,10 +3066,18 @@ impl App {
             let _ = self.to.audio.send(audio::Cmd::Watch(true));
             let _ = self.to.player.send(os::player::Cmd::Watch(true));
         }
+        self.zone = (what == What::Player).then_some(from);
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
+    }
+    /// Whether the pointer is still where it opened the player.
+    fn in_zone(&self) -> bool {
+        let Some((r, s)) = self.zone.zip(self.shown.panel.as_ref().and_then(|p| self.screen(p.monitor))) else { return false };
+        let (x, y) = smooth_platform::util::cursor();
+        let (x, y) = s.point(x - s.m.x, y - s.m.y);
+        r.contains(x, y)
     }
     /// Say which of the tiles are being looked at. Nobody reads anything for the others.
     fn watch(&mut self, panel: Option<&What>) {
@@ -3214,6 +3249,8 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        self.close_above(0);
+        self.focus_sub = false;
         if self.shown.menu.take().is_some() {
             self.show_focus(None);
             self.dirty |= topic::VIEW;
@@ -3225,22 +3262,91 @@ impl App {
     fn desktop_open(&self) -> bool {
         matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Desktop(_))))
     }
-    /// From the first page of the menu to what other programs have added, once that is known.
-    pub fn more_page(&mut self) {
-        let Some(p) = self.shown.menu.as_mut().filter(|p| p.what == What::Menu(Menu::Desktop(Part::First))) else { return };
-        if self.st.extras.is_empty() {
-            // It stays as it is for the moment that takes.
-            self.want_extras = true;
+    /// Better the menu of Windows than none.
+    fn windows_menu(&mut self) {
+        self.close_menu();
+        os::desktop::act(os::desktop::Do::Windows, self.st.spot.at, |_| {});
+    }
+    /// What other programs have added opens next to its row, now that it is known.
+    fn more_page(&mut self, click: bool) {
+        let Some(n) = self.shown.menu.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)) else { return };
+        let Some(s) = self.screens[n].surface(Slot::Menu) else { return };
+        let Some(p) = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|x| matches!(x.act, Act::Extras))) else { return };
+        let row = self.screens[n].spot(Slot::Menu, p).map(|x| x.1);
+        let there = self.hover.is_some_and(|h| (h.1, h.2) == (Slot::Menu, Some(p)));
+        if let Some(row) = row.filter(|_| click || there) {
+            self.nest(0, Menu::Desktop(Part::More(0)), row, click);
+        }
+    }
+    /// The menu that opens next to the one of this level when that is chosen in it.
+    pub fn leads(&self, level: usize, a: &Act) -> Option<Menu> {
+        let p = level.checked_sub(1).map_or(self.shown.menu.as_ref(), |n| self.shown.subs.get(n))?;
+        let What::Menu(m) = &p.what else { return None };
+        crate::views::menu::leads(m, a)
+    }
+    /// Close the menus that opened next to the one of this level.
+    pub fn close_above(&mut self, level: usize) {
+        self.cancel(Tick::Nest);
+        if self.shown.subs.len() > level {
+            self.shown.subs.truncate(level);
+            self.st.led.truncate(level);
+            if self.focus.is_some_and(|f| f.1.level().is_some_and(|n| n > level)) {
+                self.show_focus(None);
+            }
+            self.dirty |= topic::VIEW;
+        }
+    }
+    /// Open a menu next to a row of the one of this level.
+    pub fn nest(&mut self, level: usize, to: Menu, row: Rect, click: bool) {
+        self.cancel(Tick::Nest);
+        if self.st.led.get(level) == Some(&to) || level >= crate::overlay::SUBS {
             return;
         }
-        p.what = What::Menu(Menu::Desktop(Part::More(0)));
-        self.focus = None;
+        self.close_above(level);
+        if to == Menu::Desktop(Part::More(0)) && self.st.extras.is_empty() {
+            if self.no_extras {
+                return if click {
+                    self.windows_menu()
+                };
+            }
+            // It stays as it is for the moment that takes.
+            self.want_extras = Some(click || self.want_extras == Some(true));
+            return;
+        }
+        let Some(monitor) = self.shown.menu.as_ref().map(|p| p.monitor) else { return };
+        let Some(all) = self.screen(monitor).and_then(|s| s.surface(Slot::of_level(level))).map(|s| s.rect) else { return };
+        if to == Menu::Power {
+            self.st.can_hibernate = util::session::can_hibernate();
+        }
+        self.shown.subs.push(Panel { what: What::Menu(to.clone()), monitor, from: rect(all.x, row.y, all.w, row.h) });
+        self.st.led.push(to);
         self.dirty |= topic::VIEW;
+    }
+    /// Pointing at a row for a moment is enough, and at another one to close what was next to it.
+    pub fn think_of_nesting(&mut self) {
+        match self.pointed_row() {
+            Some((level, to, _)) if to.as_ref() != self.st.led.get(level) => self.later(Tick::Nest, 220),
+            _ => self.cancel(Tick::Nest),
+        }
+    }
+    fn nest_now(&mut self) {
+        match self.pointed_row() {
+            Some((level, Some(to), row)) => self.nest(level, to, row, false),
+            Some((level, None, _)) => self.close_above(level),
+            None => {}
+        }
+    }
+    /// The row of a menu under the pointer: of which one, where it leads, and its place.
+    fn pointed_row(&self) -> Option<(usize, Option<Menu>, Rect)> {
+        let (w, slot, place) = self.hover?;
+        let level = slot.level()?;
+        let (spot, r) = self.screens[self.index(w)?].spot(slot, place?)?;
+        Some((level, self.leads(level, &spot.act), r))
     }
     /// Ask for what other programs add to the menu of what was clicked.
     fn ask_extras(&mut self) {
         use os::extras::{ask, Of};
-        self.want_extras = false;
+        (self.want_extras, self.no_extras) = (None, false);
         self.st.extras.clear();
         let v: Vec<String> = self.st.spot.things.iter().map(|t| t.full.clone()).collect();
         let of = if v.is_empty() { Of::Space(String::new()) } else { Of::Things(v) };
@@ -3294,6 +3400,7 @@ impl App {
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }
+        self.close_above(0);
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
@@ -3756,6 +3863,7 @@ impl App {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
+        // That is the only time it looks by itself: whoever turns the PC on hears about a new version, and is left alone after that.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well. If something still uses it, there are more tries.
         self.after(Tick::Clean, 25_000);
@@ -3776,10 +3884,6 @@ impl App {
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
         }
-        if self.st.cfg.general.updates {
-            // The only start there is when this was switched on after the program had started.
-            self.later(Tick::Update, LOOK);
-        }
     }
     fn newest(&mut self, a: Answer) {
         let u = &mut self.st.update;
@@ -3795,11 +3899,12 @@ impl App {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());
                 }
+                // The network can take a while after the start, so it asks again until there is an answer.
                 self.later(Tick::Update, 30 * 60_000);
             }
         }
         self.dirty |= topic::UPDATE;
-        // Told once for each version, and not while somebody wants quiet. A later look tells it then.
+        // Told once for each version, and not while somebody wants quiet. The next start tells it then.
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
         if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
@@ -4144,6 +4249,12 @@ impl App {
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
             self.windows();
+        }
+        if was.bar.folders != now.bar.folders {
+            self.dirty |= topic::APPS;
+            if matches!(self.panel(), Some(What::BarFolder(id)) if now.bar.folders.get(*id).is_none()) {
+                self.close(!self.soft);
+            }
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
