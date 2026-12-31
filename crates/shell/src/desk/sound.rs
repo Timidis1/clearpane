@@ -175,10 +175,11 @@ fn programs(l: &mut List) {
     all.extend(only.into_iter().map(|e| (e, None)));
     // The longest name decides how long the sliders are, all of them.
     let named = all.iter().map(|(exe, _)| l.ui.p.measure(&program_name(st, exe), 13.0, 600).ceil()).fold(0.0, f32::max);
+    let own = l.ui.p.measure(tr("System sounds"), 13.0, 600).ceil();
     for two in all.chunks(2) {
         if let Some(r) = l.take(46.0) {
             for ((exe, v), r) in two.iter().zip(r.columns(2, 26.0)) {
-                program(l.ui, r, exe, *v, slider(r.w, named));
+                program(l.ui, r, exe, *v, slider(r.w, named, own));
             }
         }
         for (exe, _) in two {
@@ -198,9 +199,11 @@ fn program_name(st: &State, exe: &str) -> String {
 }
 /// Where a program unfolds.
 const MORE: f32 = 28.0;
-/// How long a slider is beside names of that length. It never gets so short that it is hard to use.
-fn slider(w: f32, name: f32) -> f32 {
-    (w - MORE - 70.0 - name).min(w * 0.4).max(w * 0.34).round()
+/// How long a slider is beside names of that length. It never gets so short that it is hard to use, and gives way a little
+/// more for the one name that is always there, `own`.
+fn slider(w: f32, name: f32, own: f32) -> f32 {
+    let beside = |name: f32| w - MORE - 70.0 - name;
+    beside(name).min(w * 0.4).max(beside(own).clamp(w * 0.25, w * 0.34)).floor()
 }
 /// `wide`: how long its slider is.
 fn program(ui: &mut Ui, r: Rect, exe: &str, v: Option<(f32, bool)>, wide: f32) {
@@ -507,6 +510,8 @@ mod tests {
     #[test]
     fn a_slider_is_never_too_short() {
         use super::slider;
-        assert_eq!((slider(300.0, 40.0), slider(300.0, 90.0), slider(300.0, 900.0)), (120.0, 112.0, 102.0));
+        let en = |name| slider(300.0, name, 90.0);
+        assert_eq!((en(40.0), en(90.0), en(900.0)), (120.0, 112.0, 102.0));
+        assert_eq!((slider(300.0, 118.0, 118.0), slider(300.0, 900.0, 900.0)), (84.0, 75.0), "a long word for the sounds of Windows");
     }
 }

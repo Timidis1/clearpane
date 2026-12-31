@@ -348,6 +348,8 @@ pub struct App {
     scroll: Animated,
     gliding: bool,
     heights: RefCell<HashMap<(String, u32), f32>>,
+    /// How wide and high each of the common letters is.
+    letters: RefCell<Vec<Option<(f32, f32)>>>,
     /// How long the names are on one line, once somebody wanted to know.
     widths: RefCell<Vec<f32>>,
     pics: Pics,
@@ -667,6 +669,7 @@ impl App {
             scroll: Animated::new(0.0),
             gliding: false,
             heights: Default::default(),
+            letters: RefCell::new(vec![None; view::LETTERS]),
             widths: Default::default(),
             pics: HashMap::new(),
             asked: vec![],
@@ -777,6 +780,7 @@ impl App {
         self.k = frame::scale_of(self.win) * self.cfg.general.size / 100.0;
         self.gfx.shared.set_family(&self.cfg.look.font);
         self.heights.borrow_mut().clear();
+        self.letters.borrow_mut().fill(None);
         self.widths.borrow_mut().clear();
         self.paints += 1;
         let made = (|| -> Result<()> {

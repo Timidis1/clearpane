@@ -129,14 +129,14 @@ fn own(l: &mut List) {
     let open = st.desk.open.contains(KEY);
     let mix = st.desk.mix.unwrap_or(start(st.desk.colours.accent));
     let now = if open { mixed(mix) } else { st.desk.colours.accent };
-    if let Some(r) = l.row(IconRef::Glyph(g::PICKER), tr("Your own colour"), "", 130.0) {
+    if let Some(r) = l.row(IconRef::Glyph(g::PICKER), tr("Your own color"), "", 130.0) {
         let c = l.ui.c;
         l.ui.right(&hex(now), rect(r.right() - 130.0, r.y, 72.0, r.h), 13.0, 400, c.dim);
         let s = rect(r.right() - 50.0, r.cy() - 10.0, 20.0, 20.0);
         l.ui.p.fill(s, 6.0, rgb(now));
         l.ui.p.stroke(s, 6.0, 1.0, c.text.alpha(0.18));
         l.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 18.0, r.y, 18.0, r.h), 11.0, c.dim);
-        l.ui.spot(r.inset(-10.0, 1.0), tr("Your own colour"), 11.0, Act::Desk(Do::Unfold(KEY.into()))).detail = hex(now);
+        l.ui.spot(r.inset(-10.0, 1.0), tr("Your own color"), 11.0, Act::Desk(Do::Unfold(KEY.into()))).detail = hex(now);
     }
     if !open {
         return;

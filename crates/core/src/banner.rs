@@ -3,6 +3,9 @@ use std::time::{Duration, Instant};
 
 /// The notification may be read a moment before its banner shows.
 const BEFORE: Duration = Duration::from_secs(2);
+/// How long to wait for the words of a banner. Windows mostly writes them down within half a second, but a message on my
+/// PC took three. A banner stays for five, so there has to be something left of it when it is needed after all.
+pub const WAIT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Default)]
 pub struct Banner {
@@ -48,8 +51,12 @@ mod tests {
             b.told(at(told));
             assert!(!b.missed());
         }
+        // Windows was slow to write it down.
+        b.shown(at(25_000));
+        b.told(at(28_200));
+        assert!(Duration::from_millis(3200) < WAIT && !b.missed());
         // That was about the one before.
-        b.shown(at(30_000));
+        b.shown(at(31_000));
         assert!(b.missed());
     }
     #[test]

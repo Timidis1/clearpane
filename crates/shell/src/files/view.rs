@@ -29,6 +29,10 @@ pub const AIR: f32 = 8.0;
 const SOFT: f32 = 14.0;
 pub const NAME: f32 = 13.0;
 const LINE: f32 = 18.0;
+/// In a folder with more than this the heights of the names are not measured but worked out from their letters, as long as
+/// those are among the first ones, which look the same beside any other.
+const MANY: usize = 3000;
+pub const LETTERS: usize = 0x250;
 /// The row of tabs with the way below it, the row of buttons, the line at the bottom, a heading in the list.
 pub const HEAD: f32 = 86.0;
 const BAR: f32 = 42.0;
@@ -216,13 +220,13 @@ fn short(s: &str, w: f32) -> bool {
 
 /// Long words may be broken anywhere, best after a mark. Otherwise a name like `IMG_2026_final_v2` would be cut off.
 fn breakable(s: &str) -> Cow<'_, str> {
-    const LONG: usize = 12;
-    if s.split_whitespace().all(|w| w.chars().count() <= LONG) {
+    use files::{breaks_after, LONG_WORD};
+    if s.split_whitespace().all(|w| w.chars().count() <= LONG_WORD) {
         return Cow::Borrowed(s);
     }
     let mut out = String::new();
-    for part in s.split_inclusive(|c: char| c.is_whitespace() || "_-.,+()[]".contains(c)) {
-        let long = part.chars().count() > LONG;
+    for part in s.split_inclusive(breaks_after) {
+        let long = part.chars().count() > LONG_WORD;
         for c in part.chars() {
             out.push(c);
             if long {
@@ -344,17 +348,39 @@ impl App {
         if short(s, w) {
             return LINE;
         }
+        if self.entries.len() > MANY && s.chars().all(|c| (c as usize) < LETTERS) {
+            return self.rough_height(s, w);
+        }
+        self.exact_height(s, w)
+    }
+    fn exact_height(&self, s: &str, w: f32) -> f32 {
+        if short(s, w) {
+            return LINE;
+        }
         let key = (s.to_string(), w.to_bits());
         if let Some(h) = self.heights.borrow().get(&key) {
             return *h;
         }
         let h = self.gfx.shared.measure(&breakable(s), NAME, 600, Some(w)).1.ceil().max(LINE);
         let mut all = self.heights.borrow_mut();
-        if all.len() > 20_000 {
+        // More than there are in the folder, or it would begin anew each time.
+        if all.len() > 20_000.max(3 * self.entries.len()) {
             all.clear();
         }
         all.insert(key, h);
         h
+    }
+    /// Nearly the same without asking Windows about the whole name, only once about each letter.
+    fn rough_height(&self, s: &str, w: f32) -> f32 {
+        let mut all = self.letters.borrow_mut();
+        let mut size = |c: char| -> (f32, f32) { *all[c as usize].get_or_insert_with(|| self.gfx.shared.measure(c.encode_utf8(&mut [0; 4]), NAME, 600, None)) };
+        let high = size('x').1;
+        s.chars().for_each(|c| {
+            size(c);
+        });
+        // Rather a little too much room than a line that is cut off.
+        let lines = files::lines_in(s, w - 2.0, |c| all[c as usize].map_or(0.0, |l| l.0));
+        (lines as f32 * high).ceil().max(LINE)
     }
     /// The start page and the disks always look the same; what was found needs room for where it is.
     pub fn view(&self) -> View {
@@ -444,6 +470,9 @@ impl App {
     /// The height of a name. Most fit on one line, which is known without asking again for every width.
     fn label_height(&self, i: usize, w: f32) -> f32 {
         let s = self.entries[i].label();
+        if self.entries.len() > MANY {
+            return self.name_height(s, w);
+        }
         let mut all = self.widths.borrow_mut();
         all.resize(self.entries.len(), f32::NAN);
         if all[i].is_nan() {
@@ -660,7 +689,7 @@ impl App {
                 continue;
             };
             let dent = (deep as f32 * 14.0).min(70.0);
-            let high = self.name_height(&name, self.side_w - 44.0 - 34.0 - dent) + self.side_row() - LINE;
+            let high = self.exact_height(&name, self.side_w - 44.0 - 34.0 - dent) + self.side_row() - LINE;
             let a = rect(MARGIN, y, self.side_w, high);
             if let (true, Place::Folder(p)) = (folds, &to) {
                 let open = self.tree.contains_key(&p.to_lowercase());

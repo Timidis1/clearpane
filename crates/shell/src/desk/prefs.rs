@@ -62,7 +62,7 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
         Topic::Gaming => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
         Topic::Access => vec![
             (g::TEXT, tr("Text size"), "ms-settings:easeofaccess-display"),
-            (g::BRUSH, tr("Colour filters"), "ms-settings:easeofaccess-colorfilter"),
+            (g::BRUSH, tr("Color filters"), "ms-settings:easeofaccess-colorfilter"),
             (g::SUN, tr("Contrast themes"), "ms-settings:easeofaccess-highcontrast"),
             (g::FILE, tr("Captions"), "ms-settings:easeofaccess-closedcaptioning"),
         ],
@@ -91,7 +91,7 @@ fn here(t: Topic) -> Vec<&'static str> {
             tr("Title bars"),
             tr("Task Manager"),
         ],
-        Topic::Themes => vec![tr("Colours"), tr("Accent"), tr("Your own colour"), tr("Light or dark"), tr("Start and taskbar")],
+        Topic::Themes => vec![tr("Colors"), tr("Accent"), tr("Your own color"), tr("Light or dark"), tr("Start and taskbar")],
         Topic::Display => vec![tr("Brightness"), tr("Night light"), tr("Resolution"), tr("Refresh rate"), tr("Scale"), tr("Orientation"), tr("Main screen"), tr("Several screens"), "HDR"],
         Topic::System => vec![tr("Power"), tr("Power and sleep"), tr("Screen off after"), tr("Sleep after"), tr("About this PC"), tr("Name of this PC"), tr("Memory"), tr("Processor")],
         Topic::Updates => vec![tr("Windows Update"), tr("Pause updates"), tr("Recently installed")],
@@ -108,7 +108,7 @@ fn here(t: Topic) -> Vec<&'static str> {
             tr("Delay before a key repeats"),
             tr("Printers and scanners"),
         ],
-        Topic::Internet => vec![tr("Wi-Fi"), tr("Flight mode"), tr("Mobile hotspot"), tr("Proxy")],
+        Topic::Internet => vec![tr("Wi-Fi"), tr("Airplane mode"), tr("Mobile hotspot"), tr("Proxy")],
         Topic::Sound => vec![
             tr("Volume"),
             tr("Output"),
