@@ -12,6 +12,8 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - The settings are where Windows has them, in the same order: notifications under *System*, Start, the taskbar and colors under
   *Personalization*. What only Clearpane has is under *Smooth Clearpane*.
 - *Find a setting* looks through all of them at once.
+- New pages that used to open the settings of Windows: *Mouse*, *Graphics*, *Recovery* and the *Advanced options* of Windows Update. VPN connections
+  are on the network page, and the list of what apps may use is longer.
 
 ## 0.7.1
 

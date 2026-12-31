@@ -44,7 +44,11 @@ pub(super) fn topic(t: Topic) -> (char, &'static str) {
         Topic::Storage => (g::DISK, tr("Storage")),
         Topic::Tasking => (g::TASK_VIEW, tr("Multitasking")),
         Topic::Clips => (g::PASTE, tr("Clipboard")),
+        Topic::Recover => (g::REFRESH, tr("Recovery")),
         Topic::About => (g::INFO, tr("About")),
+        Topic::Graphics => (g::CPU, tr("Graphics")),
+        Topic::Mouse => (super::glyph::MOUSE, tr("Mouse")),
+        Topic::Options => (g::SETTINGS, tr("Advanced options")),
 
         Topic::Paper => (g::PICTURE, tr("Background")),
         Topic::Colors => ('\u{E790}', tr("Colors")),
@@ -70,17 +74,20 @@ pub(super) fn topic(t: Topic) -> (char, &'static str) {
 /// The pages that only Windows has.
 fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
     match t {
-        Topic::System => vec![(g::REFRESH, tr("Recovery"), "ms-settings:recovery"), (super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot")],
+        Topic::System => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot")],
         Topic::Lock => vec![(g::LOCK, tr("Lock screen"), "ms-settings:lockscreen")],
         Topic::Fonts => vec![(g::TEXT, tr("Fonts"), "run:control.exe fonts")],
         Topic::Themes => vec![(super::glyph::POINTER, tr("Mouse pointer"), "run:control.exe main.cpl,,1"), (g::SPEAKER, tr("System sounds"), "own:sound")],
-        Topic::Display => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
+        Topic::Recover => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot"), (g::REFRESH, tr("Recovery"), "ms-settings:recovery")],
+        Topic::Graphics => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
+        Topic::Mouse => vec![(super::glyph::MOUSE, tr("Mouse"), "run:control.exe main.cpl"), (super::glyph::POINTER, tr("Mouse pointer"), "run:control.exe main.cpl,,1")],
+        Topic::Options => vec![(g::SETTINGS, tr("Advanced options"), "ms-settings:windowsupdate-options")],
         Topic::Alerts => vec![(g::BELL, tr("Notifications"), "ms-settings:notifications")],
         Topic::Tasking => vec![(g::TASK_VIEW, tr("Multitasking"), "ms-settings:multitasking")],
         Topic::Clips => vec![(g::PASTE, tr("Clipboard"), "ms-settings:clipboard")],
-        Topic::Updates => vec![(g::SETTINGS, tr("Advanced options"), "ms-settings:windowsupdate-options"), (g::SHIELD, tr("Windows Security"), "windowsdefender:")],
+        Topic::Updates => vec![(g::SHIELD, tr("Windows Security"), "windowsdefender:")],
         Topic::Storage => vec![(g::DELETE, tr("Disk Cleanup"), "run:cleanmgr.exe"), (g::SPEED, tr("Optimize drives"), "run:dfrgui.exe")],
-        Topic::Bluetooth => vec![(g::CAMERA, tr("Cameras"), "ms-settings:camera"), (super::glyph::MOUSE, tr("Mouse"), "run:control.exe main.cpl")],
+        Topic::Bluetooth => vec![(g::CAMERA, tr("Cameras"), "ms-settings:camera")],
         Topic::Internet => vec![(g::SHIELD, tr("VPN"), "ms-settings:network-vpn"), (g::ETHERNET, tr("Network adapters"), "run:control.exe ncpa.cpl")],
         Topic::Sound => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot"), (g::SPEAKER, tr("Sound devices"), "run:control.exe mmsys.cpl")],
         Topic::Apps => vec![(g::CHECK, tr("Default apps"), "ms-settings:defaultapps"), (g::ADD, tr("Optional features"), "run:optionalfeatures.exe")],
@@ -97,7 +104,7 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
             (g::TEXT, tr("Formats"), "run:control.exe intl.cpl"),
             (g::CLOCK, tr("Set the time manually"), "run:control.exe timedate.cpl"),
         ],
-        Topic::Gaming => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
+        Topic::Gaming => vec![(g::CPU, tr("Graphics"), "own:graphics")],
         Topic::Access => vec![
             (g::TEXT, tr("Text size"), "ms-settings:easeofaccess-display"),
             (g::BRUSH, tr("Color filters"), "ms-settings:easeofaccess-colorfilter"),
@@ -124,21 +131,26 @@ fn here(t: Topic) -> Vec<&'static str> {
         Topic::Display => vec![tr("Brightness"), tr("Night light"), tr("Resolution"), tr("Refresh rate"), tr("Scale"), tr("Orientation"), tr("Main screen"), tr("Several screens"), "HDR"],
         Topic::Power => vec![tr("Screen off after"), tr("Sleep after"), tr("Mode"), tr("Power and sleep")],
         Topic::About => vec![tr("Name of this PC"), tr("Processor"), tr("Memory"), tr("About this PC")],
-        Topic::Updates => vec![tr("Pause updates"), tr("Recently installed")],
-        Topic::Storage => vec![tr("Disks"), tr("Storage Sense"), tr("Recycle Bin"), tr("Temporary files older than a week")],
-        Topic::Bluetooth => vec![
-            "Bluetooth",
-            tr("Add a device"),
+        Topic::Updates => vec![tr("Pause updates"), tr("Recently installed"), tr("Get the latest updates as soon as they are available")],
+        Topic::Options => vec![tr("Receive updates for other Microsoft products"), tr("Download updates over metered connections"), tr("Get me up to date"), tr("Tell me when a restart is needed")],
+        Topic::Recover => vec![tr("Reset this PC"), tr("Advanced startup")],
+        Topic::Graphics => vec![tr("Graphics card for each app"), tr("Optimizations for windowed games"), tr("Variable refresh rate"), tr("Hardware-accelerated GPU scheduling")],
+        Topic::Mouse => vec![
             tr("Mouse speed"),
-            tr("Pointer precision"),
             tr("Swap the mouse buttons"),
+            tr("Pointer precision"),
             tr("Lines per notch of the wheel"),
-            tr("Touchpad"),
-            tr("Keyboard"),
-            tr("Delay before a key repeats"),
-            tr("Printers and scanners"),
+            tr("Scroll inactive windows"),
+            tr("Double-click speed"),
+            tr("Pointer trails"),
+            tr("Hide pointer while typing"),
+            tr("Show the pointer with Ctrl"),
+            tr("Snap to the default button"),
+            tr("ClickLock"),
         ],
-        Topic::Internet => vec![tr("Wi-Fi"), tr("Airplane mode"), tr("Mobile hotspot"), tr("Proxy")],
+        Topic::Storage => vec![tr("Disks"), tr("Storage Sense"), tr("Recycle Bin"), tr("Temporary files older than a week")],
+        Topic::Bluetooth => vec!["Bluetooth", tr("Add a device"), tr("Touchpad"), tr("Keyboard"), tr("Delay before a key repeats"), tr("Printers and scanners")],
+        Topic::Internet => vec![tr("Wi-Fi"), tr("VPN"), tr("Airplane mode"), tr("Mobile hotspot"), tr("Proxy")],
         Topic::Sound => vec![
             tr("Volume"),
             tr("Output"),
@@ -184,6 +196,8 @@ fn about(t: Topic) -> String {
         Topic::Tasking => vec!["Alt+Tab"],
         Topic::Clips => vec![tr("Remember what I copy")],
         Topic::Themes => vec![tr("Wallpaper"), tr("Colors"), tr("System sounds")],
+        Topic::Options => vec![tr("Download updates over metered connections"), tr("Get me up to date")],
+        Topic::Graphics => vec![tr("Graphics card for each app"), tr("Variable refresh rate")],
         Topic::Start => vec![tr("Start button"), tr("Show pinned apps"), tr("Search")],
         Topic::Bar => vec![tr("Place on the screen"), tr("Islands"), tr("Apps")],
         Topic::Fonts => vec![tr("Typeface")],
@@ -250,7 +264,7 @@ pub fn draw(ui: &mut Ui, t: Topic) {
     ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
     nav.cut_top(8.0);
     let line = ((nav.h - 9.0) / (Topic::main().len() + 1) as f32).clamp(24.0, NAV);
-    let at = t.under().unwrap_or(t);
+    let at = t.head();
     for x in Topic::main() {
         if *x == Topic::Own {
             let r = nav.cut_top(9.0);
@@ -304,7 +318,9 @@ fn head(ui: &mut Ui, r: Rect, t: Topic, finding: bool) {
         return ui.text(tr("Search"), r, SIZE, 600, c.text);
     }
     let mut x = r.x;
-    if let Some(up) = t.under() {
+    let mut way: Vec<Topic> = std::iter::successors(t.under(), |t| t.under()).collect();
+    way.reverse();
+    for up in way {
         let name = topic(up).1;
         let w = ui.p.measure(name, SIZE, 600).ceil();
         ui.text(name, rect(x, r.y, w + 2.0, r.h), SIZE, 600, c.dim);
@@ -420,9 +436,12 @@ impl List<'_, '_, '_> {
     }
     /// What it is now; pressed, there is more below it. True if it is open.
     pub fn fold(&mut self, key: &str, gl: char, title: &str, sub: &str, now: &str, some: bool) -> bool {
+        self.fold_of(key, IconRef::Glyph(gl), title, sub, now, some)
+    }
+    pub fn fold_of(&mut self, key: &str, i: IconRef, title: &str, sub: &str, now: &str, some: bool) -> bool {
         let open = self.ui.st.desk.open.contains(key);
         let w = self.ui.p.measure(now, 13.0, 400).ceil() + 26.0;
-        if let Some(r) = self.row(IconRef::Glyph(gl), title, sub, w) {
+        if let Some(r) = self.row(i, title, sub, w) {
             let c = self.ui.c;
             self.ui.right(now, rect(r.right() - w, r.y, w - 24.0, r.h), 13.0, 400, c.dim);
             if some {
@@ -519,6 +538,23 @@ fn rows(l: &mut List, t: Topic) {
             display::rows(l);
             pages::night(l);
         }
+        Topic::Mouse => {
+            l.switch(super::glyph::SWAP, tr("Swap the mouse buttons"), "", f.mouse.swapped, set(Do::Swap(!f.mouse.swapped)));
+            l.slider(super::glyph::MOUSE, tr("Mouse speed"), (f.mouse.speed.max(1) - 1) as f32 / (SPEEDS - 1) as f32, Slide::Mouse);
+            pages::pointer(l);
+            l.section(tr("Scrolling"));
+            // More than a page at once is what Windows calls a very large number.
+            let mut v = vec![1, 3, 5, 10];
+            if !v.contains(&f.mouse.lines) && f.mouse.lines < 100 {
+                v.push(f.mouse.lines);
+                v.sort_unstable();
+            }
+            l.pick(g::DOWN, tr("Lines per notch of the wheel"), &v.iter().map(|n| (n.to_string(), *n == f.mouse.lines, set(Do::Wheel(*n)))).collect::<Vec<_>>());
+            pages::clicks(l);
+        }
+        Topic::Graphics => pages::graphics(l),
+        Topic::Recover => pages::recover(l),
+        Topic::Options => pages::options(l),
         Topic::Updates => pages::updates(l),
         Topic::Storage => pages::storage(l),
         Topic::Privacy => pages::privacy(l),
@@ -581,16 +617,6 @@ fn rows(l: &mut List, t: Topic) {
                 }
                 None => l.note(&format!("Bluetooth: {}", tr("Not available"))),
             }
-            l.section(tr("Mouse"));
-            l.slider(super::glyph::MOUSE, tr("Mouse speed"), (f.mouse.speed.max(1) - 1) as f32 / (SPEEDS - 1) as f32, Slide::Mouse);
-            // More than a page at once is what Windows calls a very large number.
-            let mut v = vec![1, 3, 5, 10];
-            if !v.contains(&f.mouse.lines) && f.mouse.lines < 100 {
-                v.push(f.mouse.lines);
-                v.sort_unstable();
-            }
-            l.pick(g::DOWN, tr("Lines per notch of the wheel"), &v.iter().map(|n| (n.to_string(), *n == f.mouse.lines, set(Do::Wheel(*n)))).collect::<Vec<_>>());
-            l.switch(super::glyph::SWAP, tr("Swap the mouse buttons"), "", f.mouse.swapped, set(Do::Swap(!f.mouse.swapped)));
             pages::gear(l);
         }
         Topic::Internet => {
@@ -634,9 +660,9 @@ fn rows(l: &mut List, t: Topic) {
         }
         _ => {}
     }
-    for x in t.parts() {
-        let (gl, name) = topic(*x);
-        l.leads(gl, name, &about(*x), set(Do::Go(*x)));
+    // Below the updates is a long list, so they put these above it.
+    if t != Topic::Updates {
+        parts(l, t);
     }
     if let Some(p) = t.ours() {
         l.ours(p);
@@ -644,6 +670,13 @@ fn rows(l: &mut List, t: Topic) {
     let v = more(t);
     if !v.is_empty() {
         l.links(&v);
+    }
+}
+/// The pages that this one leads to.
+pub(super) fn parts(l: &mut List, t: Topic) {
+    for x in t.parts() {
+        let (gl, name) = topic(*x);
+        l.leads(gl, name, &about(*x), Act::Desk(Do::Go(*x)));
     }
 }
 

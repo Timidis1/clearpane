@@ -208,9 +208,19 @@ pub enum Right {
     Videos,
     Music,
     Files,
+    PhoneCalls,
+    Tasks,
+    Radios,
+    Devices,
+    Diagnostics,
+    Downloads,
+    Capture,
+    Borderless,
+    Models,
+    Passkeys,
 }
 impl Right {
-    pub const ALL: [Right; 15] = [
+    pub const ALL: [Right; 25] = [
         Right::Place,
         Right::Camera,
         Right::Microphone,
@@ -226,6 +236,16 @@ impl Right {
         Right::Videos,
         Right::Music,
         Right::Files,
+        Right::PhoneCalls,
+        Right::Tasks,
+        Right::Radios,
+        Right::Devices,
+        Right::Diagnostics,
+        Right::Downloads,
+        Right::Capture,
+        Right::Borderless,
+        Right::Models,
+        Right::Passkeys,
     ];
     fn word(self) -> &'static str {
         match self {
@@ -244,7 +264,21 @@ impl Right {
             Right::Videos => "videosLibrary",
             Right::Music => "musicLibrary",
             Right::Files => "broadFileSystemAccess",
+            Right::PhoneCalls => "phoneCall",
+            Right::Tasks => "userDataTasks",
+            Right::Radios => "radios",
+            Right::Devices => "bluetoothSync",
+            Right::Diagnostics => "appDiagnostics",
+            Right::Downloads => "downloadsFolder",
+            Right::Capture => "graphicsCaptureProgrammatic",
+            Right::Borderless => "graphicsCaptureWithoutBorder",
+            Right::Models => "systemAIModels",
+            Right::Passkeys => "passkeys",
         }
+    }
+    /// Older versions of Windows do not ask for all of them.
+    pub fn there(self) -> bool {
+        reg_text(HKEY_LOCAL_MACHINE, &self.path().replacen("Software", "SOFTWARE", 1), "Value").is_some()
     }
     fn path(self) -> String {
         format!(r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{}", self.word())

@@ -48,14 +48,14 @@ pub fn set_transparency(on: bool) -> bool {
     done
 }
 
-fn get<T>(what: SYSTEM_PARAMETERS_INFO_ACTION, n: u32, v: &mut T) -> bool {
+pub(crate) fn get<T>(what: SYSTEM_PARAMETERS_INFO_ACTION, n: u32, v: &mut T) -> bool {
     unsafe { SystemParametersInfoW(what, n, Some(v as *mut T as *mut c_void), Default::default()) }.is_ok()
 }
-fn put(what: SYSTEM_PARAMETERS_INFO_ACTION, n: u32, v: Option<*mut c_void>) -> bool {
+pub(crate) fn put(what: SYSTEM_PARAMETERS_INFO_ACTION, n: u32, v: Option<*mut c_void>) -> bool {
     unsafe { SystemParametersInfoW(what, n, v, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }.is_ok()
 }
 /// For some of them the value itself stands where a pointer is expected.
-fn as_pointer(v: usize) -> Option<*mut c_void> {
+pub(crate) fn as_pointer(v: usize) -> Option<*mut c_void> {
     Some(v as *mut c_void)
 }
 pub fn set_animations(on: bool) -> bool {

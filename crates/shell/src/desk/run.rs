@@ -16,7 +16,8 @@ use smooth_core::color::Color;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::procs::Proc;
 use smooth_core::store;
-use smooth_platform::{admin, audio, chimes, clipboard, clock, gear, knobs, net, pair, power, printers, program, screens, sessions, space, taskbar, themes, updates, util, wallpaper, wins};
+use smooth_platform::dials::Dial;
+use smooth_platform::{admin, audio, chimes, clipboard, clock, dials, gear, knobs, net, pair, power, printers, program, screens, sessions, space, taskbar, themes, updates, util, wallpaper, wins};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -251,7 +252,7 @@ fn facts() -> Facts {
         },
         knobs: Knob::ALL.into_iter().filter(|k| k.is_on()).collect(),
         night: knobs::night(),
-        rights: Right::ALL.map(|r| (r, knobs::consent(r))).into(),
+        rights: Right::ALL.into_iter().filter(|r| r.there()).map(|r| (r, knobs::consent(r))).collect(),
         sense: (knobs::sense_every(), knobs::sense_bin()),
         clock: clock::clock(),
         proxy: knobs::proxy(),
@@ -260,6 +261,8 @@ fn facts() -> Facts {
         keyboard: win_prefs::keyboard(),
         pointer: win_prefs::pointer(),
         contrast: win_prefs::contrast(),
+        dials: Dial::ALL.into_iter().filter_map(|d| Some((d, d.now()?))).collect(),
+        cards: dials::cards(),
     }
 }
 
@@ -986,6 +989,7 @@ impl App {
         self.measure();
         let Some(to) = &self.to else { return };
         let _ = to.audio.send(audio::Cmd::Watch(t == Topic::Sound && !hidden));
+        let _ = to.net.send(net::Cmd::Watch(net::Watch { vpn: t == Topic::Internet && !hidden, ..Default::default() }));
         if t != Topic::Bluetooth && self.st.desk.seeking {
             self.st.desk.seeking = false;
             pair::stop();
@@ -999,6 +1003,9 @@ impl App {
                 self.look_at_gear();
                 self.ask(|| News::Chimes(Box::new(chimes::chimes())));
                 self.after(Tick::Gear, 2000);
+            }
+            Topic::Graphics => {
+                self.ask(|| News::Names(dials::cards().into_iter().filter(|c| c.0.contains('\\')).map(|c| (c.0.clone(), wins::describe(&c.0))).collect()));
             }
             Topic::Internet => {
                 let _ = to.net.send(net::Cmd::Scan);
@@ -1541,6 +1548,13 @@ impl App {
                 }
                 return;
             }
+            Slide::Double => {
+                let ms = *dials::DOUBLE.end() - (v * (dials::DOUBLE.end() - dials::DOUBLE.start()) as f32 / 10.0).round() as u32 * 10;
+                if self.st.desk.facts.dials.insert(Dial::Double, ms) != Some(ms) {
+                    self.change(move || Dial::Double.set(ms));
+                }
+                return;
+            }
             Slide::Repeat => {
                 let k = &mut self.st.desk.facts.keyboard;
                 let speed = (v * win_prefs::REPEATS as f32).round() as u32;
@@ -1987,6 +2001,9 @@ impl App {
             Act::Disconnect => {
                 let _ = to.net.send(net::Cmd::Disconnect);
             }
+            Act::Vpn(name, on) => {
+                let _ = to.net.send(net::Cmd::Vpn(name, on));
+            }
             Act::Output(id) => {
                 st.sound.device.clone_from(&id);
                 let _ = to.audio.send(audio::Cmd::Device(id));
@@ -2287,6 +2304,7 @@ impl App {
                     Task::InstallUpdates => self.st.desk.busy = Some(Busy::Install),
                     Task::AutoTime(on) => f.clock.auto = on,
                     Task::AutoZone(on) => f.clock.auto_zone = on,
+                    Task::Dial(d, v) => drop(f.dials.insert(d, v)),
                     _ => {}
                 }
                 self.as_admin(t);
@@ -2472,6 +2490,45 @@ impl App {
                         link.send(Msg::Desk(News::Refused));
                     }
                 });
+            }
+            Do::Dial(d, v) => {
+                f.dials.insert(d, v);
+                self.change(move || d.set(v));
+            }
+            Do::Card(app, v) => {
+                match v {
+                    Some(v) => f.cards.iter_mut().filter(|c| c.0 == app).for_each(|c| c.1 = v),
+                    None => f.cards.retain(|c| c.0 != app),
+                }
+                self.change(move || dials::set_card(&app, v));
+            }
+            Do::AddCard => {
+                let link = self.link.clone();
+                util::thread("card", move || {
+                    let Some(app) = crate::pick::program() else { return };
+                    // One that is there already keeps what it has.
+                    if dials::cards().iter().all(|c| !c.0.eq_ignore_ascii_case(&app)) && !dials::set_card(&app, Some(0)) {
+                        return link.send(Msg::Desk(News::Refused));
+                    }
+                    link.send(Msg::Desk(News::Names(vec![(app.clone(), wins::describe(&app))])));
+                    link.send(Msg::Desk(News::Facts(Box::new(facts()))));
+                });
+            }
+            Do::Renew => {
+                util::thread("open", || {
+                    // Newer versions of Windows only do it from their own page.
+                    let exe = system32("systemreset.exe");
+                    if std::path::Path::new(&exe).exists() {
+                        util::run(&exe, "-factoryreset", false);
+                    } else {
+                        util::open("ms-settings:recovery");
+                    }
+                });
+            }
+            Do::Repair => {
+                if self.sure("repair".into()) {
+                    self.change(dials::restart_to_repair);
+                }
             }
             Do::Write(field) => {
                 let d = &self.st.desk;

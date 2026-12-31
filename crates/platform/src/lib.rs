@@ -19,6 +19,7 @@ pub mod copilot;
 mod counters;
 pub mod desks;
 pub mod desktop;
+pub mod dials;
 pub mod discord;
 pub mod downloads;
 pub mod drives;

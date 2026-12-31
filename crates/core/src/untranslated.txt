@@ -10,9 +10,11 @@ Add a device
 Add a folder
 Add a printer
 Add a team
+Add an app
 Adjust the level by itself
 Administrator
 Advanced options
+Advanced startup
 Ahead 30 seconds
 Album
 Align icons to grid
@@ -69,8 +71,11 @@ Choose dates
 Choose the first day
 Choose the last day
 Choose the teams you want to follow
+Circles show where it is
 Clean up
 Clean up automatically
+ClickLock
+Clicking
 Close it in {}, then try again.
 Close it, then try again.
 Close other tabs
@@ -123,7 +128,10 @@ Disk Cleanup
 Display settings
 Do this for all {}
 Does the device show the same number?
+Double-click speed
+Download updates over metered connections
 Drag the parts of it on the bar to put them in another order.
+Drag without holding the button: hold it briefly first
 Driver
 Driver date
 Edit in Paint
@@ -159,6 +167,7 @@ Follow
 Follow the sun
 For every app; the pill shows them instead
 For everybody on this PC
+For games that cannot do it themselves, if the screen can
 Forget these
 Form factor
 Formats
@@ -171,6 +180,8 @@ Gallery
 Game Mode
 Games come before background apps
 Gaming
+Get me up to date
+Get the latest updates as soon as they are available
 Getting ready…
 Gigantic
 Go on without encryption?
@@ -178,13 +189,17 @@ Go on without its extra details?
 Go to services
 Goes back by itself in {} s
 Graphics
+Graphics card for each app
 Group
 Group by
 Handles
 Hardware reserved
+Hardware-accelerated GPU scheduling
 Hidden files
+Hide pointer while typing
 High
 High contrast
+High performance
 How often
 Hue
 Huge
@@ -196,9 +211,11 @@ In the middle of the screen
 In the order they were opened, not the last one used first
 In the pill
 In use
+Info about other apps
 Input
 Inside archives
 Installing updates…
+Installs Windows again. You choose whether your files stay
 Invert selection
 It cannot be restored.
 It does not wait for another program
@@ -229,6 +246,8 @@ Leave them alone
 Leave this folder out
 Leaves out videos in a browser, such as YouTube, on the bar too
 Length
+Less delay in games that do not fill the screen
+Let Windows decide
 Light or dark
 Like
 Liked. Change it in the player
@@ -239,6 +258,7 @@ Live captions
 Live now
 Location
 Logical processors
+Long
 Looking for devices…
 Looking for updates…
 Looking…
@@ -282,6 +302,7 @@ Network & internet
 Network adapters
 Network use in the last {} days
 New
+New features before they are there for everybody
 New one
 New tab
 Newer
@@ -324,34 +345,40 @@ Open the Windows Task Manager
 Open the music on hover
 Open with
 Opens with
+Optimizations for windowed games
 Optimize drives
 Options
 Or drag one to where you want it
 Orientation
 Original location
 Other
+Other devices
 Other sounds during a call
 Other users
 Output
 Overall
 Page file
 Paged pool
+Passkeys
 Pause updates
 Paused until {}
 Pending
 Per core
 Personalize
 Personalized ads in apps
+Phone calls
 Picture on the lock screen
 Pin to Quick access
 Pinch to zoom
 Play the startup sound
 Pointer precision
 Pointer size
+Pointer trails
 Pop up
 Portrait
 Portrait, flipped
 Postponed
+Power saving
 Press Shift, Ctrl, Alt and Win one after another
 Priority
 Privacy & security
@@ -374,6 +401,7 @@ Really?
 Realtime
 Rear left
 Rear right
+Receive updates for other Microsoft products
 Received
 Recent searches
 Recently installed
@@ -392,11 +420,14 @@ Replace File Explorer
 Replace the Task Manager
 Replace the Windows settings
 Replace the file popups
+Reset this PC
 Resolution
 Resource Monitor
 Response time
+Restart as soon as possible, with a warning before
 Restart now?
 Restart to finish the updates
+Restarts to repair Windows or to start from a USB drive
 Restore
 Restore all
 Restoring {}
@@ -415,7 +446,11 @@ Scale
 Schedule
 Scores, schedules and logos come from ESPN once you follow a team. Its list of teams is loaded when you search for one.
 Screen off after
+Screenshots and recordings
+Screenshots without a border
+Scroll inactive windows
 Scroll with two fingers
+Scrolling
 Search for a team
 Search online
 Search saved
@@ -432,6 +467,7 @@ Set times
 Several screens
 Share
 Shared memory
+Short
 Short or repeated presses do not count
 Show # before rankings
 Show desktop icons
@@ -442,6 +478,7 @@ Show my voice channel
 Show new songs
 Show notifications
 Show the name
+Show the pointer with Ctrl
 Show the same on all
 Shuffle
 Side left
@@ -455,6 +492,7 @@ Slots used
 Slow movements are more exact
 Small icons
 Smaller pictures
+Snap to the default button
 Sockets
 Something went wrong
 Sort by
@@ -491,11 +529,16 @@ Tags
 Take it from the wallpaper
 Take this filter off
 Takes effect after a restart
+Takes effect when the app starts again
 Tap to click
+Tasks
 Teams
+Tell me when a restart is needed
 Temporary files older than a week
 Test
+Text and image generation
 Text size
+That can cost money
 The Recycle Bin is empty
 The clock is synced
 The drive can no longer be reached
@@ -503,6 +546,7 @@ The drive is write-protected
 The file may no longer open.
 The name is too long
 The new name takes effect after a restart
+The one under the pointer, without a click
 Themes
 There is already a file called this
 There is already a folder called this
@@ -550,12 +594,14 @@ Up
 Up time
 Update speed
 Updates are ready
+Updates for Office and more come along
 Use for calls
 Use for everything
 Use only this one
 Use this one
 User
 Users
+Variable refresh rate
 Video decoding
 Video encoding
 Videos
@@ -567,6 +613,7 @@ Ways to sign in
 Websites may see your languages
 What apps may use
 Whatever is in use
+When a window asks something
 When somebody joins
 When space runs low
 When the pointer rests on the song in the pill
@@ -576,6 +623,7 @@ Where they pop up
 Whole PC
 Whole bar
 Wi-Fi and Bluetooth off
+Wi-Fi and Bluetooth switches
 Win+I opens the window from Clearpane
 Windows Update does not answer
 Windows cannot run without {}

@@ -29,6 +29,7 @@ use smooth_platform::admin::Task;
 use smooth_platform::audio::Mics;
 use smooth_platform::chimes::Chimes;
 use smooth_platform::clock::Clock;
+use smooth_platform::dials::Dial;
 use smooth_platform::gear::{Detail, Fix, Gear, Route};
 use smooth_platform::knobs::{Consent, Knob, Right};
 use smooth_platform::machine::Machine;
@@ -80,7 +81,12 @@ pub enum Topic {
     Storage,
     Tasking,
     Clips,
+    Recover,
     About,
+    // Under one of the others.
+    Graphics,
+    Mouse,
+    Options,
     // Under personalization.
     Paper,
     Colors,
@@ -105,7 +111,7 @@ pub enum Topic {
     Version,
 }
 impl Topic {
-    pub const ALL: [Topic; 40] = [
+    pub const ALL: [Topic; 44] = [
         Topic::System,
         Topic::Bluetooth,
         Topic::Internet,
@@ -125,7 +131,11 @@ impl Topic {
         Topic::Storage,
         Topic::Tasking,
         Topic::Clips,
+        Topic::Recover,
         Topic::About,
+        Topic::Graphics,
+        Topic::Mouse,
+        Topic::Options,
         Topic::Paper,
         Topic::Colors,
         Topic::Themes,
@@ -154,7 +164,10 @@ impl Topic {
     /// The pages one gets to from here.
     pub fn parts(self) -> &'static [Topic] {
         match self {
-            Topic::System => &[Topic::Display, Topic::Sound, Topic::Alerts, Topic::Power, Topic::Storage, Topic::Tasking, Topic::Clips, Topic::About],
+            Topic::System => &[Topic::Display, Topic::Sound, Topic::Alerts, Topic::Power, Topic::Storage, Topic::Tasking, Topic::Clips, Topic::Recover, Topic::About],
+            Topic::Bluetooth => &[Topic::Mouse],
+            Topic::Display => &[Topic::Graphics],
+            Topic::Updates => &[Topic::Options],
             // The three about the taskbar lead to each other.
             Topic::Personal => &[Topic::Paper, Topic::Colors, Topic::Themes, Topic::Lock, Topic::Start, Topic::Bar, Topic::Fonts, Topic::Glass, Topic::Motion, Topic::Home, Topic::Quick],
             Topic::Own => &[Topic::General, Topic::Keys, Topic::Feeds, Topic::Sports, Topic::Discord, Topic::Ai, Topic::Version],
@@ -165,8 +178,12 @@ impl Topic {
     pub fn under(self) -> Option<Topic> {
         match self {
             Topic::Islands | Topic::Icons => Some(Topic::Personal),
-            t => [Topic::System, Topic::Personal, Topic::Own].into_iter().find(|g| g.parts().contains(&t)),
+            t => Topic::ALL.into_iter().find(|g| g.parts().contains(&t)),
         }
+    }
+    /// The one in the list at the side that leads there.
+    pub fn head(self) -> Topic {
+        self.under().map_or(self, Topic::head)
     }
     /// What Clearpane itself has to set there.
     pub fn ours(self) -> Option<Page> {
@@ -221,6 +238,10 @@ impl Topic {
             Topic::Storage => "storage",
             Topic::Tasking => "multitasking",
             Topic::Clips => "clipboard",
+            Topic::Recover => "recovery",
+            Topic::Graphics => "graphics",
+            Topic::Mouse => "mouse",
+            Topic::Options => "update-options",
             Topic::About => "about",
             Topic::Paper => "background",
             Topic::Colors => "colors",
@@ -417,6 +438,14 @@ pub enum Do {
     /// By what the device manager calls it.
     Driver(String),
     LockPaper,
+    Dial(Dial, u32),
+    /// Which graphics card an app gets, or nothing to take it off the list.
+    Card(String, Option<u32>),
+    AddCard,
+    /// Install Windows again.
+    Renew,
+    /// Restart into the repairs of Windows.
+    Repair,
     /// Begin to change a text.
     Write(Field),
 }
@@ -449,6 +478,9 @@ pub struct Facts {
     pub keyboard: win_prefs::Keyboard,
     pub pointer: u32,
     pub contrast: bool,
+    /// Those that this computer has.
+    pub dials: HashMap<Dial, u32>,
+    pub cards: Vec<(String, u32)>,
 }
 /// What Windows Update is doing for us.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -720,10 +752,14 @@ pub fn instead(c: &Config, url: &str) -> Option<Room> {
         "notifications" => Topic::Alerts,
         "multitasking" => Topic::Tasking,
         "clipboard" => Topic::Clips,
+        "mousetouchpad" => Topic::Mouse,
+        "display-advancedgraphics" => Topic::Graphics,
+        "recovery" => Topic::Recover,
+        "windowsupdate-options" => Topic::Options,
         "powersleep" | "batterysaver" => Topic::Power,
         "about" => Topic::About,
         "system" => Topic::System,
-        "bluetooth" | "connecteddevices" | "devices" | "printers" | "mousetouchpad" | "devices-touchpad" => Topic::Bluetooth,
+        "bluetooth" | "connecteddevices" | "devices" | "printers" | "devices-touchpad" => Topic::Bluetooth,
         "network" | "network-wifi" | "network-status" | "network-ethernet" | "network-airplanemode" | "network-mobilehotspot" | "network-proxy" => Topic::Internet,
         "appsfeatures" | "startupapps" => Topic::Apps,
         "windowsupdate" | "windowsupdate-action" | "windowsupdate-history" => Topic::Updates,
@@ -811,6 +847,7 @@ mod tests {
         for t in Topic::ALL {
             assert_eq!(Topic::from_word(t.word()), Some(t));
             assert_ne!(Topic::main().contains(&t), t.under().is_some(), "{t:?}");
+            assert!(Topic::main().contains(&t.head()), "{t:?}");
         }
         for p in Page::ALL {
             assert_eq!(Topic::ALL.into_iter().filter(|t| t.ours() == Some(p)).count(), 1, "{p:?}");

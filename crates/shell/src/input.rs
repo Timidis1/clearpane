@@ -1139,7 +1139,7 @@ impl App {
                 }
                 self.dirty |= topic::SOUND;
             }
-            Slide::Mouse | Slide::Mix(_) | Slide::Warmth | Slide::Repeat | Slide::Mic | Slide::Piece | Slide::Side(_) | Slide::Gain(_) => {}
+            Slide::Mouse | Slide::Mix(_) | Slide::Warmth | Slide::Repeat | Slide::Double | Slide::Mic | Slide::Piece | Slide::Side(_) | Slide::Gain(_) => {}
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());

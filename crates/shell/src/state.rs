@@ -333,6 +333,8 @@ pub enum Slide {
     Warmth,
     /// How fast a held key repeats.
     Repeat,
+    /// How fast a double click has to be.
+    Double,
     Mic,
     /// The device that is looked at, one of its speakers, and what its driver adds.
     Piece,

@@ -1,8 +1,9 @@
 //! The pages with one switch after another: updates, storage, privacy, time, games, and parts of others.
-use super::prefs::{List, Pick};
+use super::prefs::{parts, List, Pick};
 use super::*;
 use smooth_core::night::{Night, When};
 use smooth_platform::admin::Task;
+use smooth_platform::dials::{Dial, DOUBLE, TRAILS};
 use smooth_platform::knobs::{Knob, Right, DESKTOP};
 use smooth_platform::space::Kind as Folder;
 
@@ -16,6 +17,11 @@ impl List<'_, '_, '_> {
     fn knob(&mut self, icon: char, k: Knob, name: &str, sub: &str) {
         let on = self.ui.st.desk.facts.knobs.contains(&k);
         self.switch(icon, name, sub, on, set(Do::Knob(k, !on)));
+    }
+    /// One that is on or off, if this computer has it.
+    fn dial(&mut self, icon: char, d: Dial, name: &str, sub: &str) {
+        let Some(v) = self.ui.st.desk.facts.dials.get(&d).copied() else { return };
+        self.switch(icon, name, sub, v == 1, set(if d.shared() { Do::Admin(Task::Dial(d, 1 - v.min(1))) } else { Do::Dial(d, 1 - v.min(1)) }));
     }
     /// A name of any length, over as many lines as it takes.
     fn tall(&mut self, icon: char, title: &str, sub: &str) {
@@ -54,7 +60,8 @@ pub(super) fn updates(l: &mut List) {
     let st = l.ui.st;
     let d = &st.desk;
     let Some(u) = &d.updates else {
-        return l.note(tr("Looking for updates…"));
+        l.note(tr("Looking for updates…"));
+        return parts(l, Topic::Updates);
     };
     let looked = u.looked.map_or(String::new(), |t| tr("Last checked: {}").replace("{}", &moment(st, t)));
     match d.busy {
@@ -87,6 +94,8 @@ pub(super) fn updates(l: &mut List) {
             l.choose("pause", g::PAUSE, tr("Pause updates"), "", tr("Off"), &v);
         }
     }
+    l.dial(g::BOLT, Dial::Newest, tr("Get the latest updates as soon as they are available"), tr("New features before they are there for everybody"));
+    parts(l, Topic::Updates);
     if !u.done.is_empty() {
         l.section(tr("Recently installed"));
         for (at, name, ok) in u.done.iter().take(12) {
@@ -184,6 +193,16 @@ fn right(r: Right) -> (char, &'static str) {
         Right::Videos => (g::PLAY, tr("Videos")),
         Right::Music => (g::HEADPHONES, tr("Music")),
         Right::Files => (g::FOLDER, tr("All files")),
+        Right::PhoneCalls => ('\u{E717}', tr("Phone calls")),
+        Right::Tasks => (g::TODO, tr("Tasks")),
+        Right::Radios => (g::WIFI[4], tr("Wi-Fi and Bluetooth switches")),
+        Right::Devices => (g::BLUETOOTH, tr("Other devices")),
+        Right::Diagnostics => (g::INFO, tr("Info about other apps")),
+        Right::Downloads => (g::DOWNLOAD, tr("Downloads")),
+        Right::Capture => (g::SCREEN, tr("Screenshots and recordings")),
+        Right::Borderless => (super::glyph::TITLE_BAR, tr("Screenshots without a border")),
+        Right::Models => (g::BOLT, tr("Text and image generation")),
+        Right::Passkeys => (g::KEY, tr("Passkeys")),
     }
 }
 /// What people call an app of which only its family is known.
@@ -300,12 +319,80 @@ pub(super) fn nearby(l: &mut List) {
     }
 }
 
-/// Mouse, keyboard, touchpad and printers.
+pub(super) fn pointer(l: &mut List) {
+    let f = &l.ui.st.desk.facts;
+    l.switch(super::glyph::POINTER, tr("Pointer precision"), tr("Slow movements are more exact"), f.precise, set(Do::Precise(!f.precise)));
+    if let Some(v) = f.dials.get(&Dial::Trail).copied() {
+        l.pick(
+            super::glyph::POINTER,
+            tr("Pointer trails"),
+            &[(tr("Off"), v == 0, 0), (tr("Short"), (1..5).contains(&v), 3), (tr("Long"), v > 4, TRAILS)].map(|(s, on, n)| (s.to_string(), on, set(Do::Dial(Dial::Trail, n)))),
+        );
+    }
+    l.dial(g::KEYBOARD, Dial::Vanish, tr("Hide pointer while typing"), "");
+    l.dial(g::SEARCH, Dial::Sonar, tr("Show the pointer with Ctrl"), tr("Circles show where it is"));
+    l.dial(g::CHECK, Dial::Snap, tr("Snap to the default button"), tr("When a window asks something"));
+}
+/// How fast a double click has to be: 0 for the slowest.
+pub(super) fn quick(ms: u32) -> f32 {
+    let (from, to) = (*DOUBLE.start(), *DOUBLE.end());
+    (to - ms.clamp(from, to)) as f32 / (to - from) as f32
+}
+pub(super) fn clicks(l: &mut List) {
+    l.dial(g::SCREEN, Dial::Hover, tr("Scroll inactive windows"), tr("The one under the pointer, without a click"));
+    l.section(tr("Clicking"));
+    if let Some(ms) = l.ui.st.desk.facts.dials.get(&Dial::Double).copied() {
+        l.slider_of(super::glyph::MOUSE, tr("Double-click speed"), quick(ms), &format!("{ms} ms"), Slide::Double);
+    }
+    l.dial(g::LOCK, Dial::ClickLock, tr("ClickLock"), tr("Drag without holding the button: hold it briefly first"));
+}
+
+pub(super) fn graphics(l: &mut List) {
+    let st = l.ui.st;
+    l.dial(super::glyph::TITLE_BAR, Dial::Windowed, tr("Optimizations for windowed games"), tr("Less delay in games that do not fill the screen"));
+    l.dial(g::REFRESH, Dial::Variable, tr("Variable refresh rate"), tr("For games that cannot do it themselves, if the screen can"));
+    l.dial(g::CPU, Dial::Scheduler, tr("Hardware-accelerated GPU scheduling"), tr("Takes effect after a restart"));
+    l.section(tr("Graphics card for each app"));
+    for (app, v) in &st.desk.facts.cards {
+        let (name, icon) = match st.app(app) {
+            Some(a) => (a.name.clone(), IconRef::App(a.id.clone())),
+            None => (st.names.get(app).cloned().unwrap_or_else(|| smooth_platform::util::file_stem(app)), IconRef::App(app.clone())),
+        };
+        let now = [tr("Let Windows decide"), tr("Power saving"), tr("High performance")];
+        let key = format!("card:{app}");
+        if l.fold_of(&key, icon, &name, "", now[(*v).min(2) as usize], true) {
+            let mut all: Vec<Pick> = now.iter().enumerate().map(|(n, s)| (s.to_string(), *v == n as u32, set(Do::Card(app.clone(), Some(n as u32))))).collect();
+            all.push((tr("Remove").into(), false, set(Do::Card(app.clone(), None))));
+            l.chips(&name, &all);
+        }
+    }
+    l.button(gl(g::ADD), tr("Add an app"), tr("Takes effect when the app starts again"), tr("Browse…"), Kind::Normal, set(Do::AddCard));
+}
+
+pub(super) fn recover(l: &mut List) {
+    let sure = l.ui.st.desk.sure.as_deref() == Some("repair");
+    l.button(gl(g::REFRESH), tr("Reset this PC"), tr("Installs Windows again. You choose whether your files stay"), tr("Open"), Kind::Normal, set(Do::Renew));
+    l.button(
+        gl(g::RESTART),
+        tr("Advanced startup"),
+        tr("Restarts to repair Windows or to start from a USB drive"),
+        if sure { tr("Restart now?") } else { tr("Restart") },
+        if sure { Kind::Primary } else { Kind::Normal },
+        set(Do::Repair),
+    );
+}
+pub(super) fn options(l: &mut List) {
+    l.dial(g::APPS, Dial::Others, tr("Receive updates for other Microsoft products"), tr("Updates for Office and more come along"));
+    l.dial(g::BOLT, Dial::Hurry, tr("Get me up to date"), tr("Restart as soon as possible, with a warning before"));
+    l.dial(g::DOWNLOAD, Dial::Metered, tr("Download updates over metered connections"), tr("That can cost money"));
+    l.dial(g::BELL, Dial::Remind, tr("Tell me when a restart is needed"), "");
+}
+
+/// Keyboard, touchpad and printers.
 pub(super) fn gear(l: &mut List) {
     use smooth_platform::prefs::{Keyboard, REPEATS};
     let st = l.ui.st;
     let f = &st.desk.facts;
-    l.switch(super::glyph::POINTER, tr("Pointer precision"), tr("Slow movements are more exact"), f.precise, set(Do::Precise(!f.precise)));
     if f.touchpad {
         l.section(tr("Touchpad"));
         l.knob(super::glyph::MOUSE, Knob::TouchTap, tr("Tap to click"), "");
@@ -331,6 +418,16 @@ pub(super) fn gear(l: &mut List) {
 pub(super) fn network(l: &mut List) {
     let st = l.ui.st;
     let n = &st.net;
+    if !n.vpns.is_empty() {
+        l.section(tr("VPN"));
+        for v in &n.vpns {
+            match &n.dialing {
+                Some((name, true)) if *name == v.name => drop(l.row(gl(g::VPN), name, tr("Connecting…"), 0.0)),
+                _ if v.connected => l.button(gl(g::VPN), &v.name, tr("Connected"), tr("Disconnect"), Kind::Normal, Act::Vpn(v.name.clone(), false)),
+                _ => l.button(gl(g::VPN), &v.name, tr("Not connected"), tr("Connect"), Kind::Normal, Act::Vpn(v.name.clone(), true)),
+            }
+        }
+    }
     l.section(tr("Connection"));
     if n.wifi.is_some() || n.bluetooth.is_some() {
         let on = n.wifi != Some(true) && n.bluetooth != Some(true);
@@ -385,9 +482,13 @@ pub(super) fn demo(st: &mut State) {
     f.keyboard = p::Keyboard { delay: 1, speed: 31 };
     f.clock = clock::Clock { auto: true, auto_zone: false, zone: "W. Europe Standard Time".into() };
     f.rights = Right::ALL.map(|r| (r, knobs::Consent { on: r != Right::Place, locked: false, apps: vec![(DESKTOP.into(), true), ("Notes_x".into(), false)] })).into();
+    f.dials = Dial::ALL.map(|d| (d, matches!(d, Dial::Hover | Dial::Vanish | Dial::Windowed | Dial::Remind) as u32)).into();
+    f.dials.insert(Dial::Double, 500);
+    f.cards = vec![(super::system32("notepad.exe"), 0), (super::system32("mspaint.exe"), 2)];
     let now = crate::views::bar::utc(st);
     let d = &mut st.desk;
     d.open.insert(format!("right:{}", right(Right::Camera).1));
+    d.open.insert(format!("card:{}", super::system32("mspaint.exe")));
     d.zones = vec![("W. Europe Standard Time".into(), "(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna".into())];
     d.space = Some(space::Space {
         folders: vec![(Folder::Videos, "v".into(), 84 << 30), (Folder::Downloads, "d".into(), 21 << 30), (Folder::Pictures, "p".into(), 9 << 30), (Folder::Documents, "o".into(), 2 << 30)],
