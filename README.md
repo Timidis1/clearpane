@@ -1,27 +1,29 @@
-<p align="center"><img src="docs/images/icon.png" width="128" alt="The icon of Smooth Clearpane: four squares of glass"></p>
+<p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth Clearpane in motion: the file explorer with its right-click menus, Task Manager and settings, and the music player with sports and Discord. The glass takes the colours of each wallpaper"></p>
 <h1 align="center">Smooth Clearpane</h1>
+<p align="center">Windows 11 the way you know it, only made of glass.</p>
+<p align="center"><a href="https://github.com/Timidis1/clearpane/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://github.com/Timidis1/clearpane/issues">Ideas and bugs</a></p>
 
-A new look for Windows 11, built on [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors.
-
-It takes the place of the Windows interface: the taskbar, Start, Alt+Tab and quick settings, and now the file explorer, Task Manager, settings, title
-bars and the right-click menu too. It is all the same glass, and it takes its colours from your wallpaper.
+It takes the place of the taskbar, Start, Alt+Tab, quick settings, the file explorer, Task Manager, settings, title bars and the right-click
+menu. Everything stays where Windows has it, and takes its colours from your wallpaper. Built on [Smooth](https://github.com/fursonek/smooth)
+by fursonek and its contributors.
 
 ![The bar, quick settings, home panel and Start](docs/images/dark.jpg)
 
-> **Early beta.** Version 0.6 replaces big parts of Windows, so expect rough edges. More screens of Windows are still to come.
+> **Early beta.** Version 0.7 replaces big parts of Windows, so expect rough edges. `clearpane.exe --try` starts it next to the normal taskbar
+> and takes no keys.
 
 ## What it does
 
 ### File explorer
 
-Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>E</kbd> and the folders you open go there. A right click on the desktop
-brings up a menu that matches.
+Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>E</kbd> and the folders you open go there.
 
+- **Right-click menus:** the same order and names as in Windows, for files and for the desktop, and the next menu opens beside the first.
 - **Gallery:** all photos and videos by day, in their own shape.
 - **Search:** narrow it down by type, date, size and place, look into documents, and save it for later.
 - **Copying, moving and deleting** have windows of their own: how fast it goes, pause, and both files side by side before one is replaced.
 
-![The file explorer with pictures and their details, and the right-click menu of the desktop](docs/images/files.jpg)
+![The file explorer with pictures and their details, and the right-click menu of the desktop with *View* open beside it](docs/images/files.jpg)
 
 ### Task Manager and settings
 
@@ -37,6 +39,7 @@ brings up a menu that matches.
 - **Music:** rest the pointer on the song in the pill to see its cover, pause, skip, shuffle, repeat and change how loud it is.
 - **Fits the player:** Spotify gets its own volume and a heart for liked songs, podcasts and films get buttons to jump back and ahead. Other players
   get what they offer.
+- **Lyrics**, once you switch them on: the pill shows the line that is being sung below the name of the song, and the player shows it on the cover.
 - **Sound:** devices, a mixer for each app, balance, quality, spatial sound and the sounds of Windows on one page.
 
 ![The song that is playing, opened from the pill, and the page for sound in the settings](docs/images/music.jpg)
@@ -47,8 +50,10 @@ brings up a menu that matches.
 - **Sports:** follow your teams in the NFL, NBA, NHL, MLB, college sports and the big soccer leagues. The bar shows the live score or the next game.
 - **Screens:** drag them to where they stand, and change resolution, refresh rate, scale, HDR and brightness. A change goes back by itself unless you
   keep it.
-- **The bar:** it can lie at the bottom or the top, or stand at the left or the right edge. Drag the pill and the other islands where you like, or choose
-  the layout of Windows, with Start and the apps on the left.
+- **Folders on the bar:** hold one app over another and let go. The folder opens above the bar.
+- **The bar:** it can lie at the bottom or the top, or stand at the left or the right edge. Drag the pill and the other islands where you like, put the
+  weather, the symbols and the clock in your own order, or choose the layout of Windows, with Start and the apps on the left. Apps you had
+  pinned to the Windows taskbar come along.
 - **Discord:** your voice channel on the bar, and who joins it. Click it to see who is there, and to mute, deafen, stream or leave. Off until you
   switch it on, and Discord asks you first. If Discord does not allow the connection yet, the names are read from its window, without pictures or controls.
 
@@ -68,7 +73,7 @@ Download `clearpane.exe` from the [latest release](https://github.com/Timidis1/c
 processor, take `clearpane-arm64.exe`.
 The file is not signed, so Windows may say that it protected your PC. *More info* and then *Run anyway* starts it.
 
-A few times a day it asks GitHub whether there is a new version. *Settings → About* has a switch for that.
+When the PC starts it asks GitHub whether there is a new version. *Settings → About* has a switch for that.
 
 ## Using it
 
