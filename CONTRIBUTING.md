@@ -89,15 +89,18 @@ The command names the texts that were cut.
 1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
    Use headings, lists and plain sentences; the program shows nothing else.
 2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
-3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
+3. Bring it into `main` with a pull request. Then put the tag on the commit that `main` is at:
+   `git fetch origin`, `git push origin origin/main:refs/tags/vx.y.z`. A local tag may be one of the original Smooth, which has the same numbers.
 
-[The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Smooth offers the new version within six hours,
-so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
+[The workflow](.github/workflows/release.yml) compares the three, tests, builds and publishes. Every copy offers the new version the next time it starts,
+or when the PC wakes up after half a day or more, so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
 
 ## Reporting a problem
 
 Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Smooth ended by itself,
-add `%LOCALAPPDATA%\Smooth\crash.txt`.
+add `%LOCALAPPDATA%\Clearpane\crash.txt`.
+
+Something that could harm others does not belong in a public issue. [SECURITY.md](SECURITY.md) says where it goes.
 
 ## Licence
 

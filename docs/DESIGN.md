@@ -333,7 +333,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away. At the top and at the right, the thread leaves out the corner with the buttons of a
   window.
-- If it is told to, it also comes out while a program wants the user (`State::alerts`, the same that turns the line amber), and stays until that is over.
+- If it is told to, the icon of a program that wants the user hops out three times from where it has its place (`Overlay::leap`), and the bar itself
+  stays away. Each does so once until somebody has looked (`State::alerting`). The line turns amber for the same reason.
   Not over something that is full screen, and not while nothing is to disturb.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view. On the screens a game leaves free the bar still takes clicks.
@@ -642,7 +643,8 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
-`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and not again until the next start, unless GitHub did not answer. It tells about each
+`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and not again until the next start, unless GitHub did not answer
+or the computer wakes up and the last look is 12 hours ago. It tells about each
 version once. It never installs anything by itself.
 
 A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `clearpane.exe` in this repository with a
@@ -652,18 +654,18 @@ here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.
+1. The download goes next to the program as `clearpane.new.exe`, and has to answer `--version` with `Clearpane x.y.z`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
-2. The program is renamed to `smooth.old.exe`, the new one to `clearpane.exe`.
-3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
+2. The program is renamed to `clearpane.old.exe`, the new one to `clearpane.exe`.
+3. `clearpane.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the names are changed back, the old version starts, and says what happened.
-4. The new copy deletes `smooth.old.exe` once that is over.
+4. The new copy deletes `clearpane.old.exe` once that is over.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
 ## Files
 
-In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
+In `%LOCALAPPDATA%\Clearpane` (or the folder in `SMOOTH_HOME`):
 
 | | |
 |---|---|

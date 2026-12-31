@@ -73,7 +73,8 @@ Download `clearpane.exe` from the [latest release](https://github.com/Timidis1/c
 processor, take `clearpane-arm64.exe`.
 The file is not signed, so Windows may say that it protected your PC. *More info* and then *Run anyway* starts it.
 
-When the PC starts it asks GitHub whether there is a new version. *Settings → About* has a switch for that.
+It asks GitHub for a new version when it starts, and when the PC wakes up after half a day or more. *Settings → About* has a switch for that.
+What goes online is in the [privacy policy](PRIVACY.md). How to check your download or report a security problem is in the [security policy](SECURITY.md).
 
 ## Using it
 
