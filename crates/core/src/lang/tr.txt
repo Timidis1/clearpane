@@ -1650,3 +1650,4 @@ Details pane = Ayrıntılar bölmesi
 Preview pane = Önizleme bölmesi
 No preview available. = Kullanılabilir önizleme yok.
 Select a file to preview. = Önizlemek için bir dosya seçin.
+Nearby sharing = Yakındakilerle paylaşım

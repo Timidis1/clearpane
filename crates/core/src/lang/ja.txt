@@ -1649,3 +1649,4 @@ Details pane = 詳細ウィンドウ
 Preview pane = プレビュー ウィンドウ
 No preview available. = プレビューを利用できません。
 Select a file to preview. = プレビューを表示するファイルを選択してください。
+Nearby sharing = 近距離共有

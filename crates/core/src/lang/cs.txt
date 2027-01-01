@@ -1646,3 +1646,4 @@ Details pane = Podokno podrobností
 Preview pane = Podokno náhledu
 No preview available. = Náhled není k dispozici.
 Select a file to preview. = Vyberte soubor, který chcete zobrazit.
+Nearby sharing = Sdílení v okolí

@@ -21,6 +21,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - The file explorer has a preview pane, in the *View* menu and with Alt+P: pictures, texts and PDFs can be read right beside the list. Alt+Shift+P is
   the details pane, as in Windows.
 - *Small icons* and *Content*, the two views that were missing.
+- Two more tiles for the quick settings: *Nearby sharing* and *Live captions*. Switch them on in the settings, under *Quick settings*.
 
 ## 0.7.1
 

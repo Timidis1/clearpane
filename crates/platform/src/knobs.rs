@@ -342,6 +342,32 @@ pub fn set_consent(r: Right, app: Option<&str>, on: bool) -> bool {
     reg_set_text(HKEY_CURRENT_USER, &path, "Value", if on { "Allow" } else { "Deny" }).is_ok()
 }
 
+const SHARES: &str = r"Software\Microsoft\Windows\CurrentVersion\CDP";
+/// Whether devices nearby may send something. Windows keeps 0 for nobody, 1 for one's own devices and 2 for everyone.
+pub fn sharing() -> bool {
+    crate::util::reg_u32(HKEY_CURRENT_USER, SHARES, "NearShareChannelUserAuthzPolicy").is_some_and(|v| v > 0)
+}
+/// Switched on it is only for one's own devices. Whoever wants everyone says so in the settings of Windows.
+pub fn share(on: bool) -> bool {
+    let put = |name, v| crate::util::reg_set_u32(HKEY_CURRENT_USER, SHARES, name, v).is_ok();
+    put("NearShareChannelUserAuthzPolicy", on as u32) && (!on || put("CdpSessionUserAuthzPolicy", 1))
+}
+fn captions_window() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    unsafe { FindWindowW(windows::core::w!("LiveCaptionsDesktopWindow"), None) }.ok().map(|h| h.0 as isize)
+}
+/// Whether the live captions are on the screen, where Windows has them.
+pub fn captions() -> Option<bool> {
+    std::path::Path::new(&crate::util::system("LiveCaptions.exe")).is_file().then(|| captions_window().is_some())
+}
+pub fn caption(on: bool) {
+    match captions_window() {
+        None if on => drop(crate::util::run(&crate::util::system("LiveCaptions.exe"), "", false)),
+        Some(h) if !on => crate::wins::close(h),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

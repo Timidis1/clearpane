@@ -511,6 +511,8 @@ pub enum Act {
     Night(bool),
     /// Windows and the apps, not our own theme.
     AllDark(bool),
+    Sharing(bool),
+    Captions(bool),
     /// Connect a paired device, or let it go.
     Device(u128, bool),
     Connect(String, bool),
@@ -917,6 +919,9 @@ pub struct State {
     pub all_dark: bool,
     /// Whether night light is on, if we can tell.
     pub night: Option<bool>,
+    /// Whether devices nearby may send something, and whether the live captions are on the screen.
+    pub sharing: bool,
+    pub captions: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
     /// The drives that can be pulled out, and the numbers of those that somebody wants to.
@@ -1160,6 +1165,8 @@ impl State {
             mode: None,
             all_dark: false,
             night: None,
+            sharing: false,
+            captions: None,
             plans: vec![],
             drives: vec![],
             ejecting: vec![],

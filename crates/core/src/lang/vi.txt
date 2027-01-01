@@ -1651,3 +1651,4 @@ Details pane = Ngăn chi tiết
 Preview pane = Ngăn xem trước
 No preview available. = Không có bản xem trước.
 Select a file to preview. = Chọn một tệp để xem trước.
+Nearby sharing = Chia sẻ lân cận

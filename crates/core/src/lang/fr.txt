@@ -1652,3 +1652,4 @@ Details pane = Volet d’informations
 Preview pane = Volet de visualisation
 No preview available. = Aucun aperçu disponible.
 Select a file to preview. = Sélectionnez un fichier à afficher.
+Nearby sharing = Partage de proximité

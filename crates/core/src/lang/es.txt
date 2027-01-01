@@ -1653,3 +1653,4 @@ Details pane = Panel de detalles
 Preview pane = Panel de vista previa
 No preview available. = No hay vista previa disponible.
 Select a file to preview. = Seleccione el archivo del que desea obtener la vista previa.
+Nearby sharing = Uso compartido en proximidad

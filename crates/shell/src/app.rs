@@ -3138,6 +3138,7 @@ impl App {
                     Quick::Main => {
                         self.look_for_drives();
                         self.st.all_dark = util::all_dark();
+                        (self.st.sharing, self.st.captions) = (os::knobs::sharing(), os::knobs::captions());
                         // Until it is written down, our own change is the newer one.
                         if !self.waiting(Tick::Night) {
                             self.st.night = os::night::get();

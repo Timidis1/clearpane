@@ -1646,3 +1646,4 @@ Details pane = Detailbereich
 Preview pane = Vorschaufenster
 No preview available. = Keine Vorschau verfügbar.
 Select a file to preview. = Wählen Sie eine Datei für die Vorschau aus.
+Nearby sharing = Umgebungsfreigabe

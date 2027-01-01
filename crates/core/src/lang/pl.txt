@@ -1645,3 +1645,4 @@ Details pane = Okienko szczegółów
 Preview pane = Okienko podglądu
 No preview available. = Podgląd jest niedostępny.
 Select a file to preview. = Wybierz plik, aby wyświetlić podgląd.
+Nearby sharing = Udostępnianie w pobliżu

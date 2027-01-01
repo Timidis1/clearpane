@@ -1650,3 +1650,4 @@ Details pane = Painel de detalhes
 Preview pane = Painel de visualização
 No preview available. = Nenhuma visualização disponível.
 Select a file to preview. = Selecione um arquivo para visualizar.
+Nearby sharing = Compartilhamento por proximidade

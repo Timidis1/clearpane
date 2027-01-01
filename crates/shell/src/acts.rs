@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::{Click, Press};
 use smooth_core::{quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, knobs, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -634,6 +634,18 @@ impl App {
                 self.st.night = Some(on);
                 // Windows may miss one of two changes made at the same time.
                 self.later(Tick::Night, 150);
+                self.dirty |= topic::POWER;
+            }
+            Act::Sharing(on) => {
+                self.st.sharing = on;
+                util::thread("sharing", move || {
+                    knobs::share(on);
+                });
+                self.dirty |= topic::POWER;
+            }
+            Act::Captions(on) => {
+                self.st.captions = Some(on);
+                util::thread("captions", move || knobs::caption(on));
                 self.dirty |= topic::POWER;
             }
             Act::AllDark(on) => {

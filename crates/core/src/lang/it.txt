@@ -1645,3 +1645,4 @@ Details pane = Riquadro dettagli
 Preview pane = Riquadro di anteprima
 No preview available. = Anteprima non disponibile.
 Select a file to preview. = Selezionare un file da visualizzare in anteprima.
+Nearby sharing = Condivisione in prossimità

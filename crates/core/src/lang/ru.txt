@@ -1647,3 +1647,4 @@ Details pane = Область сведений
 Preview pane = Область просмотра
 No preview available. = Просмотр недоступен.
 Select a file to preview. = Выберите файл для предварительного просмотра.
+Nearby sharing = Обмен с устройствами поблизости

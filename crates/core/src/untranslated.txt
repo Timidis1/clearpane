@@ -318,6 +318,7 @@ Mute all other sounds
 Name
 Name of this PC
 Narrator
+Nearby sharing
 Network & internet
 Network adapters
 Network use in the last {} days

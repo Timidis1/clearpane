@@ -98,6 +98,8 @@ pub mod g {
     pub const SCREEN: char = '\u{E7F4}';
     pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
+    pub const SHARE: char = '\u{F3E2}';
+    pub const CAPTIONS: char = '\u{E7F0}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';

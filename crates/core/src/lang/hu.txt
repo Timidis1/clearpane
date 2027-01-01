@@ -1647,3 +1647,4 @@ Details pane = Részletek panel
 Preview pane = Betekintő panel
 No preview available. = Nem érhető el előnézet.
 Select a file to preview. = Válassza ki az előnézetben megtekinteni kívánt fájlt.
+Nearby sharing = Közeli megosztás

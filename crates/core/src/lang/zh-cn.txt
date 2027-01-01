@@ -1649,3 +1649,4 @@ Details pane = 详细信息窗格
 Preview pane = 预览窗格
 No preview available. = 没有预览。
 Select a file to preview. = 选择要预览的文件。
+Nearby sharing = 就近共享
