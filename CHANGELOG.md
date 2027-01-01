@@ -22,6 +22,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
   the details pane, as in Windows.
 - *Small icons* and *Content*, the two views that were missing.
 - Two more tiles for the quick settings: *Nearby sharing* and *Live captions*. Switch them on in the settings, under *Quick settings*.
+- The texts of Clearpane are now in all 39 languages. In 24 of them they were still in English.
 
 ## 0.7.1
 

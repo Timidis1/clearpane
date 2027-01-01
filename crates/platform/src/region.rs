@@ -29,7 +29,7 @@ const PROFILE: &str = r"Control Panel\International\User Profile";
 fn about(locale: &str, what: u32) -> String {
     let mut b = [0u16; 256];
     let name = HSTRING::from(locale);
-    // No name at all is the user's own, with the changes they made.
+    // No name at all is one's own, with the changes made to it.
     let p = if locale.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) };
     unsafe { GetLocaleInfoEx(p, what, Some(&mut b)) };
     crate::util::text(&b)
@@ -165,7 +165,7 @@ fn shell(command: &str) -> bool {
 pub fn set_format(tag: &str) -> bool {
     good(tag) && shell(&format!("Set-Culture {tag}"))
 }
-/// From the next time the user signs in.
+/// From the next time somebody signs in.
 pub fn set_display(tag: &str) -> bool {
     good(tag) && shell(&format!("Set-WinUILanguageOverride {tag}"))
 }
