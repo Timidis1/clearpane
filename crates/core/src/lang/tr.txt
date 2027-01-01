@@ -1651,3 +1651,7 @@ Preview pane = Önizleme bölmesi
 No preview available. = Kullanılabilir önizleme yok.
 Select a file to preview. = Önizlemek için bir dosya seçin.
 Nearby sharing = Yakındakilerle paylaşım
+Earlier this week = Bu haftanın başlarında
+Earlier this month = Bu ayın başlarında
+Earlier this year = Bu yılın başlarında
+A long time ago = Uzun zaman önce

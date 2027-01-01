@@ -1651,3 +1651,7 @@ thread|threads = νήμα|νήματα
 {} of {} = {} από {}
 {} selected = Επιλέχθηκαν {}
 {} weeks = {} εβδομάδες
+Earlier this week = Νωρίτερα αυτήν την εβδομάδα
+Earlier this month = Νωρίτερα αυτόν τον μήνα
+Earlier this year = Νωρίτερα φέτος
+A long time ago = Πριν από πολύ καιρό

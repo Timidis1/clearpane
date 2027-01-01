@@ -1651,3 +1651,7 @@ thread|threads = lõim|lõime
 {} of {} = {} / {}
 {} selected = {} valitud
 {} weeks = {} nädalat
+Earlier this week = Varem sel nädalal
+Earlier this month = Varem sel kuul
+Earlier this year = Varem sel aastal
+A long time ago = Ammu aega tagasi

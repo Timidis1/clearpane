@@ -1654,3 +1654,7 @@ thread|threads = нишка|нишки
 {} of {} = {} от {}
 {} selected = Избрани: {}
 {} weeks = {} седмици
+Earlier this week = По-рано тази седмица
+Earlier this month = По-рано този месец
+Earlier this year = По-рано тази година
+A long time ago = Преди много време

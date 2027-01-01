@@ -1648,3 +1648,7 @@ Preview pane = Betekintő panel
 No preview available. = Nem érhető el előnézet.
 Select a file to preview. = Válassza ki az előnézetben megtekinteni kívánt fájlt.
 Nearby sharing = Közeli megosztás
+Earlier this week = Korábban a héten
+Earlier this month = Korábban a hónapban
+Earlier this year = Korábban az évben
+A long time ago = Nagyon régen

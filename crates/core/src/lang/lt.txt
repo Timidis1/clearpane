@@ -1653,3 +1653,7 @@ thread|threads = gija|gijos|gijų
 {} of {} = {} iš {}
 {} selected = Pažymėta: {}
 {} weeks = {} sav.
+Earlier this week = Anksčiau šią savaitę
+Earlier this month = Anksčiau šį mėnesį
+Earlier this year = Anksčiau šiais metais
+A long time ago = Labai seniai

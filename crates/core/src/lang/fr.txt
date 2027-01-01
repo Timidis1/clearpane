@@ -1653,3 +1653,7 @@ Preview pane = Volet de visualisation
 No preview available. = Aucun aperçu disponible.
 Select a file to preview. = Sélectionnez un fichier à afficher.
 Nearby sharing = Partage de proximité
+Earlier this week = Plus tôt cette semaine
+Earlier this month = Plus tôt ce mois-ci
+Earlier this year = Plus tôt cette année
+A long time ago = Il y a longtemps

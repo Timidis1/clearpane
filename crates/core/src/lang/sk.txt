@@ -1653,3 +1653,7 @@ thread|threads = vlákno|vlákna|vlákien
 {} of {} = {} z {}
 {} selected = Vybraté: {}
 {} weeks = {} týždňov
+Earlier this week = Skôr tento týždeň
+Earlier this month = Skôr tento mesiac
+Earlier this year = Skôr tento rok
+A long time ago = Veľmi dávno

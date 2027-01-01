@@ -174,7 +174,7 @@ pub fn natural(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// Folders first, whichever way round the rest is.
+/// Folders first, and the other way round they are last, as in Windows. What is equal goes by its name.
 pub fn sort(v: &mut [Entry], by: By, down: bool) {
     v.sort_by(|a, b| {
         let o = match by {
@@ -190,25 +190,28 @@ pub fn sort(v: &mut [Entry], by: By, down: bool) {
                 (a, b) => a.is_some().cmp(&b.is_some()),
             },
         };
-        let o = o.then_with(|| natural(a.label(), b.label()).then_with(|| natural(&a.name, &b.name)));
-        b.folder.cmp(&a.folder).then(if down { o.reverse() } else { o })
+        let name = natural(a.label(), b.label()).then_with(|| natural(&a.name, &b.name));
+        let turn = |o: Ordering| if down { o.reverse() } else { o };
+        turn(b.folder.cmp(&a.folder)).then(turn(o)).then(if by == By::Name { turn(name) } else { name })
     });
 }
 
 /// Puts a list that is in order under headings. Those follow the order of the list if it is sorted by the same thing; otherwise
-/// the newest and the biggest come first.
-pub fn group(v: &mut [Entry], by: Option<By>, order: (By, bool), today: Date) {
+/// the newest and the biggest come first. Days always begin with today, whichever way the list goes, as in Windows.
+/// `first` is the day weeks begin with.
+pub fn group(v: &mut [Entry], by: Option<By>, order: (By, bool), today: Date, first: usize) {
     let Some(by) = by else {
         v.iter_mut().for_each(|e| e.group.clear());
         return;
     };
     let mut ranks: std::collections::HashMap<String, i64> = Default::default();
     for e in v.iter_mut() {
-        let (rank, name) = heading(e, by, today);
+        let (rank, name) = heading(e, by, today, first);
         e.group = name;
         ranks.insert(e.group.clone(), rank);
     }
-    let down = if order.0 == by { order.1 } else { by.most_first() };
+    let days = matches!(by, By::Date | By::Created | By::Accessed | By::Taken);
+    let down = if order.0 == by && !days { order.1 } else { by.most_first() };
     v.sort_by(|a, b| {
         let o = ranks[&a.group].cmp(&ranks[&b.group]).then_with(|| natural(&a.group, &b.group));
         if down {
@@ -218,7 +221,22 @@ pub fn group(v: &mut [Entry], by: Option<By>, order: (By, bool), today: Date) {
         }
     });
 }
-fn heading(e: &Entry, by: By, today: Date) -> (i64, String) {
+/// How long ago, in the words of Windows, and the newer the higher.
+fn ago(d: Date, today: Date, first: usize) -> (i64, &'static str) {
+    let (day, week) = (d.days(), today.week_start(first).days());
+    let months = (today.y as i64 * 12 + today.m as i64) - (d.y as i64 * 12 + d.m as i64);
+    match today.days() - day {
+        ..=0 => (7, tr("Today")),
+        1 => (6, tr("Yesterday")),
+        _ if day >= week => (5, tr("Earlier this week")),
+        _ if day >= week - 7 => (4, tr("Last week")),
+        _ if months == 0 => (3, tr("Earlier this month")),
+        _ if months == 1 => (2, tr("Last month")),
+        _ if d.y == today.y => (1, tr("Earlier this year")),
+        _ => (0, tr("A long time ago")),
+    }
+}
+fn heading(e: &Entry, by: By, today: Date, first: usize) -> (i64, String) {
     const MB: u64 = 1 << 20;
     match by {
         By::Name => match e.label().chars().next() {
@@ -236,12 +254,8 @@ fn heading(e: &Entry, by: By, today: Date) -> (i64, String) {
                     None => return (i64::MIN, tr("Not known").into()),
                 },
             };
-            let d = Date::of(at);
-            match today.days() - d.days() {
-                0 => (i64::MAX, tr("Today").into()),
-                1 => (i64::MAX - 1, tr("Yesterday").into()),
-                _ => (d.y as i64 * 12 + d.m as i64, crate::i18n::month_year(d)),
-            }
+            let (rank, name) = ago(Date::of(at), today, first);
+            (rank, name.into())
         }
         By::Size if e.folder => (-1, e.kind.clone()),
         By::Size => match e.size {
@@ -789,6 +803,44 @@ impl View {
     }
 }
 
+/// How one folder is shown. Each keeps its own, as in Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Way {
+    pub view: View,
+    pub by: By,
+    pub down: bool,
+    pub group: Option<By>,
+}
+impl Way {
+    pub const PLAIN: Way = Way { view: View::Details, by: By::Name, down: false, group: None };
+    pub const PICTURES: Way = Way { view: View::Large, ..Way::PLAIN };
+    /// What came last stands on top, under the day it came.
+    pub const DOWNLOADS: Way = Way { by: By::Date, down: true, group: Some(By::Date), ..Way::PLAIN };
+}
+/// The columns everybody knows, by the number Windows has for them.
+pub fn by_number(n: u32) -> Option<By> {
+    Some(match n {
+        10 => By::Name,
+        14 => By::Date,
+        15 => By::Created,
+        16 => By::Accessed,
+        12 => By::Size,
+        4 => By::Kind,
+        _ => return None,
+    })
+}
+/// What Windows has written down about the order of a folder: 16 bytes of nothing that may be left out, how many columns, and for each its set, its number
+/// and the direction. Only the first counts.
+pub fn order_kept(b: &[u8]) -> Option<(By, bool)> {
+    let b = b.strip_prefix(&[0; 16]).unwrap_or(b);
+    let n = |at: usize| b.get(at..at + 4).map(|v| i32::from_le_bytes(v.try_into().unwrap()));
+    let usual = b.get(4..20)? == USUAL;
+    (usual && n(0)? > 0).then_some(())?;
+    Some((by_number(n(20)? as u32)?, n(24)? < 0))
+}
+/// `{B725F130-47EF-101A-A5F1-02608C9EEBAC}`, as it lies in the memory.
+const USUAL: [u8; 16] = [0x30, 0xf1, 0x25, 0xb7, 0xef, 0x47, 0x1a, 0x10, 0xa5, 0xf1, 0x02, 0x60, 0x8c, 0x9e, 0xeb, 0xac];
+
 /// How the file manager was left.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -799,6 +851,8 @@ pub struct Manner {
     pub by: By,
     pub down: bool,
     pub group: Option<By>,
+    /// The folders that somebody has changed, and how they are shown. The last one changed is at the end.
+    pub own: Vec<(String, Way)>,
     /// More about what is chosen, beside the list.
     pub pane: bool,
     /// What is inside of it, in the same place.
@@ -831,6 +885,7 @@ impl Default for Manner {
             by: By::Name,
             down: false,
             group: None,
+            own: vec![],
             pane: false,
             preview: false,
             columns: WIDE,
@@ -856,6 +911,23 @@ const NARROW: f32 = 64.0;
 /// The name keeps this much, and columns that would take from it are not shown.
 const NAMED: f32 = 190.0;
 impl Manner {
+    pub fn way(&self) -> Way {
+        Way { view: self.view(), by: self.by, down: self.down, group: self.group }
+    }
+    pub fn take_way(&mut self, w: Way) {
+        (self.view, self.list) = (Some(w.view), w.view == View::Details);
+        (self.by, self.down, self.group) = (w.by, w.down, w.group);
+    }
+    pub fn own_way(&self, path: &str) -> Option<Way> {
+        self.own.iter().rfind(|o| same(&o.0, path)).map(|o| o.1)
+    }
+    /// What is shown now is how this folder wants it.
+    pub fn keep_way(&mut self, path: &str) {
+        const MOST: usize = 1000;
+        self.own.retain(|o| !same(&o.0, path));
+        self.own.push((path.into(), self.way()));
+        self.own.drain(..self.own.len().saturating_sub(MOST));
+    }
     pub fn view(&self) -> View {
         self.view.unwrap_or(if self.list { View::Details } else { View::Large })
     }
@@ -956,9 +1028,9 @@ mod tests {
         sort(&mut v, By::Name, false);
         assert_eq!(names(&v), "Y z a B9 b009x b10");
         sort(&mut v, By::Name, true);
-        assert_eq!(names(&v), "z Y b10 b009x B9 a");
+        assert_eq!(names(&v), "b10 b009x B9 a z Y");
         sort(&mut v, By::Size, true);
-        assert_eq!(names(&v), "z Y B9 a b10 b009x");
+        assert_eq!(names(&v), "B9 a b10 b009x Y z", "what is equal goes by its name");
         assert_eq!(natural("a", "a"), Ordering::Equal);
         assert_ne!(natural("a01", "a1"), Ordering::Equal, "two files never share a place");
         assert_eq!(natural("99999999999999999999999", "100000000000000000000000"), Ordering::Less);
@@ -1084,17 +1156,47 @@ mod tests {
         let today = Date::new(2026, 12, 27);
         let on = |name: &str, d: Date, size: u64| Entry { modified: d.at(60), ..e(name, false, size) };
         let mut v = vec![on("a", today, 5 << 20), on("b", today.add(-40), 1), on("c", today.add(-1), 2), on("7", today.add(-1), 3 << 30)];
-        group(&mut v, Some(By::Date), (By::Name, false), today);
+        group(&mut v, Some(By::Date), (By::Name, false), today, 0);
         assert_eq!(names(&v), "a c 7 b");
         assert_eq!(headings(&v).iter().map(|h| h.1).collect::<Vec<_>>(), [1, 2, 1]);
-        group(&mut v, Some(By::Date), (By::Date, false), today);
-        assert_eq!(names(&v), "b c 7 a", "the way the list goes");
-        group(&mut v, Some(By::Size), (By::Name, false), today);
+        group(&mut v, Some(By::Date), (By::Date, false), today, 0);
+        assert_eq!(names(&v), "a c 7 b", "today stays on top");
+        group(&mut v, Some(By::Size), (By::Name, false), today, 0);
+        assert_eq!(names(&v), "7 a c b");
+        group(&mut v, Some(By::Name), (By::Name, false), today, 0);
         assert_eq!(names(&v), "7 a b c");
-        group(&mut v, Some(By::Name), (By::Name, false), today);
-        assert_eq!(names(&v), "7 a b c");
-        group(&mut v, None, (By::Name, false), today);
+        group(&mut v, None, (By::Name, false), today, 0);
         assert!(headings(&v).is_empty());
+    }
+    #[test]
+    fn days_are_called_as_in_windows() {
+        let _alone = crate::i18n::tests::alone();
+        crate::i18n::set_language("en");
+        // A Thursday.
+        let today = Date::new(2026, 12, 24);
+        let said = |y, m, d| ago(Date::new(y, m, d), today, 0).1;
+        assert_eq!([said(2026, 12, 25), said(2026, 12, 24), said(2026, 12, 23), said(2026, 12, 21)], ["Today", "Today", "Yesterday", "Earlier this week"]);
+        assert_eq!([said(2026, 12, 20), said(2026, 12, 14), said(2026, 12, 13)], ["Last week", "Last week", "Earlier this month"]);
+        assert_eq!([said(2026, 11, 30), said(2026, 10, 31), said(2025, 12, 31)], ["Last month", "Earlier this year", "A long time ago"]);
+        assert_eq!(ago(Date::new(2026, 12, 20), today, 6).1, "Earlier this week", "where weeks begin with Sunday");
+        assert_eq!(ago(Date::new(2026, 12, 15), Date::new(2027, 1, 20), 0).1, "Last month", "over the turn of the year");
+    }
+    #[test]
+    fn what_windows_wrote_down_about_an_order() {
+        let kept = |n: u32, way: i32| [&[0; 16][..], &1u32.to_le_bytes(), &USUAL, &n.to_le_bytes(), &way.to_le_bytes()].concat();
+        assert_eq!([order_kept(&kept(14, -1)), order_kept(&kept(10, 1)), order_kept(&kept(99, 1))], [Some((By::Date, true)), Some((By::Name, false)), None]);
+        assert_eq!(order_kept(&kept(14, -1)[16..]), Some((By::Date, true)));
+        assert_eq!([order_kept(&[]), order_kept(&[0; 44]), order_kept(&kept(14, -1)[..40])], [None; 3]);
+    }
+    #[test]
+    fn every_folder_keeps_its_own_way() {
+        let mut m = Manner::default();
+        m.take_way(Way::DOWNLOADS);
+        m.keep_way(r"C:\A");
+        m.take_way(Way::PLAIN);
+        assert_eq!((m.own_way(r"c:\a"), m.own_way(r"C:\B"), m.way()), (Some(Way::DOWNLOADS), None, Way::PLAIN));
+        m.keep_way(r"C:\a");
+        assert_eq!((m.own_way(r"C:\A"), m.own.len()), (Some(Way::PLAIN), 1));
     }
     #[test]
     fn places_and_the_way_up_from_them() {

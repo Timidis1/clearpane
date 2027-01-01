@@ -112,7 +112,7 @@ impl App {
             if let Some((by, down)) = by {
                 files::sort(v, by, down);
             }
-            files::group(v, group, by.unwrap_or((By::Name, false)), self.today());
+            files::group(v, group, by.unwrap_or((By::Name, false)), self.today(), self.first_day());
         } else if *self.trail.here() == Place::Net {
             files::sort(v, By::Name, false);
         }
@@ -126,6 +126,7 @@ impl App {
             self.seek_by = Some((by, down));
         } else {
             (self.manner.by, self.manner.down) = (by, down);
+            self.keep_way();
         }
         self.again();
     }
@@ -134,6 +135,7 @@ impl App {
             self.seek_group = by;
         } else {
             self.manner.group = by;
+            self.keep_way();
         }
         self.again();
     }

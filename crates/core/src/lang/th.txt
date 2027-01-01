@@ -1652,3 +1652,7 @@ thread|threads = เธรด
 {} of {} = {} จาก {}
 {} selected = เลือกแล้ว {} รายการ
 {} weeks = {} สัปดาห์
+Earlier this week = ก่อนหน้านี้ในสัปดาห์นี้
+Earlier this month = ก่อนหน้านี้ในเดือนนี้
+Earlier this year = ก่อนหน้านี้ในปีนี้
+A long time ago = นานมาแล้ว

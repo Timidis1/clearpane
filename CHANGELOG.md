@@ -22,6 +22,9 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
   the details pane, as in Windows.
 - *Small icons* and *Content*, the two views that were missing.
 - Two more tiles for the quick settings: *Nearby sharing* and *Live captions*. Switch them on in the settings, under *Quick settings*.
+- Every folder in the file explorer keeps its own order, groups and view. What was set in Windows' own is taken over, and *Downloads* begins
+  with what came last, under *Today*, *Yesterday*, *Last week* and so on.
+- Sorted the other way round, folders come last, as in Windows.
 - The texts of Clearpane are now in all 39 languages. In 24 of them they were still in English.
 
 ## 0.7.1

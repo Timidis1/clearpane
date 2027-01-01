@@ -1650,3 +1650,7 @@ thread|threads = utas
 {} of {} = {} dari {}
 {} selected = {} dipilih
 {} weeks = {} minggu
+Earlier this week = Awal minggu ini
+Earlier this month = Awal bulan ini
+Earlier this year = Awal tahun ini
+A long time ago = Sudah lama

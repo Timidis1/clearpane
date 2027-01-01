@@ -1652,3 +1652,7 @@ thread|threads = thread|threads
 {} of {} = {} van {}
 {} selected = {} geselecteerd
 {} weeks = {} weken
+Earlier this week = Eerder deze week
+Earlier this month = Eerder deze maand
+Earlier this year = Eerder dit jaar
+A long time ago = Lang geleden

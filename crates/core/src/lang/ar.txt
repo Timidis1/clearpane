@@ -1656,3 +1656,7 @@ thread|threads = لا مؤشرات ترابط|مؤشر ترابط واحد|مؤ�
 {} of {} = {} من {}
 {} selected = تم تحديد {}
 {} weeks = {} من الأسابيع
+Earlier this week = في وقت سابق من هذا الأسبوع
+Earlier this month = في وقت سابق من هذا الشهر
+Earlier this year = في وقت سابق من هذا العام
+A long time ago = منذ وقت طويل

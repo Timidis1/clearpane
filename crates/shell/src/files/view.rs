@@ -1212,7 +1212,7 @@ impl App {
                 let base = y;
                 row.layer.paint(a.w, lift + rh + 2.0 * AIR, k, |p| {
                     if let Some((name, many)) = title {
-                        let y = if n == 0 { 4.0 } else { 9.0 };
+                        let y = if n == 0 { 4.0 } else { 9.0 } + if view == View::Photos { 0.0 } else { 6.0 };
                         if view == View::Photos {
                             let tw = p.measure(name, 20.0, 600);
                             p.text(name, rect(AIR, y + 4.0, a.w - 40.0, 30.0), Ui::style(20.0, 600, pal.text, Align::Left));
@@ -1356,12 +1356,12 @@ impl App {
             let a = rect(x + 8.0, r.y, w - 16.0, r.h);
             let s = self.cell(e, by);
             if !s.is_empty() {
-                self.narrow(p, &s, a, pal, if by.right() { Align::Right } else { Align::Left });
+                p.text(&s, a, Ui::style(12.5, 400, pal.dim, if by.right() { Align::Right } else { Align::Left }));
             }
             x += w;
         }
     }
-    /// In a column that may be too narrow: over two lines, and smaller if it has to be.
+    /// A heading or a fact that may have too little room: over two lines, and smaller if it has to be.
     fn narrow(&self, p: &Painter, s: &str, a: Rect, pal: &Palette, align: Align) {
         if p.measure(s, 12.5, 400) <= a.w {
             return p.text(s, a, Ui::style(12.5, 400, pal.dim, align));

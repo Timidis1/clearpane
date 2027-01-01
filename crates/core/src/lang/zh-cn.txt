@@ -1650,3 +1650,7 @@ Preview pane = 预览窗格
 No preview available. = 没有预览。
 Select a file to preview. = 选择要预览的文件。
 Nearby sharing = 就近共享
+Earlier this week = 本周早些时候
+Earlier this month = 本月早些时候
+Earlier this year = 今年早些时候
+A long time ago = 很久以前

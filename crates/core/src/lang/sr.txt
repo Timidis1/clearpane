@@ -1654,3 +1654,7 @@ thread|threads = nit|niti|niti
 {} of {} = {} od {}
 {} selected = Izabrano: {}
 {} weeks = {} ned.
+Earlier this week = Ranije ove nedelje
+Earlier this month = Ranije ovog meseca
+Earlier this year = Ranije ove godine
+A long time ago = Davno

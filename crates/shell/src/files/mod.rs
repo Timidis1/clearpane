@@ -552,12 +552,19 @@ pub(crate) fn strength(pal: &Palette) -> f32 {
     }
 }
 
+fn manner_file() -> std::path::PathBuf {
+    util::data_dir().join("files.json")
+}
+fn kept_manner() -> Manner {
+    store::load(&manner_file())
+}
+
 impl App {
     fn new(path: &str) -> Result<(App, isize)> {
         let cfg = Config::load(&config_file());
         let look = util::system_look();
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, look.language));
-        let manner: Manner = store::load(&util::data_dir().join("files.json"));
+        let manner = kept_manner();
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         gfx.shared.set_locale(smooth_core::i18n::tag(), smooth_core::i18n::zero());
@@ -729,7 +736,26 @@ impl App {
         util::thread("places", move || link.send(Msg::Places(folder::places())));
     }
     fn keep(&self) {
-        let _ = store::save(&util::data_dir().join("files.json"), &self.manner);
+        // Another window may have changed some folder in the meantime.
+        let _ = store::save(&manner_file(), &Manner { own: kept_manner().own, ..self.manner.clone() });
+    }
+    /// Remember how the folder that is open is shown, for the next time.
+    fn keep_way(&mut self) {
+        if let Place::Folder(_) | Place::Bin = self.trail.here() {
+            self.manner.own = kept_manner().own;
+            let path = self.trail.here().path().to_string();
+            self.manner.keep_way(&path);
+            let _ = store::save(&manner_file(), &self.manner);
+        }
+    }
+    /// Show this folder as it was left: here, or else in Windows.
+    fn take_way(&mut self) {
+        if let Place::Folder(_) | Place::Bin = self.trail.here() {
+            self.manner.own = kept_manner().own;
+            let path = self.trail.here().path().to_string();
+            let way = self.manner.own_way(&path).unwrap_or_else(|| folder::way(&path));
+            self.manner.take_way(way);
+        }
     }
 
     fn after(&mut self, t: Tick, ms: u64) {
@@ -832,6 +858,7 @@ impl App {
         self.found = None;
         self.forget_search();
         self.habits = folder::habits();
+        self.take_way();
         if *self.trail.here() == Place::Gallery {
             self.read_album();
         }
@@ -1693,6 +1720,7 @@ impl App {
                     self.manner.sought = Some(v);
                 } else {
                     (self.manner.view, self.manner.list) = (Some(v), v == View::Details);
+                    self.keep_way();
                 }
                 self.relay();
                 self.look_closer();

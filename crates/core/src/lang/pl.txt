@@ -1646,3 +1646,7 @@ Preview pane = Okienko podglądu
 No preview available. = Podgląd jest niedostępny.
 Select a file to preview. = Wybierz plik, aby wyświetlić podgląd.
 Nearby sharing = Udostępnianie w pobliżu
+Earlier this week = Wcześniej w tym tygodniu
+Earlier this month = Wcześniej w tym miesiącu
+Earlier this year = Wcześniej w tym roku
+A long time ago = Dawno temu

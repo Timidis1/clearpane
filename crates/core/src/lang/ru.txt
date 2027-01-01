@@ -1648,3 +1648,7 @@ Preview pane = Область просмотра
 No preview available. = Просмотр недоступен.
 Select a file to preview. = Выберите файл для предварительного просмотра.
 Nearby sharing = Обмен с устройствами поблизости
+Earlier this week = Ранее на этой неделе
+Earlier this month = Ранее в этом месяце
+Earlier this year = Ранее в этом году
+A long time ago = Давно

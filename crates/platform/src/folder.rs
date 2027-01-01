@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_u32, take, to_local};
 use smooth_core::ask::{Ask, Subject};
 use smooth_core::date::Date;
-use smooth_core::files::{self, By, Entry};
+use smooth_core::files::{self, By, Entry, View, Way};
 use smooth_core::sieve::{self, Kin, Reach, Sieve};
 use std::os::windows::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -15,7 +15,7 @@ use windows::Win32::Globalization::{GetDateFormatEx, DATE_SHORTDATE};
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::EnhancedStorage::PKEY_Size;
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::Com::{CoCreateInstance, IBindCtx, IPersistFile, CLSCTX_ALL, STGM_READ};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, IPersistFile, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
@@ -174,6 +174,73 @@ pub struct Places {
     pub gallery: String,
 }
 pub use files::BIN;
+
+/// What Windows has written down about how a folder is shown, if somebody has been there with its own file manager.
+fn kept_way(path: &str) -> Option<Way> {
+    use windows::Win32::System::Com::StructuredStorage::IPropertyBag;
+    use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+    use windows::Win32::System::Variant::{VARIANT, VT_UNKNOWN};
+    // Everything, documents, downloads, pictures, music and films: each kind of folder has its own page.
+    const KINDS: [&str; 6] = [
+        "885A186E-A440-4ADA-812B-DB871B942259",
+        "5C4F28B5-F869-4E84-8E60-F11DB97C5CC7",
+        "7D49D726-3C21-4F05-99AA-FDC2C9474656",
+        "B3690E58-E961-423B-B687-386EBFD83239",
+        "94D6DDCC-4A68-4175-A374-BD584A510B78",
+        "5FA96407-7E77-483C-AC93-691D05850DE8",
+    ];
+    unsafe {
+        let mut id = std::ptr::null_mut();
+        SHParseDisplayName(&HSTRING::from(path), None, &mut id, 0, None).ok()?;
+        let found = KINDS.iter().find_map(|kind| {
+            let bag: IPropertyBag = SHGetViewStatePropertyBag(Some(id), &HSTRING::from(format!("Shell\\{{{kind}}}")), SHGVSPB_PERUSER | SHGVSPB_PERFOLDER).ok()?;
+            let read = |name: PCWSTR| {
+                let mut v = VARIANT::default();
+                bag.Read(name, &mut v, None).ok().map(|_| v)
+            };
+            let number = |name| read(name).and_then(|v| u32::try_from(&v).ok());
+            let view = match number(w!("LogicalViewMode"))? {
+                2 => View::Tiles,
+                3 => match number(w!("IconSize")).unwrap_or(96) {
+                    0..32 => View::Small,
+                    32..72 => View::Medium,
+                    72..176 => View::Large,
+                    _ => View::Largest,
+                },
+                4 => View::List,
+                5 => View::Content,
+                _ => View::Details,
+            };
+            let order = read(w!("Sort")).filter(|v| v.vt() == VT_UNKNOWN).and_then(|v| {
+                let s: IStream = v.Anonymous.Anonymous.Anonymous.punkVal.as_ref()?.cast().ok()?;
+                s.Seek(0, STREAM_SEEK_SET, None).ok()?;
+                let (mut b, mut n) = ([0u8; 44], 0);
+                s.Read(b.as_mut_ptr().cast(), b.len() as u32, Some(&mut n)).ok().ok()?;
+                files::order_kept(&b[..n as usize])
+            });
+            let (by, down) = order.unwrap_or((By::Name, false));
+            let group = number(w!("GroupView")).filter(|on| *on != 0).and_then(|_| files::by_number(number(w!("GroupByKey:PID"))?));
+            Some(Way { view, by, down, group })
+        });
+        CoTaskMemFree(Some(id.cast()));
+        found
+    }
+}
+/// How Windows shows a folder nobody has changed here: as it was left there, and otherwise as such a folder comes.
+pub fn way(path: &str) -> Way {
+    // Another computer that does not answer would hold everything up.
+    let near = path.starts_with("::") || !path.starts_with(r"\\") && unsafe { GetDriveTypeW(&HSTRING::from(path.chars().take(3).collect::<String>())) } != 4;
+    let is = |id: &GUID| unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.is_ok_and(|p| files::same(&take(p), path));
+    near.then(|| kept_way(path)).flatten().unwrap_or_else(|| {
+        if is(&FOLDERID_Downloads) {
+            Way::DOWNLOADS
+        } else if is(&FOLDERID_Pictures) || is(&FOLDERID_Videos) {
+            Way::PICTURES
+        } else {
+            Way::PLAIN
+        }
+    })
+}
 
 pub fn places() -> Places {
     let folder = |id: &GUID| unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok().map(take).filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir());
@@ -499,6 +566,15 @@ pub fn watch(dir: &str, deep: bool, changed: impl Fn() + Send + 'static) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// For looking at it: `cargo test -p smooth-platform how_folders_are_left -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn how_folders_are_left() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+        for (path, name) in places().known {
+            println!("{name}: {:?} {:?}", kept_way(&path), way(&path));
+        }
+    }
     #[test]
     fn a_disk_is_called_what_windows_calls_it() {
         let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };

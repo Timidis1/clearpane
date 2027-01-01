@@ -1651,3 +1651,7 @@ thread|threads = tråd|tråde
 {} of {} = {} af {}
 {} selected = {} valgt
 {} weeks = {} uger
+Earlier this week = Tidligere på ugen
+Earlier this month = Tidligere på måneden
+Earlier this year = Tidligere på året
+A long time ago = For længe siden

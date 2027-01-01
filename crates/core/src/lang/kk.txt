@@ -1652,3 +1652,7 @@ thread|threads = ағын
 {} of {} = {} / {}
 {} selected = Таңдалды: {}
 {} weeks = {} апта
+Earlier this week = Осы аптаның басында
+Earlier this month = Осы айдың басында
+Earlier this year = Осы жылдың басында
+A long time ago = Баяғыда

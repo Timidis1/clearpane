@@ -1646,3 +1646,7 @@ Preview pane = Riquadro di anteprima
 No preview available. = Anteprima non disponibile.
 Select a file to preview. = Selezionare un file da visualizzare in anteprima.
 Nearby sharing = Condivisione in prossimità
+Earlier this week = All'inizio della settimana
+Earlier this month = All'inizio del mese
+Earlier this year = All'inizio dell'anno
+A long time ago = Molto tempo fa

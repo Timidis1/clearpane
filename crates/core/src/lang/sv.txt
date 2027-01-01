@@ -1651,3 +1651,7 @@ thread|threads = tråd|trådar
 {} of {} = {} av {}
 {} selected = {} markerade
 {} weeks = {} veckor
+Earlier this week = Tidigare i veckan
+Earlier this month = Tidigare den här månaden
+Earlier this year = Tidigare i år
+A long time ago = För länge sedan

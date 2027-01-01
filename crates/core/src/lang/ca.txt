@@ -1655,3 +1655,7 @@ thread|threads = fil|fils
 {} of {} = {} de {}
 {} selected = {} seleccionats
 {} weeks = {} setmanes
+Earlier this week = A principis d'aquesta setmana
+Earlier this month = A principis d'aquest mes
+Earlier this year = A principis d'aquest any
+A long time ago = Fa molt de temps

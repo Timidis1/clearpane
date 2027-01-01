@@ -1656,3 +1656,7 @@ thread|threads = رشته
 {} of {} = {} از {}
 {} selected = {} مورد انتخاب شد
 {} weeks = {} هفته
+Earlier this week = اوایل این هفته
+Earlier this month = اوایل این ماه
+Earlier this year = اوایل امسال
+A long time ago = مدت‌ها پیش

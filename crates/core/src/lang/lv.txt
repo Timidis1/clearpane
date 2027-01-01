@@ -1653,3 +1653,7 @@ thread|threads = pavediens|pavedieni
 {} of {} = {} no {}
 {} selected = Atlasīti: {}
 {} weeks = {} nedēļas
+Earlier this week = Agrāk šonedēļ
+Earlier this month = Agrāk šomēnes
+Earlier this year = Agrāk šogad
+A long time ago = Sen

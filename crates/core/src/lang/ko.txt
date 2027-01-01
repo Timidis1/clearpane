@@ -1649,3 +1649,7 @@ Preview pane = 미리 보기 창
 No preview available. = 미리 볼 수 없습니다.
 Select a file to preview. = 미리 볼 파일을 선택하십시오.
 Nearby sharing = 근거리 공유
+Earlier this week = 이번 주 초
+Earlier this month = 이번 달 초
+Earlier this year = 올해 초
+A long time ago = 오래 전

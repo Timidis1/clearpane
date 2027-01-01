@@ -1654,3 +1654,7 @@ Preview pane = Panel de vista previa
 No preview available. = No hay vista previa disponible.
 Select a file to preview. = Seleccione el archivo del que desea obtener la vista previa.
 Nearby sharing = Uso compartido en proximidad
+Earlier this week = A principios de esta semana
+Earlier this month = A principios de este mes
+Earlier this year = A principios de este año
+A long time ago = Hace mucho tiempo

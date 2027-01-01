@@ -1649,3 +1649,7 @@ thread|threads = fir|fire|de fire
 {} of {} = {} din {}
 {} selected = {} selectate
 {} weeks = {} săptămâni
+Earlier this week = Mai devreme în această săptămână
+Earlier this month = Mai devreme în această lună
+Earlier this year = Mai devreme în acest an
+A long time ago = Cu mult timp în urmă

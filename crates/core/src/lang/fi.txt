@@ -1652,3 +1652,7 @@ thread|threads = säie|säiettä
 {} of {} = {}/{}
 {} selected = {} valittu
 {} weeks = {} viikkoa
+Earlier this week = Aiemmin tällä viikolla
+Earlier this month = Aiemmin tässä kuussa
+Earlier this year = Aiemmin tänä vuonna
+A long time ago = Kauan sitten

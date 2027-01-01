@@ -1652,3 +1652,7 @@ thread|threads = потік|потоки|потоків
 {} of {} = {} з {}
 {} selected = Вибрано: {}
 {} weeks = {} тиж.
+Earlier this week = Раніше цього тижня
+Earlier this month = Раніше цього місяця
+Earlier this year = Раніше цього року
+A long time ago = Дуже давно

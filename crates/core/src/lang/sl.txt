@@ -1653,3 +1653,7 @@ thread|threads = nit|niti|niti|niti
 {} of {} = {} od {}
 {} selected = Izbrano: {}
 {} weeks = {} tednov
+Earlier this week = V začetku tega tedna
+Earlier this month = V začetku tega meseca
+Earlier this year = V začetku tega leta
+A long time ago = Pred davnim časom

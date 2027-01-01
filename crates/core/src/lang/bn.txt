@@ -1650,3 +1650,7 @@ thread|threads = থ্রেড
 {} of {} = {} / {}
 {} selected = {}টি নির্বাচিত
 {} weeks = {} সপ্তাহ
+Earlier this week = এই সপ্তাহের শুরুতে
+Earlier this month = এই মাসের শুরুতে
+Earlier this year = এই বছরের শুরুতে
+A long time ago = অনেক দিন আগে
