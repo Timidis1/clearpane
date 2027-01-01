@@ -9,9 +9,10 @@ use smooth_compose::parts::{glide, soft_edges, Caret, Frame};
 use smooth_compose::{Align, Bitmap, Gfx, Glass, Layer, Painter, Shape};
 use smooth_core::color::Palette;
 use smooth_core::files::{self, By, Entry, Place, Sheet, View};
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{pair, plural, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::folder;
+use smooth_platform::sight::Sight;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -42,6 +43,10 @@ const TITLE: f32 = 38.0;
 const DAY: f32 = 46.0;
 /// What is known about the chosen thing, at the right.
 const PANE: f32 = 282.0;
+/// How wide the facts are in the contents.
+const FACTS: f32 = 236.0;
+/// So many lines of a text are shown beside the list.
+const LINES: usize = 6000;
 
 pub mod glyph {
     pub const FORWARD: char = '\u{E72A}';
@@ -260,7 +265,7 @@ pub fn size(n: u64) -> String {
 }
 pub fn view_glyph(v: View) -> char {
     match v {
-        View::Details | View::List => glyph::LIST,
+        View::Details | View::List | View::Small | View::Content => glyph::LIST,
         View::Tiles => glyph::TILES,
         _ => glyph::GRID,
     }
@@ -279,7 +284,8 @@ fn key_of(a: &Act) -> &'static str {
         Act::Paste => "Ctrl+V",
         Act::Rename => "F2",
         Act::Delete => "Del",
-        Act::Pane => "Alt+P",
+        Act::Pane => "Alt+Shift+P",
+        Act::Preview => "Alt+P",
         Act::Unseek => "Esc",
         _ => "",
     }
@@ -406,8 +412,12 @@ impl App {
     }
     /// There is only room for it beside a list that is wide enough.
     pub fn pane_width(&self) -> f32 {
-        if self.manner.pane && self.unit().0 - self.side_w - PANE > 330.0 {
+        let room = self.unit().0 - self.side_w;
+        if room - PANE > 330.0 && self.manner.pane {
             PANE
+        } else if room - PANE > 330.0 && self.manner.preview {
+            // To look inside of something takes more room.
+            (room * 0.42).min(room - 331.0).clamp(PANE, 620.0).round()
         } else {
             0.0
         }
@@ -426,9 +436,10 @@ impl App {
             View::Largest => (250.0, 16.0, 150.0),
             View::Large => (148.0, 13.0, 92.0),
             View::Medium => (104.0, 10.0, 62.0),
+            View::Small => (164.0, 8.0, 0.0),
             View::List => (210.0, 8.0, 0.0),
             View::Tiles => (236.0, 10.0, 0.0),
-            View::Details | View::Photos => (0.0, 0.0, 0.0),
+            View::Details | View::Photos | View::Content => (0.0, 0.0, 0.0),
         }
     }
     /// How big an icon is.
@@ -440,6 +451,8 @@ impl App {
             View::Tiles => 40.0,
             View::Details if self.habits.compact => 20.0,
             View::Details => 26.0,
+            View::Content => 40.0,
+            View::Small => 17.0,
             View::List if self.habits.compact => 17.0,
             View::List => 20.0,
             View::Photos => 48.0,
@@ -527,7 +540,15 @@ impl App {
                     (self.label_height(i, name) + sub + if tight { 7.0 } else { 16.0 }).max(if tight { 26.0 } else { 36.0 })
                 })
             }
-            View::List => Sheet::under(&groups, title, w, least, gap, 2.0, |i, cell| (self.label_height(i, cell - 48.0 - pad) + if tight { 5.0 } else { 14.0 }).max(if tight { 24.0 } else { 32.0 })),
+            View::Content => Sheet::under(&groups, title, w, 0.0, 0.0, 3.0, |i, _| {
+                let e = &self.entries[i];
+                let wide = self.content_name(w);
+                let more = self.line_below(e).map_or(0.0, |s| self.name_height(&s, wide));
+                (self.label_height(i, wide) + more + 20.0).max(62.0)
+            }),
+            View::List | View::Small => {
+                Sheet::under(&groups, title, w, least, gap, 2.0, |i, cell| (self.label_height(i, cell - 48.0 - pad) + if tight { 5.0 } else { 14.0 }).max(if tight { 24.0 } else { 32.0 }))
+            }
             View::Photos => Sheet::shaped(&groups, title, w, self.manner.photo, 7.0, |i| Some(self.entries[i].ratio).filter(|r| *r > 0.0).unwrap_or(1.5)),
             View::Tiles => Sheet::under(&groups, title, w, least, gap, 8.0, |i, cell| {
                 let e = &self.entries[i];
@@ -846,7 +867,7 @@ impl App {
         self.pics.get(&self.want_icon(path, px)).and_then(|p| p.0.clone())
     }
     pub fn want_icon(&self, path: &str, px: f32) -> Want {
-        Want { key: path.into(), from: path.into(), inside: false, px: (px * self.k).round() as i32 }
+        Want { key: path.into(), from: path.into(), inside: false, px: (px * self.k).round() as i32, page: None }
     }
     /// The picture of a thing: what is in it, or what stands for its kind.
     fn wants(&self, e: &Entry, px: f32, inside: bool) -> (Option<Want>, Want) {
@@ -857,13 +878,13 @@ impl App {
             icon.key = if e.folder { "*\\".into() } else { format!("*.{ext}") };
         }
         let cell = match self.view() {
-            View::Tiles => 72.0,
+            View::Tiles | View::Content => 72.0,
             // In steps, so that the slider does not ask for all of them again and again.
             View::Photos => ((self.manner.photo * 1.7 * self.k / 256.0).ceil() * 256.0) / self.k,
             _ => self.sheet.cell * 1.35,
         };
         let cell = (cell * self.k).round().clamp(64.0, 768.0) as i32;
-        ((inside && !e.folder).then(|| Want { key: super::seek::key_of(e), from: e.path.clone(), inside: true, px: cell }), icon)
+        ((inside && !e.folder).then(|| Want { key: super::seek::key_of(e), from: e.path.clone(), inside: true, px: cell, page: None }), icon)
     }
 
     pub fn paint(&mut self) -> Result<()> {
@@ -1160,7 +1181,7 @@ impl App {
             let mut pics = vec![];
             for i in items.clone() {
                 let e = &self.entries[i];
-                let (inside, icon) = self.wants(e, self.icon_size(), view.pictures() || view == View::Tiles);
+                let (inside, icon) = self.wants(e, self.icon_size(), view.pictures() || matches!(view, View::Tiles | View::Content));
                 let mut found: Option<(Rc<Bitmap>, bool)> = None;
                 for w in [inside, Some(icon)].into_iter().flatten() {
                     match self.pics.get_mut(&w) {
@@ -1207,7 +1228,8 @@ impl App {
                         let r = self.sheet.rect(i).offset(AIR, AIR + lift - base);
                         match view {
                             View::Details => self.draw_line(p, &pal, i, r, pic),
-                            View::List => self.draw_name(p, &pal, i, r, pic),
+                            View::List | View::Small => self.draw_name(p, &pal, i, r, pic),
+                            View::Content => self.draw_content(p, &pal, i, r, pic),
                             View::Tiles => self.draw_tile(p, &pal, i, r, pic),
                             View::Photos => self.draw_photo(p, &pal, i, r, pic),
                             _ => self.draw_cell(p, &pal, i, r, pic, renamed == Some(i)),
@@ -1413,6 +1435,46 @@ impl App {
             None => p.text(&breakable(&s), rect(a.x, y + h, a.w, more + 2.0), wrapped(12.0, 400, pal.dim)),
         }
     }
+    /// How wide a name is where the facts stand at the end of its line.
+    fn content_name(&self, w: f32) -> f32 {
+        (w - 74.0 - self.pad() - if w > 420.0 { FACTS } else { 0.0 }).max(60.0)
+    }
+    fn draw_content(&self, p: &Painter, pal: &Palette, i: usize, r: Rect, pic: &Option<(Rc<Bitmap>, bool)>) {
+        let e = &self.entries[i];
+        let shade = if self.cut.contains(&e.path) || e.hidden { 0.5 } else { 1.0 };
+        if self.chosen.has(i) {
+            p.fill(r, 10.0, pal.raised);
+        } else {
+            p.fill(rect(r.x + 10.0, r.bottom() + 1.0, r.w - 20.0, 1.0), 0.0, pal.line.alpha(pal.line.a * 0.6));
+        }
+        let pad = self.pad();
+        if let Some((b, inside)) = pic {
+            let a = rect(r.x + 11.0 + pad, r.cy() - 21.0, 42.0, 42.0);
+            if *inside {
+                p.image(b, a, 7.0, shade);
+            } else {
+                p.image_fit(b, a, shade);
+            }
+        }
+        let wide = self.content_name(r.w);
+        let below = self.line_below(e);
+        let (h, more) = (self.label_height(i, wide), below.as_ref().map_or(0.0, |s| self.name_height(s, wide)));
+        let (x, y) = (r.x + 64.0 + pad, r.cy() - (h + more) / 2.0);
+        let wrapped = |size, weight, col| smooth_compose::TextStyle { wrap: true, ..Ui::style(size, weight, col, Align::Left) };
+        p.text(&breakable(e.label()), rect(x, y, wide, h + 2.0), wrapped(NAME, 600, pal.text.alpha(pal.text.a * shade)));
+        if let Some(s) = below {
+            p.text(&breakable(&s), rect(x, y + h, wide, more + 2.0), wrapped(12.0, 400, pal.dim));
+        }
+        if r.w <= 420.0 {
+            return;
+        }
+        let facts: Vec<_> = [(tr("Date modified"), self.cell(e, By::Date)), (tr("Size"), self.cell(e, By::Size))].into_iter().filter(|f| !f.1.is_empty()).collect();
+        let mut y = r.cy() - facts.len() as f32 * 9.0;
+        for (name, value) in facts {
+            self.narrow(p, &pair(name, value), rect(r.right() - FACTS, y, FACTS - 14.0, 18.0), pal, Align::Left);
+            y += 18.0;
+        }
+    }
     fn draw_photo(&self, p: &Painter, pal: &Palette, i: usize, r: Rect, pic: &Option<(Rc<Bitmap>, bool)>) {
         let e = &self.entries[i];
         let shade = if self.cut.contains(&e.path) || e.hidden { 0.5 } else { 1.0 };
@@ -1458,7 +1520,8 @@ impl App {
                 } else if !self.view().pictures() {
                     let (x, name) = match self.view() {
                         View::Details => (38.0 + self.pad(), self.columns(r.w).0),
-                        View::List => (28.0 + self.pad(), r.w - 40.0 - self.pad()),
+                        View::List | View::Small => (28.0 + self.pad(), r.w - 40.0 - self.pad()),
+                        View::Content => (54.0 + self.pad(), self.content_name(r.w)),
                         _ => (54.0, r.w - 66.0),
                     };
                     let w = need.max(name * 0.6).min(name + 8.0);
@@ -1644,13 +1707,16 @@ impl App {
         if wide == 0.0 {
             return Ok(());
         }
+        if self.manner.preview {
+            return self.paint_sight(s, wide, w, h, k, asked);
+        }
         let one = if self.chosen.on.len() == 1 { self.chosen.on.first().and_then(|i| self.entries.get(*i)).cloned() } else { None };
         let place = self.trail.here().path().to_string();
         let mut wants = vec![];
         match &one {
             Some(e) => {
                 if !e.folder {
-                    wants.push(Want { key: format!("{} {}", e.path, e.modified), from: e.path.clone(), inside: true, px: (wide * k * 1.2) as i32 });
+                    wants.push(Want { key: format!("{} {}", e.path, e.modified), from: e.path.clone(), inside: true, px: (wide * k * 1.2) as i32, page: None });
                 }
                 wants.push(self.want_icon(&e.path, 96.0));
             }
@@ -1735,6 +1801,117 @@ impl App {
                 p.text(&l, rect(x, at, half - 8.0, high + 1.0), wrapped(12.0, 400, pal.dim, Align::Left));
                 p.text(&v, rect(x + half, at, room - half, high + 1.0), wrapped(12.0, 400, pal.text, Align::Left));
                 at += high + 7.0;
+            }
+        })
+    }
+    /// How far down one can go in what is inside of a file.
+    pub fn sight_most(&self) -> f32 {
+        let seen = self.unit().1 - HEAD - BAR - FOOT;
+        self.sight_rows.1.last().map_or(0.0, |all| (all - seen).max(0.0))
+    }
+    /// The width of what is inside of a file, in a pane this wide.
+    fn sight_room(wide: f32) -> f32 {
+        wide - 30.0
+    }
+    fn paint_sight(&mut self, s: &mut Scene, wide: f32, w: f32, h: f32, k: f32, asked: &mut Vec<Want>) -> Result<()> {
+        let one = if self.chosen.on.len() == 1 { self.chosen.on.first().and_then(|i| self.entries.get(*i)).cloned() } else { None };
+        let sight = one.as_ref().and_then(|e| self.sight.as_ref().filter(|s| s.0 == e.path)).map(|s| s.1.clone());
+        let room = Self::sight_room(wide);
+        let (y, seen) = (HEAD + BAR, h - HEAD - BAR - FOOT);
+        // Where each line or page begins, and at last where all of it ends.
+        if self.sight_rows.0 != room || self.sight_rows.1.is_empty() {
+            let mut at = 0.0;
+            let mut rows = vec![0.0];
+            match &sight {
+                Some(Sight::Text(t)) => {
+                    let sh = &self.gfx.shared;
+                    for line in t.lines().take(LINES) {
+                        let part = files::first(line, 2000);
+                        // Nearly all of them fit, which is known without measuring.
+                        at += if part.is_empty() || part.is_ascii() && part.len() as f32 * 11.0 < room - 24.0 { 17.0 } else { sh.measure(part, 12.0, 400, Some(room - 24.0)).1.max(17.0) };
+                        rows.push(at);
+                    }
+                    // The room above and below them.
+                    if let Some(last) = rows.last_mut() {
+                        *last += 18.0;
+                    }
+                }
+                Some(Sight::Pages(v)) => {
+                    for (pw, ph) in v {
+                        at += (room * ph / pw).round() + 10.0;
+                        rows.push(at);
+                    }
+                }
+                _ => {}
+            }
+            self.sight_rows = (room, rows);
+            self.sight_at = self.sight_at.min(self.sight_most());
+        }
+        let rows = self.sight_rows.1.clone();
+        let top = self.sight_at;
+        let shown = |n: usize| rows[n + 1] > top && rows[n] < top + seen;
+        let mut wants = vec![];
+        if let Some(e) = &one {
+            let key = format!("{} {}", e.path, e.modified);
+            match &sight {
+                Some(Sight::Pages(v)) => {
+                    wants.extend((0..v.len()).filter(|n| shown(*n)).map(|n| Want { key: key.clone(), from: e.path.clone(), inside: true, px: (room * k).round() as i32, page: Some(n as u32) }))
+                }
+                Some(Sight::None) if !e.folder => wants.push(Want { key, from: e.path.clone(), inside: true, px: (room * k * 1.2) as i32, page: None }),
+                _ => {}
+            }
+        }
+        asked.extend(wants.clone());
+        if !std::mem::take(&mut self.stale.pane) {
+            return Ok(());
+        }
+        let pics: Vec<_> = wants.iter().map(|w| (w.page, self.pics.get(w).map(|p| p.0.clone()))).collect();
+        let pal = self.pal;
+        Scene::at(&s.pane.visual, w - wide, y, k)?;
+        s.pane.paint(wide, h - y, k, |p| {
+            let a = rect(12.0, 0.0, room, seen);
+            p.fill(rect(0.0, 2.0, 1.0, seen - 4.0), 0.0, pal.line);
+            let words = |t: &str| p.text(t, rect(a.x, a.y + a.h * 0.42, a.w, 40.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 400, pal.dim, Align::Center) });
+            match (&one, &sight) {
+                (None, _) => words(tr("Select a file to preview.")),
+                (Some(e), _) if e.folder => words(tr("No preview available.")),
+                // It takes a moment to look.
+                (_, None) => {}
+                (_, Some(Sight::Text(t))) => {
+                    p.fill(a, 11.0, pal.raised.alpha(pal.raised.a * 0.6));
+                    p.clip(a.inset(12.0, 9.0));
+                    for (n, line) in t.lines().take(LINES).enumerate().filter(|(n, _)| shown(*n)) {
+                        let r = rect(a.x + 12.0, a.y + 9.0 + rows[n] - top, a.w - 24.0, rows[n + 1] - rows[n] + 1.0);
+                        p.text(files::first(line, 2000), r, smooth_compose::TextStyle { wrap: true, ..Ui::style(12.0, 400, pal.text, Align::Left) });
+                    }
+                    p.unclip();
+                }
+                (_, Some(Sight::Pages(_))) => {
+                    p.clip(a);
+                    for (n, b) in &pics {
+                        let n = n.unwrap_or(0) as usize;
+                        let r = rect(a.x, a.y + rows[n] - top, a.w, rows[n + 1] - rows[n] - 10.0);
+                        p.fill(r, 6.0, smooth_core::color::rgb(0xffffff));
+                        if let Some(Some(b)) = b {
+                            p.image(b, r, 6.0, 1.0);
+                        }
+                    }
+                    p.unclip();
+                }
+                (_, Some(Sight::None)) => match pics.first() {
+                    Some((_, Some(Some(b)))) => {
+                        let (bw, bh) = (b.w as f32, b.h as f32);
+                        let z = (a.w / bw).min(a.h / bh).min(1.0 / k * 1.5);
+                        p.image(b, a.center((bw * z).round(), (bh * z).round()), 11.0, 1.0);
+                    }
+                    Some((_, None)) => {}
+                    _ => words(tr("No preview available.")),
+                },
+            }
+            let all = rows.last().copied().unwrap_or(0.0);
+            if all > seen && sight.is_some() {
+                let len = (seen * seen / all).max(30.0);
+                p.fill(rect(wide - 9.0, (seen - len) * top / (all - seen), 4.0, len), 2.0, pal.faint);
             }
         })
     }

@@ -563,6 +563,11 @@ pub fn words(b: &[u8]) -> Option<String> {
     (!s.trim().is_empty()).then_some(s)
 }
 
+/// So many letters from the start of a line.
+pub fn first(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
+}
+
 /// What a drop does: copy with Ctrl, move with Shift, otherwise move on the same disk and copy to another. `None`: nothing.
 pub fn drop_moves(from: &[String], to: &str, ctrl: bool, shift: bool) -> Option<bool> {
     let first = from.first()?;
@@ -762,15 +767,18 @@ pub enum View {
     Largest,
     Large,
     Medium,
+    Small,
     List,
     Details,
     Tiles,
+    /// One below the other over the whole width, with the most important facts.
+    Content,
     /// Only the pictures, each in its shape.
     Photos,
 }
 impl View {
     /// From small to big, for the wheel.
-    pub const ALL: [View; 6] = [View::Details, View::List, View::Tiles, View::Medium, View::Large, View::Largest];
+    pub const ALL: [View; 8] = [View::Content, View::Tiles, View::Details, View::List, View::Small, View::Medium, View::Large, View::Largest];
     pub fn next(self, bigger: bool) -> View {
         let at = View::ALL.iter().position(|v| *v == self).unwrap_or(0);
         View::ALL[if bigger { (at + 1).min(View::ALL.len() - 1) } else { at.saturating_sub(1) }]
@@ -793,6 +801,8 @@ pub struct Manner {
     pub group: Option<By>,
     /// More about what is chosen, beside the list.
     pub pane: bool,
+    /// What is inside of it, in the same place.
+    pub preview: bool,
     /// How wide the columns are, in the order of `COLUMNS`, and which are not wanted.
     pub columns: [f32; 3],
     pub without: Vec<By>,
@@ -822,6 +832,7 @@ impl Default for Manner {
             down: false,
             group: None,
             pane: false,
+            preview: false,
             columns: WIDE,
             without: vec![],
             shown: None,
@@ -1111,7 +1122,7 @@ mod tests {
         assert_eq!(m.table(1000.0), (610.0, vec![(By::Date, 198.0), (By::Kind, 110.0), (By::Size, 82.0)]));
         m.pull(1000.0, By::Date, -9000.0);
         assert_eq!(m.table(1000.0).0, NAMED);
-        assert_eq!(View::Details.next(false), View::Details);
+        assert_eq!((View::Content.next(false), View::Largest.next(true), View::List.next(true)), (View::Content, View::Largest, View::Small));
         assert_eq!(serde_json::from_str::<Manner>(r#"{"list": true}"#).unwrap().view(), View::Details);
     }
     #[test]

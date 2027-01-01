@@ -18,6 +18,9 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - Notifications have their buttons, and messages can be answered right there. Long ones and those with a picture unfold in the list.
 - The notifications page has what the one of Windows has: do not disturb at set times, and for each app banners, sound, the lock screen and
   high priority.
+- The file explorer has a preview pane, in the *View* menu and with Alt+P: pictures, texts and PDFs can be read right beside the list. Alt+Shift+P is
+  the details pane, as in Windows.
+- *Small icons* and *Content*, the two views that were missing.
 
 ## 0.7.1
 

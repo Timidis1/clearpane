@@ -98,6 +98,7 @@ Connect it, then try again.
 Connection
 Connects by itself once it is
 Contacts
+Content
 Contrast themes
 Copying {}
 Copying, moving and deleting get windows from Clearpane
@@ -126,6 +127,7 @@ Description
 Desktop
 Desktop apps
 Details
+Details pane
 Dimensions
 Disconnect network drive
 Disconnected
@@ -331,6 +333,7 @@ No devices found
 No game scheduled
 No groups
 No microphone
+No preview available.
 No teams yet
 Non-paged pool
 None
@@ -404,6 +407,7 @@ Power saving
 Preferred languages
 Press Shift, Ctrl, Alt and Win one after another
 Preview
+Preview pane
 Priority
 Privacy & security
 Processes
@@ -484,6 +488,7 @@ Search online
 Search saved
 Search the settings
 Seeing
+Select a file to preview.
 Select all
 Send
 Sent

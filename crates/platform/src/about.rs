@@ -28,7 +28,7 @@ const NOT: [&str; 8] = [
 ];
 
 pub fn about(path: &str) -> About {
-    About { facts: facts(path).unwrap_or_default(), text: text(path) }
+    About { facts: facts(path).unwrap_or_default(), text: beginning(path, 6000) }
 }
 fn facts(path: &str) -> Result<Vec<(String, String)>> {
     let mut v = vec![];
@@ -57,18 +57,20 @@ fn facts(path: &str) -> Result<Vec<(String, String)>> {
     }
     Ok(v)
 }
-/// Only files that are here, and that could be text.
-fn text(path: &str) -> Option<String> {
-    use std::io::Read;
+/// Looking into one that is only in the cloud would fetch it.
+pub(crate) fn here(path: &str) -> bool {
     use std::os::windows::fs::MetadataExt;
-    let m = std::fs::metadata(path).ok()?;
-    // Looking into one that is only in the cloud would fetch it.
     const AWAY: u32 = 0x0040_0000 | 0x0004_0000 | 0x1000;
-    if !m.is_file() || m.file_attributes() & AWAY != 0 {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.file_attributes() & AWAY == 0)
+}
+/// Only of files that are here, and that could be text.
+pub(crate) fn beginning(path: &str, most: u64) -> Option<String> {
+    use std::io::Read;
+    if !here(path) {
         return None;
     }
     let mut b = vec![];
-    std::fs::File::open(path).ok()?.take(6000).read_to_end(&mut b).ok()?;
+    std::fs::File::open(path).ok()?.take(most).read_to_end(&mut b).ok()?;
     smooth_core::files::words(&b)
 }
 

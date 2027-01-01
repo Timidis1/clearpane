@@ -423,8 +423,9 @@ impl App {
         match self.view() {
             View::Photos => Some(rect(r.x + 8.0, r.y + 8.0, 20.0, 20.0)),
             _ if !self.habits.boxes => None,
-            View::Details | View::List => Some(rect(r.x + 9.0, r.cy() - 9.0, 18.0, 18.0)),
+            View::Details | View::List | View::Small => Some(rect(r.x + 9.0, r.cy() - 9.0, 18.0, 18.0)),
             View::Tiles => Some(rect(r.right() - 26.0, r.y + 7.0, 18.0, 18.0)),
+            View::Content => Some(rect(r.x + 9.0, r.cy() - 9.0, 18.0, 18.0)),
             _ => Some(rect(r.x + 6.0, r.y + 6.0, 20.0, 20.0)),
         }
     }

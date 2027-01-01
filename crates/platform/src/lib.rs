@@ -61,6 +61,7 @@ pub mod region;
 pub mod screens;
 pub mod services;
 pub mod sessions;
+pub mod sight;
 pub mod space;
 pub mod sqlite;
 pub mod stats;

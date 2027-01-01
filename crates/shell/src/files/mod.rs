@@ -27,6 +27,7 @@ use smooth_platform::about::{self, About};
 use smooth_platform::extras::{self, Extras, Of};
 use smooth_platform::fileop::{self, Done, Job};
 use smooth_platform::folder::{self, Habits, Places};
+use smooth_platform::sight::{self, Sight};
 use smooth_platform::{clipboard, desktop, pack, places, util, wallpaper};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -83,6 +84,7 @@ pub enum Act {
     RestMenu,
     NewFile(String),
     Pane,
+    Preview,
     Pin(String, bool),
     Zip,
     Unpack,
@@ -346,6 +348,10 @@ pub struct App {
     /// Things in rows with room for pictures.
     tall: Vec<bool>,
     scroll: Animated,
+    /// What is inside of the chosen file, how far down one has gone in it, and where its lines or pages begin at a width.
+    sight: Option<(String, Sight)>,
+    sight_at: f32,
+    sight_rows: (f32, Vec<f32>),
     gliding: bool,
     heights: RefCell<HashMap<(String, u32), f32>>,
     /// How wide and high each of the common letters is.
@@ -667,6 +673,9 @@ impl App {
             sheet: Sheet::default(),
             tall: vec![],
             scroll: Animated::new(0.0),
+            sight: None,
+            sight_at: 0.0,
+            sight_rows: (0.0, vec![]),
             gliding: false,
             heights: Default::default(),
             letters: RefCell::new(vec![None; view::LETTERS]),
@@ -756,7 +765,7 @@ impl App {
                 break;
             }
         }
-        if self.dirty && self.manner.pane && self.chosen.on != self.could.on {
+        if self.dirty && (self.manner.pane || self.manner.preview) && self.chosen.on != self.could.on {
             self.after(Tick::About, 90);
         }
         if std::mem::take(&mut self.dirty) && self.paint().is_err() && self.gfx.recover() {
@@ -1006,7 +1015,7 @@ impl App {
                 if top {
                     (self.stale.top, self.stale.side) = (true, true);
                 }
-                self.stale.pane |= self.manner.pane;
+                self.stale.pane |= self.manner.pane || self.manner.preview;
                 self.dirty = true;
             }
             Msg::Done(job, done, way) => self.done(job, done, way),
@@ -1031,6 +1040,12 @@ impl App {
             Msg::Kinds(v) => self.kinds = v,
             Msg::About(p, a) => {
                 self.about = Some((p, a));
+                self.stale.pane = true;
+                self.dirty = true;
+            }
+            Msg::Sight(p, s) => {
+                self.sight = Some((p, s));
+                self.sight_rows = (0.0, vec![]);
                 self.stale.pane = true;
                 self.dirty = true;
             }
@@ -1335,6 +1350,17 @@ impl App {
     }
     /// Asks for what the pane shows, a moment after the last change.
     fn ask_about(&mut self) {
+        if self.manner.preview && self.chosen.on.len() == 1 {
+            let new = self.entries.get(self.chosen.at).filter(|e| !e.folder && self.sight.as_ref().is_none_or(|s| s.0 != e.path)).map(|e| e.path.clone());
+            if let Some(p) = new {
+                (self.sight, self.sight_at, self.sight_rows) = (None, 0.0, (0.0, vec![]));
+                let link = self.link.clone();
+                fileop::alone(move || {
+                    let s = sight::sight(&p);
+                    link.send(Msg::Sight(p, s));
+                });
+            }
+        }
         if !self.manner.pane || self.chosen.on.len() != 1 {
             return;
         }
@@ -1429,13 +1455,18 @@ impl App {
                         (View::Largest, tr("Extra large icons")),
                         (View::Large, tr("Large icons")),
                         (View::Medium, tr("Medium icons")),
+                        (View::Small, tr("Small icons")),
                         (View::List, tr("List")),
                         (View::Details, tr("Details")),
                         (View::Tiles, tr("Tiles")),
+                        (View::Content, tr("Content")),
                     ];
                     m.extend(all.map(|(v, l)| Item::choice(v == now, l, Act::View(v))));
                     m.push(Item::Line);
                 }
+                m.push(Item::choice(self.manner.pane, tr("Details pane"), Act::Pane));
+                m.push(Item::choice(self.manner.preview, tr("Preview pane"), Act::Preview));
+                m.push(Item::Line);
                 let h = folder::habits();
                 let mut put = |on: bool, label: &str, to: Habits| m.push(Item::choice(on, label, Act::Habit(to)));
                 put(h.compact, tr("Compact"), Habits { compact: !h.compact, ..h });
@@ -1580,7 +1611,13 @@ impl App {
                 }
             }
             Act::Pane => {
-                self.manner.pane = !self.manner.pane;
+                (self.manner.pane, self.manner.preview) = (!self.manner.pane, false);
+                self.relay();
+                self.ask_about();
+                self.keep();
+            }
+            Act::Preview => {
+                (self.manner.preview, self.manner.pane) = (!self.manner.preview, false);
                 self.relay();
                 self.ask_about();
                 self.keep();
@@ -2383,6 +2420,15 @@ impl App {
                     }
                     return;
                 }
+                if self.manner.preview && x > self.area().right() {
+                    let to = (self.sight_at + by).clamp(0.0, self.sight_most());
+                    if to != self.sight_at {
+                        self.sight_at = to;
+                        self.stale.pane = true;
+                        self.dirty = true;
+                    }
+                    return;
+                }
                 self.scroll_to(self.scroll.target() + by, d.abs() >= 60);
                 self.hover = self.hover_at(x, y);
             }
@@ -2557,14 +2603,15 @@ impl App {
             VK_T if ctrl => Act::NewTab,
             VK_TAB if ctrl => Act::Tab((self.tab + if shift { self.tabs.len() - 1 } else { 1 }) % self.tabs.len()),
             VIRTUAL_KEY(0x31..=0x38) if ctrl && shift => {
-                let all = [View::Largest, View::Large, View::Medium, View::List, View::List, View::Details, View::Tiles, View::Tiles];
+                let all = [View::Largest, View::Large, View::Medium, View::Small, View::List, View::Details, View::Tiles, View::Content];
                 Act::View(all[(k.0 - VK_1.0) as usize])
             }
             // The last one, however many there are.
             VK_9 if ctrl => Act::Tab(self.tabs.len() - 1),
             VIRTUAL_KEY(0x31..=0x38) if ctrl => Act::Tab((k.0 - VK_1.0) as usize),
             VK_Y if ctrl => Act::Redo,
-            VK_P if alt => Act::Pane,
+            VK_P if alt && shift => Act::Pane,
+            VK_P if alt => Act::Preview,
             VK_C if ctrl && shift => Act::CopyPath,
             VK_C if ctrl => Act::Copy,
             VK_X if ctrl => Act::Cut,
