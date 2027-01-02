@@ -12,7 +12,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, Corner, General, Island, Scrolling, TrayDrop, Wheel};
+use smooth_core::config::{Bar, Corner, Island, Scrolling, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
@@ -71,8 +71,6 @@ pub enum Grab {
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
     Beside,
-    /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
-    Sheet((f32, f32), (f32, f32)),
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -349,10 +347,6 @@ impl App {
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
             Grab::Piece(from) => self.drag_piece(n, *from, (x, y)),
-            Grab::Sheet(from, was) => {
-                let by = (was.0 + x - from.0, was.1 + y - from.1);
-                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
-            }
         }
     }
 
@@ -888,21 +882,11 @@ impl App {
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
-                self.resume_tray_input(h);
-                self.set_field(None);
-                if wins::foreground() != h {
-                    self.keep_open(h);
-                }
-                win::capture(Some(h));
-                self.grab = Grab::Sheet((x, y), self.st.settings_at);
-                return;
-            }
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
-                self.set_field(self.home_field().filter(|f| *f != Field::Find));
+                self.set_field(self.home_field());
                 if let (Slot::Bar(i), Button::Left, true) = (slot, button, self.is_island(n, slot)) {
                     win::capture(Some(h));
                     self.grab = Grab::Rim(i, x, y);
@@ -923,7 +907,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -1104,7 +1088,7 @@ impl App {
             Grab::Piece(_) => {
                 self.end_piece();
             }
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -1155,25 +1139,15 @@ impl App {
                 }
                 self.dirty |= topic::SOUND;
             }
-            Slide::Mouse | Slide::Mix(_) | Slide::Warmth | Slide::Repeat | Slide::Mic | Slide::Piece | Slide::Side(_) | Slide::Gain(_) => {}
+            Slide::Mouse | Slide::Mix(_) | Slide::Warmth | Slide::Repeat | Slide::Double | Slide::Mic | Slide::Piece | Slide::Side(_) | Slide::Gain(_) => {}
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
                     self.dirty |= topic::MEDIA;
                 }
             }
-            Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
-            // The slider itself would be another one in the middle of being dragged.
-            Slide::Size => {
-                self.st.size = Some(General::size_at(v));
-                self.dirty |= topic::VIEW;
-            }
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
-            Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
-            Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
-            Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
-            Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
-            Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            // These are in the window with the settings.
+            Slide::Distance | Slide::Size | Slide::Tint | Slide::Growth | Slide::Recent | Slide::Shadows | Slide::Corners | Slide::IconSize => {}
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -1182,8 +1156,6 @@ impl App {
             (Slide::Seek, Some(t)) => {
                 let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
             }
-            // And so are the windows that end above the bar.
-            (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
             (Slide::Volume, _) if self.st.cfg.quick.chime => {
                 let _ = self.to.audio.send(audio::Cmd::Chime);
             }
@@ -1634,7 +1606,6 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
-            What::Settings(_) => Some(Field::Find),
             _ => None,
         }
     }
@@ -1785,8 +1756,6 @@ impl App {
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
-            Field::Town => self.later(Tick::Towns, 350),
-            Field::Team => self.later(Tick::Teams, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             _ => {}
@@ -1835,7 +1804,7 @@ impl App {
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -2220,7 +2189,7 @@ impl App {
             Key::Tasks | Key::Settings => {
                 self.expect();
                 self.close(false);
-                let room = if k == Key::Tasks { crate::desk::Room::Tasks } else { crate::desk::Room::Prefs(crate::desk::Topic::Look) };
+                let room = if k == Key::Tasks { crate::desk::Room::Tasks } else { crate::desk::Room::Prefs(crate::desk::Topic::System) };
                 util::thread("open", move || {
                     crate::desk::open(room);
                 });

@@ -150,6 +150,17 @@ fn up(st: &mut State, n: Popup) -> u16 {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
+    let mut all = views_of(st, name)?;
+    for w in &mut all {
+        if let What::Settings(p) = *w {
+            crate::desk::demo_prefs(st);
+            st.desk.trial = None;
+            *w = What::Desk(crate::desk::Room::Prefs(crate::desk::Topic::of(p)));
+        }
+    }
+    Some(all)
+}
+fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
@@ -203,10 +214,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 What::Desk(Room::Tasks)
             } else if n == "search" {
-                st.desk.find = true;
-                st.field = Some(Field::Desk);
-                st.drafts.insert(Field::Desk, TextBox::new("mo"));
-                What::Desk(Room::Prefs(Topic::Look))
+                st.field = Some(Field::Find);
+                st.drafts.insert(Field::Find, TextBox::new("mo"));
+                What::Desk(Room::Prefs(Topic::System))
             } else if ["device", "microphone", "sounds"].contains(&n) {
                 let open = ["sound:sides", "sound:quality", "sound:space", "sound:rest", "sound:calls", "sound:sets", "chimes:.Default", "chime:.Default:a", r"mix:C:\Windows\explorer.exe"];
                 st.desk.open.extend(open.map(String::from));
@@ -302,7 +312,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Todo;
             What::Home
         }
-        "notes" | "notes-many" | "notes-open" => {
+        "notes" | "notes-many" | "notes-open" | "notes-reply" => {
             st.tab = Tab::Notes;
             if name != "notes" {
                 let first = st.notes[0].clone();
@@ -313,6 +323,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     at: first.at - 900 * id as i64,
                     ..first.clone()
                 }));
+            }
+            if name == "notes-reply" {
+                let n = &mut st.notes[0];
+                n.body = "Are we still on for tomorrow? I can bring the prints. The small room is taken until ten, so we could meet at the station first and walk over together.".into();
+                n.more = answers();
+                st.grown = Some(n.id);
+                (st.field, st.unfolded) = (Some(Field::Reply), None);
             }
             if name == "notes-open" {
                 st.unfolded = st.note_rows()[0].group.clone();
@@ -467,11 +484,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.thumbs.insert(401, ids.iter().filter_map(ready).collect());
             What::Windows("MSEdge".into())
         }
-        "card" | "card-song" | "card-join" => {
+        "card" | "card-reply" | "card-song" | "card-join" => {
             st.cfg.alerts.place = smooth_core::config::Corner::TopRight;
             let note = st.notes[0].clone();
             let news = match name {
                 "card" => Popup::Note(Toast { note, to: To::Sender }),
+                "card-reply" => Popup::Note(Toast { note: os::notify::Note { more: answers(), ..note }, to: To::Sender }),
                 "card-song" => Popup::Song,
                 _ => mara(),
             };
@@ -527,6 +545,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "tray-quick" => What::Quick(Quick::Main),
                 _ => What::Quick(Quick::Tray),
             }
+        }
+        "bar-smirr" => {
+            st.smirr = true;
+            st.cfg.bar.order = vec![Island::Memory, Island::Smirr, Island::Status, Island::Pill, Island::Apps];
+            return Some(vec![]);
         }
         "bar-sports" | "bar-sports-next" => {
             st.cfg.bar.order = vec![Island::Memory, Island::Sports, Island::Status, Island::Pill, Island::Apps];
@@ -671,7 +694,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
-        "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "menu-desktop" | "menu-view" | "menu-sort" | "menu-new" | "menu-things" | "menu-more" => {
             st.spot = Spot { size: 48, grid: true, shown: true, paste: true, by: Some(By::Name), ..Default::default() };
@@ -1339,6 +1361,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.mode = Some(os::power::Mode::Balanced);
     st.can_hibernate = true;
     st.night = Some(true);
+    st.captions = Some(false);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
@@ -1376,6 +1399,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         click: None,
         source: None,
         asks: false,
+        more: Default::default(),
         tray: None,
     };
     st.notes = vec![
@@ -1472,4 +1496,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         ..Default::default()
     };
     st
+}
+/// What a messenger puts below its messages.
+fn answers() -> smooth_core::toast::More {
+    use smooth_core::toast::{Button, More, Press};
+    let button = |label: &str, sends| Button { label: label.into(), press: Press::Tell(label.into()), sends };
+    More { buttons: vec![button("Send", true), button("Mark as read", false), button("Mute", false)], inputs: vec![("words".into(), String::new())], hint: Some("Write back".into()), picture: None }
 }

@@ -214,6 +214,16 @@ The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then l
 and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.
 
+## The settings
+
+There is one window for them, `shell/desk`, a program of its own beside the bar. Its topics and their order are those of Windows, so that anybody
+who knows those settings finds everything here; what only Clearpane has is the last topic. The rows about Clearpane are built by
+`views/settings.rs`, those about Windows by `desk/pages.rs` and its neighbours, and one search goes through both.
+
+The bar owns `config.toml`. The window sends each change to it with a message and gets back what holds now, with the things only the bar knows, such
+as who sends notifications (`core/live.rs`, `shell/live.rs`). Changes are numbered, so an answer that is older than the last change is ignored and
+a slider does not jump back. When no bar runs, the window writes the file itself.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,
@@ -553,7 +563,7 @@ new notification explains.
 ## Calendars
 
 A `Date` is always a Gregorian one, in the files, in what is typed and in every sum. Another calendar is only a way to show it, chosen under
-*Settings → General*: a second one for the small days below those of the month, or one by which months are laid out and days are named. Nothing of
+*Settings → Time & language*: a second one for the small days below those of the month, or one by which months are laid out and days are named. Nothing of
 this comes from tables of our own. Windows has it all in its ICU (`platform/calendars.rs`), which is loaded when such a calendar is first needed and
 writes a day once: number, month, year, and the way a language puts them together. Where a month begins and ends follows from the numbers of its days
 (`calendars::month`), so every calendar of months can be laid out by the same few lines. The lunar ones of East Asia are written as at home, also in

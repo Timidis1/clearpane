@@ -21,13 +21,20 @@ pub fn about(st: &State, n: &smooth_platform::notify::Note, flash: bool) -> Opti
     (!n.aumid.is_empty()).then(|| Act::Open(What::Menu(Menu::Sender(st.sender(n), flash))))
 }
 /// What else can be done about it: the words on the button, what they mean, and how wide it is.
-pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
+pub fn extra(st: &State, sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
     let (label, name, act) = match &t.to {
         To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
         To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
+        To::Sender if t.note.id != 0 => match (&t.note.more.buttons[..], t.note.more.sends()) {
+            (_, Some(_)) if st.cfg.home.notifications => (tr("Reply").into(), tr("Reply"), Act::NoteMore(t.note.id)),
+            ([], _) | (_, Some(_)) => return None,
+            // The only one, or the one Windows shows first if the others have no place.
+            (all, _) if all.len() == 1 || !st.cfg.home.notifications => (all[0].label.clone(), "", Act::NotePress(t.note.id, 0)),
+            _ => (tr("More").into(), tr("More"), Act::NoteMore(t.note.id)),
+        },
         _ => return None,
     };
-    let w = sh.measure(&label, 13.0, 600, None).0.ceil() + 24.0;
+    let w = sh.measure(&label, 13.0, 600, None).0.ceil().min(110.0) + 24.0;
     Some((label, name, act, w))
 }
 /// Who it is from, or the file or the colour it is about.

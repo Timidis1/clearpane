@@ -147,7 +147,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Smirr => Some(s.label.clone()),
             Island::Sports => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
@@ -267,6 +267,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Smirr => Some((super::settings::island_name(i).into(), Act::Smirr)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -837,6 +838,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Discord => return super::discord::island(f, st),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Smirr => return f.add(H, |ui, r| super::smirr::leaf(ui, r, 18.0, c.text)),
         Island::Status => {
             lay(f, st, ctx);
             return;
@@ -1567,8 +1569,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Open file location"), Act::Reveal(p.clone()));
                 });
             }
-            if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
-                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
+            if let Some((label, name, act, w)) = super::note::extra(st, f.sh, t) {
+                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = if name.is_empty() { label.clone() } else { name.into() });
                 f.gap(6.0);
             }
             f.add(30.0, |ui, r| {
@@ -1940,6 +1942,7 @@ mod tests {
                     source: None,
                     tray: None,
                     asks: false,
+                    more: Default::default(),
                 },
                 to: To::Sender,
             })

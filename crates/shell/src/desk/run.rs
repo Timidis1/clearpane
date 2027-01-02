@@ -1,4 +1,5 @@
 //! What makes these windows live: one program for each, which waits, hears what happened, and shows what that changed.
+mod ours;
 use super::tasks::Ask as TaskAsk;
 use super::tasks::Leaf;
 use super::*;
@@ -15,7 +16,10 @@ use smooth_core::color::Color;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::procs::Proc;
 use smooth_core::store;
-use smooth_platform::{admin, audio, chimes, clipboard, clock, gear, knobs, net, pair, power, printers, program, screens, sessions, space, taskbar, themes, updates, util, wallpaper, wins};
+use smooth_platform::dials::Dial;
+use smooth_platform::{
+    admin, audio, cameras, chimes, clipboard, clock, dials, gear, knobs, net, pair, power, printers, program, region, screens, sessions, space, taskbar, themes, updates, util, wallpaper, wins,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -50,6 +54,10 @@ enum Tick {
     Trial,
     /// Something of the look is different; the transition may need another turn.
     Settle,
+    /// Everything gets another size, once the slider for it rests.
+    Size,
+    Towns,
+    Teams,
 }
 enum Grab {
     None,
@@ -107,7 +115,11 @@ struct App {
     timers: Vec<(Tick, Instant)>,
     /// How often colours were changed from here.
     changes: u32,
+    /// How often our own settings were.
+    seq: u32,
     /// What is being measured: what plays, what listens, and whether the microphone is open for it.
+    /// Minimized, as of the last time what to measure was settled.
+    away: bool,
     meters: Option<(String, String, bool)>,
     /// Show the chosen row when it has been painted.
     see: bool,
@@ -210,7 +222,10 @@ fn start(r: Room) -> Result<()> {
         win::visible(h, false);
         // Whoever closes the window has not said yes.
         screens::undo();
-        if let Some(a) = APP.take() {
+        if let Some(mut a) = APP.take() {
+            // What was typed last counts too.
+            a.set_field(None);
+            a.settle_size();
             a.keep();
         }
         win::destroy(h);
@@ -241,7 +256,7 @@ fn facts() -> Facts {
         },
         knobs: Knob::ALL.into_iter().filter(|k| k.is_on()).collect(),
         night: knobs::night(),
-        rights: Right::ALL.map(|r| (r, knobs::consent(r))).into(),
+        rights: Right::ALL.into_iter().filter(|r| r.there()).map(|r| (r, knobs::consent(r))).collect(),
         sense: (knobs::sense_every(), knobs::sense_bin()),
         clock: clock::clock(),
         proxy: knobs::proxy(),
@@ -250,6 +265,10 @@ fn facts() -> Facts {
         keyboard: win_prefs::keyboard(),
         pointer: win_prefs::pointer(),
         contrast: win_prefs::contrast(),
+        dials: Dial::ALL.into_iter().filter_map(|d| Some((d, d.now()?))).collect(),
+        cards: dials::cards(),
+        region: region::region(),
+        saver: region::saver(),
     }
 }
 
@@ -335,7 +354,9 @@ impl App {
             grab: Grab::None,
             timers: vec![],
             changes: 0,
+            seq: 0,
             meters: None,
+            away: false,
             see: false,
             dirty: true,
             quit: false,
@@ -358,6 +379,11 @@ impl App {
         jobs::apps(&a.link, false);
         if prefs {
             jobs::wallpapers(&a.link);
+            a.st.displays = Display::list(&util::monitors(), &util::monitor_names());
+            a.st.adapters = smooth_platform::stats::adapters();
+            a.st.fonts = a.gfx.shared.families();
+            a.look_at_us();
+            a.call();
             a.look_again();
             a.st.battery = power::battery();
         } else {
@@ -636,7 +662,7 @@ impl App {
                 st.stats = s;
                 st.battery = power::battery();
             }
-            _ => {}
+            m => self.found(m),
         }
     }
     fn news(&mut self, n: News) {
@@ -692,6 +718,10 @@ impl App {
                 }
             }
             News::Zones(v) => st.desk.zones = v,
+            News::Talkers(v) => st.desk.talkers = v,
+            News::Savers(v) => st.desk.savers = v,
+            News::Places(countries, formats) => (st.desk.countries, st.desk.formats) = (countries, formats),
+            News::Cameras(v) => st.desk.cameras = v,
             News::Printers(v) => st.desk.printers = v,
             News::Mics(m) => {
                 if !matches!(self.grab, Grab::Slide(Slide::Mic, ..)) {
@@ -929,7 +959,7 @@ impl App {
             },
             Tick::Look => {
                 self.look_again();
-                if self.room == Room::Prefs(Topic::Themes) {
+                if matches!(self.room, Room::Prefs(Topic::Themes | Topic::Colors | Topic::Personal | Topic::Access)) {
                     self.look_at_colours();
                 }
             }
@@ -946,11 +976,15 @@ impl App {
                 }
             }
             Tick::Settle => {}
+            Tick::Size => self.settle_size(),
+            Tick::Towns => self.seek_towns(),
+            Tick::Teams => self.seek_teams(),
         }
     }
     /// Only what somebody looks at is kept fresh.
     fn demand(&mut self) {
         let hidden = unsafe { IsIconic(util::hwnd(self.win)).as_bool() };
+        self.away = hidden;
         if let Some(m) = &self.meter {
             let _ = m.send(TaskAsk::Rest(hidden));
         }
@@ -967,6 +1001,7 @@ impl App {
         self.measure();
         let Some(to) = &self.to else { return };
         let _ = to.audio.send(audio::Cmd::Watch(t == Topic::Sound && !hidden));
+        let _ = to.net.send(net::Cmd::Watch(net::Watch { vpn: t == Topic::Internet && !hidden, ..Default::default() }));
         if t != Topic::Bluetooth && self.st.desk.seeking {
             self.st.desk.seeking = false;
             pair::stop();
@@ -981,6 +1016,9 @@ impl App {
                 self.ask(|| News::Chimes(Box::new(chimes::chimes())));
                 self.after(Tick::Gear, 2000);
             }
+            Topic::Graphics => {
+                self.ask(|| News::Names(dials::cards().into_iter().filter(|c| c.0.contains('\\')).map(|c| (c.0.clone(), wins::describe(&c.0))).collect()));
+            }
             Topic::Internet => {
                 let _ = to.net.send(net::Cmd::Scan);
                 self.ask(|| News::Hotspot(net::hotspot()));
@@ -992,7 +1030,11 @@ impl App {
                 self.after(Tick::Rescan, 10_000);
             }
             Topic::Display => self.look_at_screens(),
-            Topic::Themes => self.look_at_colours(),
+            Topic::Themes | Topic::Colors | Topic::Personal | Topic::Access => self.look_at_colours(),
+            Topic::Lock if self.st.desk.savers.is_empty() => self.ask(|| News::Savers(region::savers())),
+            Topic::Region if self.st.desk.countries.is_empty() => self.ask(|| News::Places(region::countries(), region::formats())),
+            Topic::Alerts => self.ask(|| News::Talkers(smooth_platform::notify::talkers())),
+            Topic::Cameras => self.ask(|| News::Cameras(cameras::cameras())),
             Topic::Updates if self.st.desk.updates.is_none() => self.look_for_updates(false),
             Topic::Storage => {
                 let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, ..Default::default() }));
@@ -1002,7 +1044,12 @@ impl App {
                 }
             }
             Topic::Time if self.st.desk.zones.is_empty() => self.ask(|| News::Zones(clock::zones())),
-            Topic::System => {
+            // The disks and graphics cards are named there.
+            Topic::Islands => {
+                let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, gpu: true, ..Default::default() }));
+                self.after(Tick::Stats, 10_000);
+            }
+            Topic::Power | Topic::About => {
                 let _ = to.stats.send(Some(smooth_platform::stats::Ask { disks: true, ..Default::default() }));
                 self.after(Tick::Stats, 3000);
             }
@@ -1015,8 +1062,12 @@ impl App {
                 let h = util::hwnd(self.win);
                 let (_, _, w, hh) = frame::client(self.win);
                 let (zoomed, hidden) = unsafe { (IsZoomed(h).as_bool(), IsIconic(h).as_bool()) };
+                // This comes with every step while the window is pulled about, and nothing else is to be seen then.
+                if hidden != self.away {
+                    self.demand();
+                }
                 if hidden || w == 0 {
-                    return self.demand();
+                    return;
                 }
                 if (w, hh) != self.size || zoomed != self.st.desk.zoomed {
                     (self.size, self.st.desk.zoomed) = ((w, hh), zoomed);
@@ -1025,11 +1076,12 @@ impl App {
                     }
                     self.dirty = true;
                 }
-                self.demand();
             }
             More::Scale => self.restyle(),
             More::Close => self.quit = true,
             More::Maximize => self.act(Act::Desk(Do::Maximize)),
+            More::Step(false) => self.up(),
+            More::Heard(b) => self.hear(&b),
             More::Show(n) => {
                 unsafe {
                     let h = util::hwnd(self.win);
@@ -1087,17 +1139,16 @@ impl App {
                     return;
                 }
                 let at = changed_at();
-                if at != self.cfg_at {
+                // The shell knows better than what it has written down so far.
+                let told = self.to.is_some() && self.call();
+                if at != self.cfg_at && !told {
                     self.cfg_at = at;
                     let cfg = Config::load(&config_file());
-                    let look = (&cfg.look, cfg.general.size) != (&self.st.cfg.look, self.st.cfg.general.size);
-                    self.st.cfg = cfg;
-                    self.dirty = true;
-                    if look {
-                        self.restyle();
-                    }
+                    let was = std::mem::replace(&mut self.st.cfg, cfg);
+                    self.follow_cfg(&was);
                 }
                 if self.to.is_some() {
+                    self.look_at_us();
                     self.look_again();
                 }
             }
@@ -1114,6 +1165,10 @@ impl App {
             }
             Ev::Display => {
                 self.new_look();
+                if self.to.is_some() {
+                    self.st.displays = Display::list(&util::monitors(), &util::monitor_names());
+                    self.dirty = true;
+                }
                 if self.room == Room::Prefs(Topic::Display) {
                     self.look_at_screens();
                 }
@@ -1139,6 +1194,8 @@ impl App {
             (Ask::Value(v), Act::Slide(s)) => self.slide_to(&s, v.clamp(0.0, 1.0)),
             (Ask::Text(t), Act::Field(f)) => {
                 self.st.drafts.insert(f, TextBox::new(&t));
+                self.set_field(Some(f));
+                self.wrote();
                 self.dirty = true;
             }
             _ => {}
@@ -1481,6 +1538,9 @@ impl App {
     }
     fn slide_to(&mut self, s: &Slide, v: f32) {
         self.dirty = true;
+        if self.slide_ours(s, v) {
+            return;
+        }
         if *s == Slide::Mouse {
             let speed = 1 + (v * (win_prefs::SPEEDS - 1) as f32).round() as u32;
             if speed != self.st.desk.facts.mouse.speed {
@@ -1504,6 +1564,13 @@ impl App {
                 if let Some((_, n)) = &mut self.st.desk.facts.night {
                     n.warmth = v;
                     self.after(Tick::Warmth, 250);
+                }
+                return;
+            }
+            Slide::Double => {
+                let ms = *dials::DOUBLE.end() - (v * (dials::DOUBLE.end() - dials::DOUBLE.start()) as f32 / 10.0).round() as u32 * 10;
+                if self.st.desk.facts.dials.insert(Dial::Double, ms) != Some(ms) {
+                    self.change(move || Dial::Double.set(ms));
                 }
                 return;
             }
@@ -1589,6 +1656,9 @@ impl App {
             self.st.wifi_ask = None;
             self.st.drafts.remove(&Field::WifiPassword);
         }
+        if let Some(f) = self.st.field {
+            self.commit(f);
+        }
         // An empty search is in nobody's interest.
         if self.st.field == Some(Field::Desk) && self.st.draft(Field::Desk).is_empty() {
             self.st.desk.find = false;
@@ -1599,12 +1669,32 @@ impl App {
         }
         self.dirty = true;
     }
+    /// Where one looks for something: among the settings that is always there.
+    fn search(&self) -> Field {
+        if self.room == Room::Tasks {
+            Field::Desk
+        } else {
+            Field::Find
+        }
+    }
     fn find(&mut self, on: bool) {
-        self.st.desk.find = on;
-        self.st.drafts.insert(Field::Desk, TextBox::default());
+        let f = self.search();
+        self.st.desk.find = on && f == Field::Desk;
+        self.st.drafts.insert(f, TextBox::default());
         self.show_focus(None);
-        self.set_field(on.then_some(Field::Desk));
+        self.set_field(on.then_some(f));
         self.dirty = true;
+    }
+    /// Back to the page that led here.
+    fn up(&mut self) {
+        let Room::Prefs(t) = self.room else { return };
+        if !self.st.draft(Field::Find).is_empty() {
+            self.find(false);
+        } else if self.st.desk.device.is_some() {
+            self.act(Act::Desk(Do::Device(None)));
+        } else if let Some(t) = t.under() {
+            self.act(Act::Desk(Do::Go(t)));
+        }
     }
     fn caret_to(&mut self, f: Field, x: f32, select: bool) {
         let Some((left, size)) = self.surface.as_ref().and_then(|s| s.page.edit(f)).map(|(r, q)| (r.x, q)) else { return };
@@ -1627,7 +1717,7 @@ impl App {
         }
         let Some(f) = self.st.field else { return };
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
-        self.dirty = true;
+        self.edited();
     }
     fn edit_key(&mut self, f: Field, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         let win = self.win;
@@ -1657,8 +1747,16 @@ impl App {
             }
             _ => return false,
         }
-        self.dirty = true;
+        self.edited();
         true
+    }
+    fn edited(&mut self) {
+        self.dirty = true;
+        self.wrote();
+        // Other things are found now, and the best of them is on top.
+        if self.st.field == Some(Field::Find) {
+            self.with(|cx, s| s.page.scroll_by(cx, &s.what.clone(), -1e6));
+        }
     }
     fn key(&mut self, k: VIRTUAL_KEY) {
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
@@ -1685,14 +1783,23 @@ impl App {
                 if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note)) {
                     return self.set_field(None);
                 }
-                if self.st.desk.find {
+                if self.st.desk.find || self.st.field == Some(Field::Find) || !self.st.draft(Field::Find).is_empty() {
                     return self.find(false);
+                }
+                if let Some(f) = self.st.field {
+                    if f == Field::Desk {
+                        self.st.drafts.remove(&f);
+                    }
+                    return self.set_field(None);
                 }
                 (self.st.desk.on, self.st.desk.sure) = (None, None);
                 self.show_focus(None);
                 self.dirty = true;
                 return;
             }
+            VK_BACK if self.st.field.is_none() && self.room != Room::Tasks => return self.up(),
+            VK_LEFT if win::held(VK_MENU) => return self.up(),
+            VK_RETURN if self.focus.is_none() && self.st.field.is_some_and(|f| self.enter(f)) => return,
             VK_RETURN if matches!(self.st.field, Some(Field::WifiPassword | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note)) => return self.submit(),
             VK_RETURN | VK_SPACE if self.focus.is_some() => {
                 let act = self.focus.and_then(|p| self.surface.as_ref()?.page.spot(p)).map(|s| s.act.clone());
@@ -1785,10 +1892,14 @@ impl App {
             self.show_focus(None);
             return self.set_field(Some(f));
         }
-        if self.st.field == Some(Field::Desk) && !self.st.draft(Field::Desk).is_empty() {
-            self.st.field = None;
-            self.dirty = true;
-        } else if self.st.field == Some(Field::Desk) {
+        if let Some(f @ (Field::Desk | Field::Find)) = self.st.field {
+            if self.st.draft(f).is_empty() {
+                self.set_field(None);
+            } else {
+                self.st.field = None;
+                self.dirty = true;
+            }
+        } else if self.st.field.is_some_and(ours::kept) {
             self.set_field(None);
         }
         self.show_focus(Some(p));
@@ -1857,6 +1968,7 @@ impl App {
     }
     fn act(&mut self, act: Act) {
         self.dirty = true;
+        let Some(act) = self.ours(act) else { return };
         match act {
             Act::Desk(d) => self.do_it(d),
             Act::Close => {
@@ -1864,7 +1976,11 @@ impl App {
                 gear::stop_watching();
             }
             Act::Field(f) => self.set_field(Some(f)),
-            Act::Submit(_) => self.submit(),
+            Act::Submit(f) => {
+                if !self.enter(f) {
+                    self.submit()
+                }
+            }
             // What is asked for here is always the window of Windows.
             Act::Url(u) => {
                 util::thread("open", move || {
@@ -1903,6 +2019,9 @@ impl App {
             }
             Act::Disconnect => {
                 let _ = to.net.send(net::Cmd::Disconnect);
+            }
+            Act::Vpn(name, on) => {
+                let _ = to.net.send(net::Cmd::Vpn(name, on));
             }
             Act::Output(id) => {
                 st.sound.device.clone_from(&id);
@@ -2048,13 +2167,18 @@ impl App {
             }
 
             Do::Go(t) => {
-                if self.st.desk.find {
-                    self.find(false);
-                }
-                self.set_field(None);
+                self.find(false);
+                self.st.drafts.remove(&Field::Desk);
                 self.st.desk.sure = None;
                 self.room = Room::Prefs(t);
+                self.look_at_us();
                 self.demand();
+                self.call();
+            }
+            Do::Reset(p) => {
+                if self.sure(reset_key(p)) {
+                    self.set(|c| *c = c.reset(&crate::views::settings::reset(p).1));
+                }
             }
             Do::Part(p, v) => self.part(p, v),
             Do::Paper(p) => {
@@ -2141,6 +2265,13 @@ impl App {
                 }
                 self.change(move || k.set(on));
             }
+            Do::Lets(id, what, on) => {
+                let at = smooth_platform::notify::Leave::ALL.iter().position(|l| *l == what);
+                if let (Some(t), Some(at)) = (self.st.desk.talkers.iter_mut().find(|t| t.aumid == id), at) {
+                    t.leave[at] = on;
+                }
+                self.change(move || what.set(&id, on));
+            }
             Do::Night(on) => {
                 if let Some(n) = &mut f.night {
                     n.0 = on;
@@ -2199,6 +2330,8 @@ impl App {
                     Task::InstallUpdates => self.st.desk.busy = Some(Busy::Install),
                     Task::AutoTime(on) => f.clock.auto = on,
                     Task::AutoZone(on) => f.clock.auto_zone = on,
+                    Task::Dial(d, v) => drop(f.dials.insert(d, v)),
+                    Task::Camera(ref id, on) => self.st.desk.cameras.iter_mut().filter(|c| c.id == *id).for_each(|c| c.on = on),
                     _ => {}
                 }
                 self.as_admin(t);
@@ -2385,6 +2518,91 @@ impl App {
                     }
                 });
             }
+            Do::Dial(d, v) => {
+                f.dials.insert(d, v);
+                self.change(move || d.set(v));
+            }
+            Do::Card(app, v) => {
+                match v {
+                    Some(v) => f.cards.iter_mut().filter(|c| c.0 == app).for_each(|c| c.1 = v),
+                    None => f.cards.retain(|c| c.0 != app),
+                }
+                self.change(move || dials::set_card(&app, v));
+            }
+            Do::AddCard => {
+                let link = self.link.clone();
+                util::thread("card", move || {
+                    let Some(app) = crate::pick::program() else { return };
+                    // One that is there already keeps what it has.
+                    if dials::cards().iter().all(|c| !c.0.eq_ignore_ascii_case(&app)) && !dials::set_card(&app, Some(0)) {
+                        return link.send(Msg::Desk(News::Refused));
+                    }
+                    link.send(Msg::Desk(News::Names(vec![(app.clone(), wins::describe(&app))])));
+                    link.send(Msg::Desk(News::Facts(Box::new(facts()))));
+                });
+            }
+            Do::Contrasts(which) => {
+                f.contrast = which.is_some();
+                for (n, t) in self.st.desk.colours.contrasts.iter_mut().enumerate() {
+                    t.on = which == Some(n);
+                }
+                match which.and_then(|n| self.st.desk.colours.contrasts.get(n)).cloned() {
+                    Some(t) => self.recolour(move || themes::choose(t.n, t.name)),
+                    None => self.recolour(|| win_prefs::set_contrast(false)),
+                }
+            }
+            Do::Saver(p) => {
+                f.saver.clone_from(&p);
+                self.change(move || region::set_saver(p.as_deref()));
+            }
+            Do::ShowSaver(p) => {
+                util::thread("saver", move || {
+                    util::run(&if p.contains('\\') { p } else { system32(&p) }, "/s", false);
+                });
+            }
+            Do::Local(x) => {
+                use region as r;
+                let now = &mut f.region;
+                match x.clone() {
+                    // The next time somebody signs in.
+                    Local::Display(_) => {}
+                    Local::Prefer(t) => now.languages.sort_by_key(|l| l.0 != t),
+                    Local::Forget(t) => now.languages.retain(|l| l.0 != t),
+                    Local::Country(c) => now.country = c,
+                    Local::Format(t) => now.format = t,
+                    Local::FirstDay(d) => now.first_day = d,
+                    Local::Date(p) => now.date = p,
+                    Local::Time(p) => now.time = p,
+                }
+                self.change(move || match &x {
+                    Local::Display(t) => r::set_display(t),
+                    Local::Prefer(t) => r::prefer(t),
+                    Local::Forget(t) => r::forget(t),
+                    Local::Country(c) => r::set_country(c),
+                    Local::Format(t) => r::set_format(t),
+                    Local::FirstDay(d) => r::set_first_day(*d),
+                    Local::Date(p) => r::set_date(p),
+                    Local::Time(p) => r::set_time(p),
+                });
+                // One of them changes what the others can be.
+                self.look_again();
+            }
+            Do::Renew => {
+                util::thread("open", || {
+                    // Newer versions of Windows only do it from their own page.
+                    let exe = system32("systemreset.exe");
+                    if std::path::Path::new(&exe).exists() {
+                        util::run(&exe, "-factoryreset", false);
+                    } else {
+                        util::open("ms-settings:recovery");
+                    }
+                });
+            }
+            Do::Repair => {
+                if self.sure("repair".into()) {
+                    util::session::restart(true);
+                }
+            }
             Do::Write(field) => {
                 let d = &self.st.desk;
                 let now = match field {
@@ -2420,6 +2638,7 @@ impl App {
             Task::InstallUpdates | Task::PauseUpdates(_) => self.look_for_updates(false),
             Task::Rename(_) if ok => self.say(tr("The new name takes effect after a restart")),
             Task::SetClock if ok => self.say(tr("The clock is synced")),
+            Task::Camera(..) => self.ask(|| News::Cameras(cameras::cameras())),
             _ => {}
         }
         self.look_again();
@@ -2472,15 +2691,7 @@ impl App {
     }
     /// The shell changes itself. If it does not run, it finds the new settings when it starts.
     fn part(&mut self, p: Part, v: u8) {
-        p.apply(&mut self.st.cfg, v);
-        if !win::part(p.number(), v) {
-            let mut cfg = Config::load(&config_file());
-            p.apply(&mut cfg, v);
-            if cfg.save(&config_file()).is_err() {
-                self.say(tr("That did not work"));
-            }
-            self.cfg_at = changed_at();
-        }
+        self.set(|c| p.apply(c, v));
         if p == Part::Theme {
             let dark = match v {
                 2 => crate::app::night(&self.st.cfg),

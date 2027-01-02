@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Click, Face};
+use smooth_core::toast::{asks, click_named, face, lines, more, session, source, tag_words, Click, Face, More, Press};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::UI::Notifications::INotificationActivationCallback;
+use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -33,6 +33,8 @@ pub struct Note {
     pub tray: Option<crate::tray::Icon>,
     /// It waits for an answer, which only the banner of Windows can take.
     pub asks: bool,
+    /// Buttons and pictures.
+    pub more: More,
 }
 impl Note {
     /// The program, and the website if there is one.
@@ -108,6 +110,13 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         let values: Vec<(String, String)> = values.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).map(|[k, v]| (k, v)).collect();
         let mut lines = lines(&xml, &values);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
+        let old = known.iter().find(|n| n.id == id && n.aumid == sender);
+        let mut more = more(&xml, &values);
+        // Without anybody to tell, a button would do nothing. Finding that out takes a while.
+        if more.buttons.iter().any(|b| matches!(b.press, Press::Tell(_))) {
+            let heard = old.map_or_else(|| crate::apps::listener(&sender).is_some(), |n| n.more.buttons.iter().any(|b| matches!(b.press, Press::Tell(_))));
+            more.buttons.retain(|b| heard || !matches!(b.press, Press::Tell(_)));
+        }
         out.push(Note {
             id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
@@ -119,6 +128,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             face: face(&xml),
             source: source(&xml, &values),
             asks: asks(&xml),
+            more,
             tray: None,
         });
     }
@@ -150,6 +160,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         source: None,
         // There is no telling, so Windows had better show it.
         asks: true,
+        more: More::default(),
         tray: None,
     })
 }
@@ -163,19 +174,98 @@ pub fn clicked(aumid: &str, click: &Click) -> bool {
         Click::Named(tag) if by_name(&class) => tag_words(tag).unwrap_or_default(),
         _ => return false,
     };
-    !words.is_empty() && tell(&class, aumid, &words).is_ok()
+    !words.is_empty() && tell(&class, aumid, &words, &[]).is_ok()
+}
+/// Tell a program which button was pressed, and what was in the fields.
+pub fn pressed(aumid: &str, words: &str, inputs: &[(String, String)]) -> bool {
+    crate::apps::listener(aumid).is_some_and(|class| tell(&class, aumid, words, inputs).is_ok())
 }
 /// Whether this class goes by the names of notifications. Electron writes this about each that it registers.
 fn by_name(class: &GUID) -> bool {
     crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{{{class:?}}}"), "").is_some_and(|name| name == "Electron Notification Activator")
 }
-fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
+fn tell(class: &GUID, aumid: &str, words: &str, inputs: &[(String, String)]) -> Result<()> {
     unsafe {
         let who: INotificationActivationCallback = CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER)?;
         // It may come to the front.
         let _ = CoAllowSetForegroundWindow(&who, None);
-        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
+        let kept: Vec<_> = inputs.iter().map(|(k, v)| (HSTRING::from(k), HSTRING::from(v))).collect();
+        let data: Vec<_> = kept.iter().map(|(k, v)| NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(k.as_ptr()), Value: PCWSTR(v.as_ptr()) }).collect();
+        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &data)
     }
+}
+
+const SENDERS: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+/// What Windows lets one app do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    /// Any of it at all.
+    All,
+    Banner,
+    Listed,
+    /// What it says is also there to read while the computer is locked.
+    Locked,
+    Sound,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Talker {
+    pub aumid: String,
+    pub name: String,
+    pub leave: [bool; 5],
+}
+impl Leave {
+    pub const ALL: [Leave; 5] = [Leave::All, Leave::Banner, Leave::Listed, Leave::Locked, Leave::Sound];
+    fn name(self) -> &'static str {
+        match self {
+            Leave::All => "Enabled",
+            Leave::Banner => "ShowBanner",
+            Leave::Listed => "ShowInActionCenter",
+            Leave::Locked => "AllowContentAboveLock",
+            Leave::Sound => "SoundFile",
+        }
+    }
+    fn given(self, path: &str) -> bool {
+        match self {
+            // The name of a file. An empty one is silence.
+            Leave::Sound => crate::util::reg_text(HKEY_CURRENT_USER, path, self.name()).is_none_or(|f| !f.is_empty()),
+            _ => crate::util::reg_u32(HKEY_CURRENT_USER, path, self.name()) != Some(0),
+        }
+    }
+    /// Whether Windows lets that app do this.
+    pub fn allows(self, aumid: &str) -> bool {
+        aumid.is_empty() || self.given(&format!(r"{SENDERS}\{aumid}"))
+    }
+    pub fn set(self, aumid: &str, on: bool) -> bool {
+        use crate::util::*;
+        if aumid.is_empty() || aumid.contains('\\') && !reg_keys(HKEY_CURRENT_USER, SENDERS).iter().any(|k| k == aumid) {
+            return false;
+        }
+        let path = format!(r"{SENDERS}\{aumid}");
+        if on {
+            // Without a word about it everything is allowed.
+            reg_delete(HKEY_CURRENT_USER, &path, self.name());
+            return self.given(&path);
+        }
+        match self {
+            Leave::Sound => reg_set_text(HKEY_CURRENT_USER, &path, self.name(), "").is_ok(),
+            _ => reg_set_u32(HKEY_CURRENT_USER, &path, self.name(), 0).is_ok(),
+        }
+    }
+}
+/// Everybody who ever sent one, the last one first. Slow: asks for every name.
+pub fn talkers() -> Vec<Talker> {
+    let mut all: Vec<(u64, Talker)> = crate::util::reg_keys(HKEY_CURRENT_USER, SENDERS)
+        .into_iter()
+        .filter_map(|aumid| {
+            let path = format!(r"{SENDERS}\{aumid}");
+            let at = crate::util::reg_bytes(HKEY_CURRENT_USER, &path, "LastNotificationAddedTime")?;
+            let at = u64::from_le_bytes(at.get(..8)?.try_into().ok()?);
+            let name = crate::apps::sender_name(&aumid);
+            (!name.is_empty()).then(|| (at, Talker { leave: Leave::ALL.map(|l| l.given(&path)), name, aumid }))
+        })
+        .collect();
+    all.sort_by_key(|t| std::cmp::Reverse(t.0));
+    all.into_iter().map(|t| t.1).collect()
 }
 
 /// Removing or clearing a notification through the listener does not always take: Windows keeps handing
@@ -324,10 +414,10 @@ mod tests {
         let (tx, rx) = channel();
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            assert!(tell(&class, "Some.App", "a").is_err(), "nobody listens yet");
+            assert!(tell(&class, "Some.App", "a", &[]).is_err(), "nobody listens yet");
             let door: IClassFactory = Door(Ear(tx).into()).into();
             let open = CoRegisterClassObject(&class, &door, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE).unwrap();
-            tell(&class, "Some.App", "action=open&chat=7").unwrap();
+            tell(&class, "Some.App", "action=open&chat=7", &[]).unwrap();
             CoRevokeClassObject(open).unwrap();
         }
         assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=open&chat=7".to_string()));
@@ -346,7 +436,20 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let known = Note {
+            id: 9,
+            app: "Some app".into(),
+            aumid: "Some.App".into(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            more: More::default(),
+        };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });

@@ -8,7 +8,7 @@ people who make it.
 ## What stays on your PC
 
 Your settings, to-do list, events, what you copied, screen time and similar things are kept in `%LOCALAPPDATA%\Clearpane`. You can open that folder
-under *Settings → Privacy*, and delete anything in it. *Remember what I copy* can be switched off there too.
+under *Settings → Privacy & security*, and delete anything in it. *Remember what I copy* can be switched off under *System → Clipboard*.
 
 ## Discord
 
@@ -25,7 +25,7 @@ anything on. The only thing it keeps is the key Discord gives it, encrypted by W
 
 *Stream* looks for the button that shares your screen in the Discord window and presses it. What is shared is up to you and Discord.
 
-*Settings → Discord → Disconnect* deletes the key and tells Discord to end it. You can also remove Clearpane in Discord under *User Settings →
+*Settings → Smooth Clearpane → Discord → Disconnect* deletes the key and tells Discord to end it. You can also remove Clearpane in Discord under *User Settings →
 Authorized Apps*.
 
 If you show your voice channel without connecting, or Discord does not allow the connection, Clearpane reads its name and the people in it from the

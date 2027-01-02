@@ -27,14 +27,17 @@ use smooth_core::store::Manager;
 use smooth_core::{rect, Rect};
 use smooth_platform::admin::Task;
 use smooth_platform::audio::Mics;
+use smooth_platform::cameras::Camera;
 use smooth_platform::chimes::Chimes;
 use smooth_platform::clock::Clock;
+use smooth_platform::dials::Dial;
 use smooth_platform::gear::{Detail, Fix, Gear, Route};
 use smooth_platform::knobs::{Consent, Knob, Right};
 use smooth_platform::machine::Machine;
 use smooth_platform::pair::Heard;
 use smooth_platform::printers::Printer;
 use smooth_platform::program::{About, Change, Who};
+use smooth_platform::region::Region;
 use smooth_platform::services::{Service, Turn};
 use smooth_platform::sessions::Session as Seat;
 use smooth_platform::space::Space;
@@ -58,57 +61,217 @@ pub enum Room {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Topic {
-    Look,
-    Themes,
-    Display,
+    // The list at the side, in the order of Windows.
     System,
-    Updates,
-    Storage,
     Bluetooth,
     Internet,
-    Sound,
+    Personal,
     Apps,
     Account,
-    Privacy,
     Time,
     Gaming,
     Access,
+    Privacy,
+    Updates,
+    /// What only we have.
+    Own,
+    // Under the system.
+    Display,
+    Sound,
+    Alerts,
+    Power,
+    Storage,
+    Tasking,
+    Clips,
+    Recover,
+    About,
+    // Under one of the others.
+    Graphics,
+    Mouse,
+    Cameras,
+    Region,
+    Options,
+    // Under personalization.
+    Paper,
+    Colors,
+    Themes,
+    Lock,
+    Start,
+    Bar,
+    Islands,
+    Icons,
+    Fonts,
+    Glass,
+    Motion,
+    Home,
+    Quick,
+    // Under our own.
+    General,
+    Keys,
+    Feeds,
+    Sports,
+    Discord,
+    Ai,
+    Version,
 }
 impl Topic {
-    pub const ALL: [Topic; 15] = [
-        Topic::Look,
-        Topic::Themes,
-        Topic::Display,
+    pub const ALL: [Topic; 46] = [
         Topic::System,
-        Topic::Updates,
-        Topic::Storage,
         Topic::Bluetooth,
         Topic::Internet,
-        Topic::Sound,
+        Topic::Personal,
         Topic::Apps,
         Topic::Account,
-        Topic::Privacy,
         Topic::Time,
         Topic::Gaming,
         Topic::Access,
+        Topic::Privacy,
+        Topic::Updates,
+        Topic::Own,
+        Topic::Display,
+        Topic::Sound,
+        Topic::Alerts,
+        Topic::Power,
+        Topic::Storage,
+        Topic::Tasking,
+        Topic::Clips,
+        Topic::Recover,
+        Topic::About,
+        Topic::Graphics,
+        Topic::Mouse,
+        Topic::Cameras,
+        Topic::Region,
+        Topic::Options,
+        Topic::Paper,
+        Topic::Colors,
+        Topic::Themes,
+        Topic::Lock,
+        Topic::Start,
+        Topic::Bar,
+        Topic::Islands,
+        Topic::Icons,
+        Topic::Fonts,
+        Topic::Glass,
+        Topic::Motion,
+        Topic::Home,
+        Topic::Quick,
+        Topic::General,
+        Topic::Keys,
+        Topic::Feeds,
+        Topic::Sports,
+        Topic::Discord,
+        Topic::Ai,
+        Topic::Version,
     ];
+    /// Those in the list at the side.
+    pub fn main() -> &'static [Topic] {
+        &Topic::ALL[..12]
+    }
+    /// The pages one gets to from here.
+    pub fn parts(self) -> &'static [Topic] {
+        match self {
+            Topic::System => &[Topic::Display, Topic::Sound, Topic::Alerts, Topic::Power, Topic::Storage, Topic::Tasking, Topic::Clips, Topic::Recover, Topic::About],
+            Topic::Bluetooth => &[Topic::Mouse, Topic::Cameras],
+            Topic::Time => &[Topic::Region],
+            Topic::Display => &[Topic::Graphics],
+            Topic::Updates => &[Topic::Options],
+            // The three about the taskbar lead to each other.
+            Topic::Personal => &[Topic::Paper, Topic::Colors, Topic::Themes, Topic::Lock, Topic::Start, Topic::Bar, Topic::Fonts, Topic::Glass, Topic::Motion, Topic::Home, Topic::Quick],
+            Topic::Own => &[Topic::General, Topic::Keys, Topic::Feeds, Topic::Sports, Topic::Discord, Topic::Ai, Topic::Version],
+            _ => &[],
+        }
+    }
+    /// Where a page is found, unless it is in the list at the side.
+    pub fn under(self) -> Option<Topic> {
+        match self {
+            Topic::Islands | Topic::Icons => Some(Topic::Personal),
+            t => Topic::ALL.into_iter().find(|g| g.parts().contains(&t)),
+        }
+    }
+    /// The one in the list at the side that leads there.
+    pub fn head(self) -> Topic {
+        self.under().map_or(self, Topic::head)
+    }
+    /// What Clearpane itself has to set there.
+    pub fn ours(self) -> Option<Page> {
+        Some(match self {
+            Topic::Alerts => Page::Alerts,
+            Topic::Tasking => Page::Switcher,
+            Topic::Clips => Page::Clips,
+            Topic::Time => Page::Time,
+            Topic::Gaming => Page::Games,
+            Topic::Privacy => Page::Privacy,
+            Topic::Start => Page::Search,
+            Topic::Bar => Page::Bar,
+            Topic::Islands => Page::Islands,
+            Topic::Icons => Page::Apps,
+            Topic::Fonts => Page::Fonts,
+            Topic::Glass => Page::Look,
+            Topic::Colors => Page::Colours,
+            Topic::Motion => Page::Motion,
+            Topic::Home => Page::Home,
+            Topic::Quick => Page::Quick,
+            Topic::General => Page::General,
+            Topic::Keys => Page::Keys,
+            Topic::Feeds => Page::Feeds,
+            Topic::Sports => Page::Sports,
+            Topic::Discord => Page::Discord,
+            Topic::Ai => Page::Ai,
+            Topic::Version => Page::About,
+            _ => return None,
+        })
+    }
+    pub fn of(p: Page) -> Topic {
+        Topic::ALL.into_iter().find(|t| t.ours() == Some(p)).unwrap_or(Topic::Own)
+    }
     pub fn word(self) -> &'static str {
         match self {
-            Topic::Look => "look",
-            Topic::Themes => "themes",
-            Topic::Display => "display",
             Topic::System => "system",
-            Topic::Updates => "updates",
-            Topic::Storage => "storage",
-            Topic::Privacy => "privacy",
-            Topic::Time => "time",
-            Topic::Gaming => "gaming",
             Topic::Bluetooth => "bluetooth",
             Topic::Internet => "internet",
-            Topic::Sound => "sound",
+            Topic::Personal => "personalization",
             Topic::Apps => "apps",
             Topic::Account => "account",
+            Topic::Time => "time",
+            Topic::Gaming => "gaming",
             Topic::Access => "accessibility",
+            Topic::Privacy => "privacy",
+            Topic::Updates => "updates",
+            Topic::Own => "clearpane",
+            Topic::Display => "display",
+            Topic::Sound => "sound",
+            Topic::Alerts => "notifications",
+            Topic::Power => "power",
+            Topic::Storage => "storage",
+            Topic::Tasking => "multitasking",
+            Topic::Clips => "clipboard",
+            Topic::Recover => "recovery",
+            Topic::Graphics => "graphics",
+            Topic::Mouse => "mouse",
+            Topic::Cameras => "cameras",
+            Topic::Region => "region",
+            Topic::Options => "update-options",
+            Topic::About => "about",
+            Topic::Paper => "background",
+            Topic::Colors => "colors",
+            Topic::Themes => "themes",
+            Topic::Lock => "lockscreen",
+            Topic::Start => "start",
+            Topic::Bar => "taskbar",
+            Topic::Islands => "islands",
+            Topic::Icons => "icons",
+            Topic::Fonts => "fonts",
+            Topic::Glass => "glass",
+            Topic::Motion => "animations",
+            Topic::Home => "home",
+            Topic::Quick => "quick",
+            Topic::General => "general",
+            Topic::Keys => "shortcuts",
+            Topic::Feeds => "weather",
+            Topic::Sports => "sports",
+            Topic::Discord => "discord",
+            Topic::Ai => "limits",
+            Topic::Version => "version",
         }
     }
     pub fn from_word(s: &str) -> Option<Topic> {
@@ -116,57 +279,37 @@ impl Topic {
     }
 }
 
-/// Parts of the shell that can be switched from here.
+/// What follows from a choice about Windows for our own look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    Taskbar,
-    Files,
-    Tasks,
-    Prefs,
-    TitleBars,
-    Notifications,
     /// 0 light, 1 dark, 2 with the sun.
     Theme,
-    Menu,
     /// 0 from the wallpaper, 1 the one of Windows.
     Accent,
-    Popups,
 }
 impl Part {
-    pub const ALL: [Part; 10] = [Part::Taskbar, Part::Files, Part::Tasks, Part::Prefs, Part::TitleBars, Part::Notifications, Part::Theme, Part::Menu, Part::Accent, Part::Popups];
-    pub fn number(self) -> usize {
-        Part::ALL.iter().position(|p| *p == self).unwrap_or(0)
-    }
     pub fn is(self, c: &Config) -> bool {
         match self {
-            Part::Taskbar => c.general.replace_taskbar,
-            Part::Files => c.general.replace_files,
-            Part::Tasks => c.general.replace_tasks,
-            Part::Prefs => c.general.replace_settings,
-            Part::TitleBars => c.general.title_bars,
-            Part::Notifications => c.home.notifications,
             Part::Theme => c.look.sun,
-            Part::Menu => c.general.replace_menu,
-            Part::Popups => c.general.replace_popups,
             Part::Accent => c.look.accent == "windows",
         }
     }
     pub fn apply(self, c: &mut Config, v: u8) {
-        let on = v != 0;
         match self {
-            Part::Taskbar => c.general.replace_taskbar = on,
-            Part::Files => c.general.replace_files = on,
-            Part::Tasks => c.general.replace_tasks = on,
-            Part::Prefs => c.general.replace_settings = on,
-            Part::TitleBars => c.general.title_bars = on,
-            Part::Notifications => c.home.notifications = on,
-            Part::Menu => c.general.replace_menu = on,
-            Part::Popups => c.general.replace_popups = on,
-            Part::Accent => c.look.accent = if on { "windows".into() } else { String::new() },
+            Part::Accent => c.look.accent = if v != 0 { "windows".into() } else { String::new() },
             // The shell goes along with whatever Windows does.
             Part::Theme => (c.look.sun, c.look.theme) = (v == 2, Theme::Auto),
         }
     }
+}
+
+/// What the page is called that has these settings.
+pub fn name_of(p: Page) -> &'static str {
+    prefs::topic(Topic::of(p)).1
+}
+/// By this it is known whether somebody was asked about starting over.
+pub fn reset_key(p: Page) -> String {
+    format!("reset:{p:?}")
 }
 
 /// What a press in one of these windows does.
@@ -209,6 +352,8 @@ pub enum Do {
     Place(String),
     NewTask,
     Go(Topic),
+    /// Our own settings of a page start over.
+    Reset(Page),
     Part(Part, u8),
     Paper(String),
     Browse,
@@ -247,6 +392,8 @@ pub enum Do {
     Knob(Knob, bool),
     Night(bool),
     NightPlan(Night),
+    /// What an app may do with its notifications.
+    Lets(String, smooth_platform::notify::Leave, bool),
     /// What apps may use, for all of them or only one.
     Right(Right, Option<String>, bool),
     /// In days.
@@ -302,6 +449,19 @@ pub enum Do {
     /// By what the device manager calls it.
     Driver(String),
     LockPaper,
+    Dial(Dial, u32),
+    /// Which graphics card an app gets, or nothing to take it off the list.
+    Card(String, Option<u32>),
+    AddCard,
+    Contrasts(Option<usize>),
+    /// Nothing for none.
+    Saver(Option<String>),
+    ShowSaver(String),
+    Local(Local),
+    /// Install Windows again.
+    Renew,
+    /// Restart into the repairs of Windows.
+    Repair,
     /// Begin to change a text.
     Write(Field),
 }
@@ -334,6 +494,11 @@ pub struct Facts {
     pub keyboard: win_prefs::Keyboard,
     pub pointer: u32,
     pub contrast: bool,
+    /// Those that this computer has.
+    pub dials: HashMap<Dial, u32>,
+    pub cards: Vec<(String, u32)>,
+    pub region: Region,
+    pub saver: Option<String>,
 }
 /// What Windows Update is doing for us.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,9 +508,23 @@ pub enum Busy {
 }
 
 /// Comes from other threads.
+/// What can be changed about languages and the region.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Local {
+    Display(String),
+    Prefer(String),
+    Forget(String),
+    Country(String),
+    Format(String),
+    FirstDay(usize),
+    Date(String),
+    Time(String),
+}
+
 pub enum News {
     Load(Box<win_tasks::Load>, Vec<Group>, HashMap<u32, String>),
     Names(Vec<(String, String)>),
+    Talkers(Vec<smooth_platform::notify::Talker>),
     Machine(Box<Machine>),
     /// Whose process each is, and who is signed in.
     Owners(HashMap<u32, String>, Vec<Seat>),
@@ -370,6 +549,10 @@ pub enum News {
     /// Nothing if Windows Update did not answer.
     Updates(Option<Box<Updates>>),
     Zones(Vec<(String, String)>),
+    Savers(Vec<(String, String)>),
+    /// Every country and every format.
+    Places(Vec<(String, String)>, Vec<(String, String)>),
+    Cameras(Vec<Camera>),
     Printers(Vec<Printer>),
     Mics(Mics),
     Gear(Box<Gear>, HashMap<String, Route>),
@@ -424,6 +607,8 @@ pub struct Desk {
     pub unfolded: [bool; 2],
 
     pub facts: Facts,
+    /// The islands that find no room, by screen, as the shell says.
+    pub lost: Vec<(isize, Vec<smooth_core::config::Island>)>,
     /// The apps that start with Windows instead of all of them.
     pub starting: bool,
 
@@ -443,6 +628,12 @@ pub struct Desk {
     pub updates: Option<Updates>,
     pub busy: Option<Busy>,
     pub zones: Vec<(String, String)>,
+    pub savers: Vec<(String, String)>,
+    /// Whoever ever sent a notification.
+    pub talkers: Vec<smooth_platform::notify::Talker>,
+    pub countries: Vec<(String, String)>,
+    pub formats: Vec<(String, String)>,
+    pub cameras: Vec<Camera>,
     pub printers: Vec<Printer>,
     pub mics: Mics,
     pub gear: Gear,
@@ -489,7 +680,7 @@ pub fn title(r: Room) -> &'static str {
 pub fn size(r: Room) -> (f32, f32) {
     match r {
         Room::Tasks => (900.0, 700.0),
-        Room::Prefs(_) => (860.0, 700.0),
+        Room::Prefs(_) => (960.0, 720.0),
     }
 }
 pub fn radius(st: &State) -> f32 {
@@ -533,8 +724,11 @@ fn bar(ui: &mut Ui, room: Room) {
     x -= 12.0;
     let r = rect(x, 10.0, 32.0, 32.0);
     let find = ui.st.desk.find;
-    ui.p.icon(g::SEARCH, r, 14.0, if find { c.accent } else { c.text });
-    ui.spot(r, if find { tr("Close") } else { tr("Search") }, 9.0, Act::Desk(Do::Find));
+    // The settings have theirs at the side.
+    if room == Room::Tasks {
+        ui.p.icon(g::SEARCH, r, 14.0, if find { c.accent } else { c.text });
+        ui.spot(r, if find { tr("Close") } else { tr("Search") }, 9.0, Act::Desk(Do::Find));
+    }
     if find {
         let wide = (x - 150.0).clamp(120.0, 320.0);
         let at = ((w - wide) / 2.0).min(x - wide - 10.0);
@@ -587,14 +781,31 @@ pub fn instead(c: &Config, url: &str) -> Option<Room> {
     let page = url.strip_prefix("ms-settings:").filter(|_| c.general.replace_settings)?;
     // Not those that are about something else, or one thing in particular.
     let t = match page {
-        "" | "personalization" | "personalization-background" => Topic::Look,
-        "personalization-colors" | "colors" | "themes" => Topic::Themes,
+        "" => Topic::System,
+        "personalization" => Topic::Personal,
+        "personalization-background" => Topic::Paper,
+        "personalization-colors" | "colors" => Topic::Colors,
+        "themes" => Topic::Themes,
+        "lockscreen" => Topic::Lock,
+        "personalization-start" => Topic::Start,
+        "taskbar" => Topic::Bar,
         "display" | "display-advanced" | "nightlight" | "screenrotation" => Topic::Display,
         "sound" | "apps-volume" | "sound-devices" => Topic::Sound,
-        "bluetooth" | "connecteddevices" | "devices" | "printers" | "mousetouchpad" | "devices-touchpad" => Topic::Bluetooth,
+        "notifications" => Topic::Alerts,
+        "multitasking" => Topic::Tasking,
+        "clipboard" => Topic::Clips,
+        "mousetouchpad" => Topic::Mouse,
+        "camera" => Topic::Cameras,
+        "regionlanguage" | "regionformatting" => Topic::Region,
+        "display-advancedgraphics" => Topic::Graphics,
+        "recovery" => Topic::Recover,
+        "windowsupdate-options" => Topic::Options,
+        "powersleep" | "batterysaver" => Topic::Power,
+        "about" => Topic::About,
+        "system" => Topic::System,
+        "bluetooth" | "connecteddevices" | "devices" | "printers" | "devices-touchpad" => Topic::Bluetooth,
         "network" | "network-wifi" | "network-status" | "network-ethernet" | "network-airplanemode" | "network-mobilehotspot" | "network-proxy" => Topic::Internet,
         "appsfeatures" | "startupapps" => Topic::Apps,
-        "powersleep" | "about" | "system" | "batterysaver" => Topic::System,
         "windowsupdate" | "windowsupdate-action" | "windowsupdate-history" => Topic::Updates,
         "storagesense" | "storagepolicies" => Topic::Storage,
         "yourinfo" => Topic::Account,
@@ -642,13 +853,13 @@ mod tests {
     fn windows_keeps_what_we_do_not_have() {
         let mut c = Config::default();
         assert_eq!(instead(&c, "taskmgr.exe"), Some(Room::Tasks));
-        assert_eq!(instead(&c, "ms-settings:"), Some(Room::Prefs(Topic::Look)));
+        assert_eq!(instead(&c, "ms-settings:"), Some(Room::Prefs(Topic::System)));
         assert_eq!(instead(&c, "ms-settings:sound"), Some(Room::Prefs(Topic::Sound)));
-        assert_eq!((instead(&c, "ms-settings:colors"), instead(&c, "ms-settings:fonts")), (Some(Room::Prefs(Topic::Themes)), None));
+        assert_eq!((instead(&c, "ms-settings:colors"), instead(&c, "ms-settings:fonts")), (Some(Room::Prefs(Topic::Colors)), None));
         assert_eq!((instead(&c, "ms-settings:display"), instead(&c, "ms-settings:appsfeatures-app?x")), (Some(Room::Prefs(Topic::Display)), None));
         assert_eq!((instead(&c, "ms-settings:windowsupdate"), instead(&c, "https://a.b")), (Some(Room::Prefs(Topic::Updates)), None));
         let apps = ["windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", r"C:\Windows\System32\Taskmgr.exe", "Notes"];
-        assert_eq!(apps.map(|a| instead_of_app(&c, a)), [Some(Room::Prefs(Topic::Look)), Some(Room::Tasks), None]);
+        assert_eq!(apps.map(|a| instead_of_app(&c, a)), [Some(Room::Prefs(Topic::System)), Some(Room::Tasks), None]);
         (c.general.replace_tasks, c.general.replace_settings) = (false, false);
         assert_eq!(apps.map(|a| instead_of_app(&c, a)), [None, None, None]);
         assert_eq!((instead(&c, "taskmgr.exe"), instead(&c, "ms-settings:")), (None, None));
@@ -664,19 +875,26 @@ mod tests {
         assert!(!ours.iter().any(|a| doubled(&c, a)));
     }
     #[test]
-    fn every_part_can_be_switched_both_ways() {
-        for p in Part::ALL.into_iter().filter(|p| *p != Part::Theme) {
-            let mut c = Config::default();
-            for v in [0, 1] {
-                p.apply(&mut c, v);
-                assert_eq!(p.is(&c), v == 1);
-            }
-        }
+    fn our_look_goes_along_with_windows() {
         let mut c = Config::default();
-        Part::Theme.apply(&mut c, 2);
-        assert!(c.look.sun);
-        Part::Theme.apply(&mut c, 0);
-        assert!(!c.look.sun);
-        assert!(Part::ALL.iter().enumerate().all(|(n, p)| p.number() == n) && Topic::ALL.into_iter().all(|t| Topic::from_word(t.word()) == Some(t)));
+        for v in [0, 1] {
+            Part::Accent.apply(&mut c, v);
+            assert_eq!(Part::Accent.is(&c), v == 1);
+        }
+        for v in [2, 0] {
+            Part::Theme.apply(&mut c, v);
+            assert_eq!(Part::Theme.is(&c), v == 2);
+        }
+    }
+    #[test]
+    fn every_page_can_be_reached() {
+        for t in Topic::ALL {
+            assert_eq!(Topic::from_word(t.word()), Some(t));
+            assert_ne!(Topic::main().contains(&t), t.under().is_some(), "{t:?}");
+            assert!(Topic::main().contains(&t.head()), "{t:?}");
+        }
+        for p in Page::ALL {
+            assert_eq!(Topic::ALL.into_iter().filter(|t| t.ours() == Some(p)).count(), 1, "{p:?}");
+        }
     }
 }

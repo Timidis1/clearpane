@@ -14,6 +14,8 @@ pub static ROUND: AtomicBool = AtomicBool::new(false);
 
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
+/// Pictures in notifications, larger than those of people.
+pub const SCENE: &str = "scene:";
 /// Pictures from the menus of other programs, by page and place.
 pub const EXTRA: &str = "extra:";
 pub fn extra(page: usize, n: usize) -> String {
@@ -46,7 +48,7 @@ fn logo(url: &str) -> Option<Pixels> {
 
 /// It may take long to get this one: it is on the internet, or a file on a disk that may be asleep.
 pub fn slow(key: &str) -> bool {
-    [LINK, LOGO, FACE, BIG, "preview:", "wall:"].iter().any(|p| key.starts_with(p)) || key.contains(":\\") && !key.to_lowercase().ends_with(".exe")
+    [LINK, LOGO, FACE, SCENE, BIG, "preview:", "wall:"].iter().any(|p| key.starts_with(p)) || key.contains(":\\") && !key.to_lowercase().ends_with(".exe")
 }
 
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
@@ -74,6 +76,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
+    }
+    if let Some(p) = key.strip_prefix(SCENE) {
+        return image::load(p, 720).ok();
     }
     if key.starts_with("tray:") || key.is_empty() {
         return None;

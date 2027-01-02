@@ -48,7 +48,7 @@ pub(super) fn page(l: &mut List) {
             if let Some(r) = l.row(IconRef::Glyph(picture(p)), &p.name, &format!("{}, {sub}", p.of), 24.0) {
                 let c = l.ui.c;
                 l.ui.p.icon(g::RIGHT, rect(r.right() - 18.0, r.y, 18.0, r.h), 11.0, c.dim);
-                l.ui.spot(r.inset(-10.0, 1.0), &p.name, 11.0, set(Do::Device(Some(p.id.clone())))).detail = format!("{}, {sub}", p.of);
+                l.ui.spot(super::prefs::card(r), &p.name, super::prefs::ROUND, set(Do::Device(Some(p.id.clone())))).detail = format!("{}, {sub}", p.of);
             }
         }
     }

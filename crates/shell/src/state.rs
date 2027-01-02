@@ -125,8 +125,6 @@ pub enum Menu {
     /// The graphics cards.
     Card,
     RecycleBin,
-    /// The question before a page of the settings starts over, or with About all of them.
-    Reset(Page),
     /// How much of the limits is on the bar.
     Limits,
     Stash(u64),
@@ -157,7 +155,12 @@ pub enum Part {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
+    /// The glass.
     Look,
+    /// The colours of our own things.
+    Colours,
+    Motion,
+    Fonts,
     Bar,
     /// What the islands are and show.
     Islands,
@@ -167,7 +170,12 @@ pub enum Page {
     Quick,
     Search,
     Alerts,
+    Switcher,
+    Clips,
     Keys,
+    /// The language, the clock and the calendars.
+    Time,
+    Games,
     Ai,
     Feeds,
     Sports,
@@ -176,9 +184,12 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 23] = [
         Page::General,
         Page::Look,
+        Page::Colours,
+        Page::Motion,
+        Page::Fonts,
         Page::Bar,
         Page::Islands,
         Page::Apps,
@@ -186,7 +197,11 @@ impl Page {
         Page::Quick,
         Page::Search,
         Page::Alerts,
+        Page::Switcher,
+        Page::Clips,
         Page::Keys,
+        Page::Time,
+        Page::Games,
         Page::Ai,
         Page::Feeds,
         Page::Sports,
@@ -296,6 +311,8 @@ pub enum Field {
     Proxy,
     /// A message for somebody else on this computer.
     Note,
+    /// An answer to a notification.
+    Reply,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -318,6 +335,8 @@ pub enum Slide {
     Warmth,
     /// How fast a held key repeats.
     Repeat,
+    /// How fast a double click has to be.
+    Double,
     Mic,
     /// The device that is looked at, one of its speakers, and what its driver adds.
     Piece,
@@ -412,6 +431,8 @@ pub enum Act {
     EndProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
+    /// The panel of Smirr.
+    Smirr,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
     Desktop(usize),
     NewDesktop,
@@ -457,6 +478,14 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    /// Show all of a notification, or only its first lines again.
+    NoteGrow(u32),
+    /// Show all of one that popped up, where there is room for it.
+    NoteMore(u32),
+    /// One of the buttons it came with.
+    NotePress(u32, usize),
+    /// Windows shows nothing more from that app.
+    TurnOff(String),
     /// A click on something that popped up, and its cross.
     Card(u16),
     CardDismiss(u16),
@@ -484,6 +513,8 @@ pub enum Act {
     Night(bool),
     /// Windows and the apps, not our own theme.
     AllDark(bool),
+    Sharing(bool),
+    Captions(bool),
     /// Connect a paired device, or let it go.
     Device(u128, bool),
     Connect(String, bool),
@@ -820,6 +851,8 @@ pub struct State {
     pub rtl: bool,
     /// The day a week begins with in the region of Windows: 0 = Monday … 6 = Sunday.
     pub week: usize,
+    /// Smirr is on this computer. Without it there is no button for it, whatever the settings say.
+    pub smirr: bool,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
     pub pal: Palette,
@@ -890,6 +923,9 @@ pub struct State {
     pub all_dark: bool,
     /// Whether night light is on, if we can tell.
     pub night: Option<bool>,
+    /// Whether devices nearby may send something, and whether the live captions are on the screen.
+    pub sharing: bool,
+    pub captions: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
     /// The drives that can be pulled out, and the numbers of those that somebody wants to.
@@ -916,6 +952,8 @@ pub struct State {
     pub drag: Option<Drag>,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
+    /// The notification that shows all it has.
+    pub grown: Option<u32>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -1031,8 +1069,6 @@ pub struct State {
     pub led: Vec<Menu>,
     /// This is the copy that `--install` made.
     pub installed: bool,
-    /// How far the settings were moved from the middle of the screen.
-    pub settings_at: (f32, f32),
 }
 
 /// A screen, as the settings list it.
@@ -1087,6 +1123,7 @@ impl State {
             look,
             rtl: false,
             week: 0,
+            smirr: false,
             contrast: None,
             accent,
             now,
@@ -1133,6 +1170,8 @@ impl State {
             mode: None,
             all_dark: false,
             night: None,
+            sharing: false,
+            captions: None,
             plans: vec![],
             drives: vec![],
             ejecting: vec![],
@@ -1151,6 +1190,7 @@ impl State {
             cards: Stack::default(),
             drag: None,
             unfolded: None,
+            grown: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -1226,7 +1266,6 @@ impl State {
             extras: vec![],
             led: vec![],
             installed: false,
-            settings_at: (0.0, 0.0),
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -1393,6 +1432,10 @@ impl State {
             }
         }
     }
+    /// What the sender of this one is called in the list.
+    pub fn group_of(&self, id: u32) -> Option<String> {
+        self.note(id).map(|n| format!("{}\n{}\n{}", self.sender(n), n.app, n.source.as_deref().unwrap_or("")))
+    }
     /// The list of notifications: the newest of each sender with the others behind it. With one sender there is nothing
     /// to keep apart.
     pub fn note_rows(&self) -> Vec<NoteRow> {
@@ -1483,7 +1526,7 @@ impl State {
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key) && (*i != Island::Smirr || self.smirr))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -1925,6 +1968,7 @@ pub mod tests {
             click: None,
             source: None,
             asks: false,
+            more: Default::default(),
             tray: None,
         };
         let balloon = note(0, "Mail", "there", 100);
@@ -1981,6 +2025,7 @@ pub mod tests {
             source: None,
             tray: None,
             asks: false,
+            more: Default::default(),
         };
         assert_eq!((st.sender(&note("web.snapchat.com")), st.app_name(&from("web.snapchat.com"))), ("Snap!App".into(), "Snapchat".into()));
         assert_eq!((st.sender(&note("www.example.com")), st.app_name(&from("www.example.com"))), ("MSEdge".into(), "example.com".into()));
@@ -2087,8 +2132,20 @@ pub mod tests {
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note =
-            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = |id| os::notify::Note {
+            id,
+            app: String::new(),
+            aumid: String::new(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            more: Default::default(),
+        };
         st.notes.push(note(1));
         st.cards.push(Popup::Note(Toast { note: note(2), to: To::Sender }), Duration::ZERO, Instant::now(), |_| false);
         assert_eq!(st.note(1), Some(&note(1)));
@@ -2120,7 +2177,20 @@ pub mod tests {
     #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = os::notify::Note {
+            id: 1,
+            app: "a".into(),
+            aumid: String::new(),
+            title: "b".into(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            more: Default::default(),
+        };
         st.cards.push(Popup::Note(Toast { note, to: To::Sender }), Duration::from_secs(60), Instant::now(), |_| false);
         assert!(st.pill(1) == Pill::Toast && !st.cards_on(1));
         st.cfg.alerts.place = Corner::TopRight;

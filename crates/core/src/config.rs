@@ -286,6 +286,8 @@ pub enum Island {
     ShowDesktop,
     Sports,
     Discord,
+    #[serde(alias = "cozy")]
+    Smirr,
 }
 
 impl Island {
@@ -307,6 +309,7 @@ impl Island {
         Island::ShowDesktop,
         Island::Sports,
         Island::Discord,
+        Island::Smirr,
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
@@ -341,6 +344,8 @@ pub enum Tile {
     Cast,
     Project,
     Accessibility,
+    Sharing,
+    Captions,
 }
 
 impl Tile {
@@ -364,6 +369,8 @@ impl Tile {
         Tile::Cast,
         Tile::Project,
         Tile::Accessibility,
+        Tile::Sharing,
+        Tile::Captions,
     ];
     /// The wide ones come first, and also say how things stand.
     pub fn wide(self) -> bool {
@@ -413,6 +420,9 @@ pub struct Tools {
     pub file_manager: String,
     /// Gets the address of the page, such as `ms-settings:display`.
     pub settings: String,
+    /// Where Smirr was the last time it was seen.
+    #[serde(alias = "cozy")]
+    pub smirr: String,
 }
 impl Tools {
     pub fn slot(&mut self, t: Tool) -> &mut String {
@@ -484,6 +494,8 @@ pub struct General {
     pub replace_settings: bool,
     /// What comes up while files are copied, moved or deleted.
     pub replace_popups: bool,
+    /// The windows in which programs ask for a file.
+    pub replace_dialogs: bool,
     /// The right button on the desktop opens our menu.
     pub replace_menu: bool,
     /// Give the windows of other programs title bars and borders that match.
@@ -1129,6 +1141,12 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
+    /// The same every day from one time to another, in minutes since midnight.
+    pub quiet_hours: bool,
+    pub quiet_from: u16,
+    pub quiet_to: u16,
+    /// Apps that are heard even then.
+    pub priority: Vec<String>,
     /// Quiet while others can see the screen.
     pub quiet_shared: bool,
     /// New ones show by themselves.
@@ -1266,6 +1284,7 @@ impl Default for General {
             replace_tasks: true,
             replace_settings: true,
             replace_popups: true,
+            replace_dialogs: true,
             replace_menu: true,
             title_bars: true,
             win_key: true,
@@ -1453,6 +1472,11 @@ impl Alerts {
             Maker::OpenCode => self.opencode,
         }
     }
+    /// Whether that minute of the day is one of the quiet ones.
+    pub fn rests(&self, minute: u16) -> bool {
+        let (from, to) = (self.quiet_from, self.quiet_to);
+        self.quiet_hours && if from <= to { (from..to).contains(&minute) } else { minute >= from || minute < to }
+    }
     pub fn any_agents(&self) -> bool {
         Maker::ALL.iter().any(|m| self.of(*m) != Agents::Off)
     }
@@ -1461,6 +1485,10 @@ impl Default for Alerts {
     fn default() -> Self {
         Self {
             do_not_disturb: false,
+            quiet_hours: false,
+            quiet_from: 23 * 60,
+            quiet_to: 7 * 60,
+            priority: vec![],
             quiet_shared: true,
             in_pill: true,
             songs: true,
@@ -1692,6 +1720,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quiet_hours_go_past_midnight() {
+        let mut a = Alerts { quiet_hours: true, ..Alerts::default() };
+        assert!(a.rests(23 * 60) && a.rests(0) && a.rests(7 * 60 - 1) && !a.rests(7 * 60) && !a.rests(12 * 60));
+        (a.quiet_from, a.quiet_to) = (9 * 60, 17 * 60);
+        assert!(a.rests(9 * 60) && !a.rests(17 * 60) && !a.rests(0));
+        a.quiet_hours = false;
+        assert!(!a.rests(10 * 60));
+    }
     #[test]
     fn the_pill_opens_with_the_last_list_until_told_otherwise() {
         let mut c = Config::parse("[home]\nstash = false");
@@ -2120,6 +2157,12 @@ mod tests {
         // Nothing in it makes sense, or it is only whole with all its parts.
         assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
         assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);
+    }
+    #[test]
+    fn smirr_is_known_by_its_first_name_too() {
+        let c = Config::parse("[bar]\norder = [\"pill\", \"apps\", \"status\"]\nright = [\"cozy\", \"show-desktop\"]\n[tools]\ncozy = \"a.exe\"\n");
+        assert_eq!((c.bar.zone(Island::Smirr), c.tools.smirr.as_str()), (Some(Zone::Right), "a.exe"));
+        assert!(!c.text().unwrap().contains("cozy"));
     }
     #[test]
     fn no_program_is_asked_unless_somebody_wants_it() {

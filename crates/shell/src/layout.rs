@@ -68,7 +68,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the middle go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_mid(i));
+        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop | Island::Smirr), from_mid(i));
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
@@ -305,13 +305,6 @@ pub fn pile(to: Corner, at: (f32, f32), w: f32, n: usize, fan: bool) -> Vec<Rect
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
-}
-/// The same, moved away from the middle, but never off the screen. Also returns how far that was possible.
-pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
-    let m = middle(ctx, s);
-    let within = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN)).round();
-    let (x, y) = (within(m.x + by.0, ctx.w - m.w), within(m.y + by.1, ctx.h - m.h));
-    (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
 
 #[cfg(test)]
@@ -568,6 +561,20 @@ mod tests {
         }
     }
     #[test]
+    fn the_button_of_smirr_is_only_there_when_asked_for_and_with_smirr() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        assert!(islands(&st, &sh, &mut ctx, None).iter().all(|i| i.0 != Island::Smirr));
+        for z in [Zone::Left, Zone::Middle, Zone::Right] {
+            st.cfg.bar.put(Island::Smirr, Some(z));
+            st.smirr = false;
+            assert!(islands(&st, &sh, &mut ctx, None).iter().all(|i| i.0 != Island::Smirr) && !no_room(&st, &sh, ctx).contains(&Island::Smirr));
+            st.smirr = true;
+            let r = islands(&st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Smirr).unwrap().1;
+            assert_eq!((r.w, r.h), (bar::H, bar::H));
+        }
+    }
+    #[test]
     fn the_button_for_the_desktop_goes_to_the_corner() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1536.4, 864.0);
@@ -738,15 +745,6 @@ mod tests {
             assert_eq!((panel.w, panel.h), size);
             assert!(panel.x >= margin && panel.right() <= ctx.w - margin);
         }
-    }
-    #[test]
-    fn moved_settings_stay_on_the_screen() {
-        let (ctx, _) = screen(1366.0, 768.0);
-        let (r, by) = aside(ctx, (880.0, 620.0), (0.0, 0.0));
-        assert_eq!((r, by), (middle(ctx, (880.0, 620.0)), (0.0, 0.0)));
-        let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
-        assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
-        assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
     }
     #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {

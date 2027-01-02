@@ -1,6 +1,7 @@
-//! The settings of Windows. What a program can change properly is here; the rest is one press away in Windows' own.
+//! The settings of Windows and our own, in the places Windows has them. What a program can change properly is here; the rest
+//! is one press away in Windows' own.
 use super::*;
-use crate::views::settings::part_glyph;
+use crate::views::settings::{chips, fill};
 use smooth_core::color::Color;
 use smooth_core::config::Glass;
 use smooth_core::i18n::percent;
@@ -9,40 +10,87 @@ use smooth_platform::prefs::{Aid, Waits, SPEEDS};
 
 const SIDE: f32 = 153.0;
 /// The most a line of the list at the side takes; it is less in a low window.
-const NAV: f32 = 39.0;
+const NAV: f32 = 40.0;
 /// Room for the highlight around what stands in the scrolled part.
 pub(super) const AIR: f32 = 12.0;
 const BUTTON: f32 = 32.0;
+/// Inside a card, and how round it is.
+const PAD: f32 = 16.0;
+pub(super) const ROUND: f32 = 14.0;
+/// The card of a row from what is in it.
+pub(super) fn card(r: Rect) -> Rect {
+    r.inset(-PAD, 0.0)
+}
 
-fn topic(t: Topic) -> (char, &'static str) {
+pub(super) fn topic(t: Topic) -> (char, &'static str) {
     match t {
-        Topic::Look => (g::BRUSH, tr("Look")),
-        Topic::Themes => ('\u{E790}', tr("Themes")),
-        Topic::Display => (g::SCREEN, tr("Display")),
         Topic::System => (super::glyph::LAPTOP, tr("System")),
-        Topic::Updates => (g::RESTART, tr("Updates")),
-        Topic::Storage => (g::DISK, tr("Storage")),
-        Topic::Privacy => (g::LOCK, tr("Privacy")),
-        Topic::Time => (g::CLOCK, tr("Time and typing")),
-        Topic::Gaming => (super::glyph::GAME, tr("Gaming")),
-        Topic::Bluetooth => (g::BLUETOOTH, tr("Devices")),
-        Topic::Internet => (g::GLOBE, tr("Internet")),
-        Topic::Sound => (g::VOLUME[3], tr("Sound")),
+        Topic::Bluetooth => (g::BLUETOOTH, tr("Bluetooth & devices")),
+        Topic::Internet => (g::GLOBE, tr("Network & internet")),
+        Topic::Personal => (g::BRUSH, tr("Personalization")),
         Topic::Apps => (g::APPS, tr("Apps")),
-        Topic::Account => (g::PERSON, tr("Account")),
+        Topic::Account => (g::PERSON, tr("Accounts")),
+        Topic::Time => (g::CLOCK, tr("Time & language")),
+        Topic::Gaming => (super::glyph::GAME, tr("Gaming")),
         Topic::Access => (g::ACCESS, tr("Accessibility")),
+        Topic::Privacy => (g::SHIELD, tr("Privacy & security")),
+        Topic::Updates => (g::RESTART, tr("Windows Update")),
+        Topic::Own => (g::ISLANDS, smooth_core::APP),
+
+        Topic::Display => (g::SCREEN, tr("Display")),
+        Topic::Sound => (g::VOLUME[3], tr("Sound")),
+        Topic::Alerts => (g::BELL, tr("Notifications")),
+        Topic::Power => (g::POWER, tr("Power")),
+        Topic::Storage => (g::DISK, tr("Storage")),
+        Topic::Tasking => (g::TASK_VIEW, tr("Multitasking")),
+        Topic::Clips => (g::PASTE, tr("Clipboard")),
+        Topic::Recover => (g::REFRESH, tr("Recovery")),
+        Topic::About => (g::INFO, tr("About")),
+        Topic::Graphics => (g::CPU, tr("Graphics")),
+        Topic::Mouse => (super::glyph::MOUSE, tr("Mouse")),
+        Topic::Cameras => (g::CAMERA, tr("Cameras")),
+        Topic::Region => (g::GLOBE, tr("Language and region")),
+        Topic::Options => (g::SETTINGS, tr("Advanced options")),
+
+        Topic::Paper => (g::PICTURE, tr("Background")),
+        Topic::Colors => ('\u{E790}', tr("Colors")),
+        Topic::Themes => (g::BRUSH, tr("Themes")),
+        Topic::Lock => (g::LOCK, tr("Lock screen")),
+        Topic::Start => (g::APPS, tr("Start")),
+        Topic::Bar | Topic::Islands | Topic::Icons => (g::BAR, tr("Taskbar")),
+        Topic::Fonts => (g::TEXT, tr("Fonts")),
+        Topic::Glass => (g::STASH, tr("Glass")),
+        Topic::Motion => (g::BOLT, tr("Animations")),
+        Topic::Home => (g::HOME, tr("Home panel")),
+        Topic::Quick => (g::SLIDERS, tr("Quick settings")),
+
+        Topic::General => (g::SETTINGS, tr("General")),
+        Topic::Keys => (g::KEYBOARD, tr("Shortcuts")),
+        Topic::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Topic::Sports => (g::STAR, tr("Sports")),
+        Topic::Discord => (g::HEADPHONES, "Discord"),
+        Topic::Ai => (g::BOLT, tr("AI limits")),
+        Topic::Version => (g::INFO, tr("About")),
     }
 }
 /// The pages that only Windows has.
 fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
     match t {
-        Topic::Look => vec![(g::LOCK, tr("Lock screen"), "ms-settings:lockscreen"), (g::TEXT, tr("Fonts"), "run:control.exe fonts")],
+        Topic::System => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot")],
+        Topic::Lock => vec![(g::LOCK, tr("Lock screen"), "ms-settings:lockscreen")],
+        Topic::Fonts => vec![(g::TEXT, tr("Fonts"), "run:control.exe fonts")],
         Topic::Themes => vec![(super::glyph::POINTER, tr("Mouse pointer"), "run:control.exe main.cpl,,1"), (g::SPEAKER, tr("System sounds"), "own:sound")],
-        Topic::Display => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
-        Topic::System => vec![(g::SHIELD, tr("Windows Security"), "windowsdefender:"), (g::REFRESH, tr("Recovery"), "ms-settings:recovery")],
-        Topic::Updates => vec![(g::SETTINGS, tr("Advanced options"), "ms-settings:windowsupdate-options"), (g::SHIELD, tr("Windows Security"), "windowsdefender:")],
+        Topic::Recover => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot"), (g::REFRESH, tr("Recovery"), "ms-settings:recovery")],
+        Topic::Graphics => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
+        Topic::Mouse => vec![(super::glyph::MOUSE, tr("Mouse"), "run:control.exe main.cpl"), (super::glyph::POINTER, tr("Mouse pointer"), "run:control.exe main.cpl,,1")],
+        Topic::Options => vec![(g::SETTINGS, tr("Advanced options"), "ms-settings:windowsupdate-options")],
+        Topic::Alerts => vec![(g::BELL, tr("Notifications"), "ms-settings:notifications")],
+        Topic::Tasking => vec![(g::TASK_VIEW, tr("Multitasking"), "ms-settings:multitasking")],
+        Topic::Clips => vec![(g::PASTE, tr("Clipboard"), "ms-settings:clipboard")],
+        Topic::Updates => vec![(g::SHIELD, tr("Windows Security"), "windowsdefender:")],
         Topic::Storage => vec![(g::DELETE, tr("Disk Cleanup"), "run:cleanmgr.exe"), (g::SPEED, tr("Optimize drives"), "run:dfrgui.exe")],
-        Topic::Bluetooth => vec![(g::CAMERA, tr("Cameras"), "ms-settings:camera"), (super::glyph::MOUSE, tr("Mouse"), "run:control.exe main.cpl")],
+        Topic::Cameras => vec![(g::CAMERA, tr("Cameras"), "ms-settings:camera")],
+        Topic::Region => vec![(g::GLOBE, tr("Language and region"), "ms-settings:regionlanguage")],
         Topic::Internet => vec![(g::SHIELD, tr("VPN"), "ms-settings:network-vpn"), (g::ETHERNET, tr("Network adapters"), "run:control.exe ncpa.cpl")],
         Topic::Sound => vec![(super::glyph::HELP, tr("Troubleshooting"), "ms-settings:troubleshoot"), (g::SPEAKER, tr("Sound devices"), "run:control.exe mmsys.cpl")],
         Topic::Apps => vec![(g::CHECK, tr("Default apps"), "ms-settings:defaultapps"), (g::ADD, tr("Optional features"), "run:optionalfeatures.exe")],
@@ -54,22 +102,19 @@ fn more(t: Topic) -> Vec<(char, &'static str, &'static str)> {
             (g::STASH, tr("Backup"), "ms-settings:backup"),
         ],
         Topic::Privacy => vec![(g::SHIELD, tr("Windows Security"), "windowsdefender:"), (g::LOCK, tr("All permissions"), "ms-settings:privacy")],
-        Topic::Time => vec![
-            (g::GLOBE, tr("Language and region"), "ms-settings:regionlanguage"),
-            (g::TEXT, tr("Formats"), "run:control.exe intl.cpl"),
-            (g::CLOCK, tr("Set the time manually"), "run:control.exe timedate.cpl"),
-        ],
-        Topic::Gaming => vec![(g::CPU, tr("Graphics"), "ms-settings:display-advancedgraphics")],
+        Topic::Time => vec![(g::TEXT, tr("Formats"), "run:control.exe intl.cpl"), (g::CLOCK, tr("Set the time manually"), "run:control.exe timedate.cpl")],
+        Topic::Gaming => vec![(g::CPU, tr("Graphics"), "own:graphics")],
         Topic::Access => vec![
             (g::TEXT, tr("Text size"), "ms-settings:easeofaccess-display"),
             (g::BRUSH, tr("Color filters"), "ms-settings:easeofaccess-colorfilter"),
             (g::SUN, tr("Contrast themes"), "ms-settings:easeofaccess-highcontrast"),
             (g::FILE, tr("Captions"), "ms-settings:easeofaccess-closedcaptioning"),
         ],
+        _ => vec![],
     }
 }
 /// Where such a page is: in Windows' settings, or one of its older windows.
-fn page(to: &'static str) -> Act {
+pub(super) fn page(to: &'static str) -> Act {
     if let Some(t) = to.strip_prefix("own:").and_then(Topic::from_word) {
         return Act::Desk(Do::Go(t));
     }
@@ -78,37 +123,37 @@ fn page(to: &'static str) -> Act {
 /// What is on our own pages, for the search.
 fn here(t: Topic) -> Vec<&'static str> {
     match t {
-        Topic::Look => vec![
-            tr("Light"),
-            tr("Dark"),
-            tr("Follow the sun"),
-            tr("Wallpaper"),
-            tr("Lock screen"),
-            tr("Transparent windows"),
-            tr("Animations"),
-            tr("File manager"),
-            tr("Copy and delete popups"),
-            tr("Title bars"),
-            tr("Task Manager"),
-        ],
-        Topic::Themes => vec![tr("Colors"), tr("Accent"), tr("Your own color"), tr("Light or dark"), tr("Start and taskbar")],
+        Topic::Paper => vec![tr("Wallpaper")],
+        Topic::Lock => vec![tr("Picture on the lock screen"), tr("Screen saver"), tr("Fun facts and tips on the lock screen")],
+        Topic::Cameras => vec![tr("Cameras")],
+        Topic::Region => {
+            vec![tr("Windows display language"), tr("Preferred languages"), tr("Country or region"), tr("Regional format"), tr("First day of the week"), tr("Short date"), tr("Short time")]
+        }
+        Topic::Colors => vec![tr("Light"), tr("Dark"), tr("Accent"), tr("Follow the sun"), tr("Your own color"), tr("Transparent windows"), tr("Start and taskbar")],
+        Topic::Motion => vec![tr("Animations")],
         Topic::Display => vec![tr("Brightness"), tr("Night light"), tr("Resolution"), tr("Refresh rate"), tr("Scale"), tr("Orientation"), tr("Main screen"), tr("Several screens"), "HDR"],
-        Topic::System => vec![tr("Power"), tr("Power and sleep"), tr("Screen off after"), tr("Sleep after"), tr("About this PC"), tr("Name of this PC"), tr("Memory"), tr("Processor")],
-        Topic::Updates => vec![tr("Windows Update"), tr("Pause updates"), tr("Recently installed")],
-        Topic::Storage => vec![tr("Disks"), tr("Storage Sense"), tr("Recycle Bin"), tr("Temporary files older than a week")],
-        Topic::Bluetooth => vec![
-            "Bluetooth",
-            tr("Add a device"),
+        Topic::Power => vec![tr("Screen off after"), tr("Sleep after"), tr("Mode"), tr("Power and sleep")],
+        Topic::About => vec![tr("Name of this PC"), tr("Processor"), tr("Memory"), tr("About this PC")],
+        Topic::Updates => vec![tr("Pause updates"), tr("Recently installed"), tr("Get the latest updates as soon as they are available")],
+        Topic::Options => vec![tr("Receive updates for other Microsoft products"), tr("Download updates over metered connections"), tr("Get me up to date"), tr("Tell me when a restart is needed")],
+        Topic::Recover => vec![tr("Reset this PC"), tr("Advanced startup")],
+        Topic::Graphics => vec![tr("Graphics card for each app"), tr("Optimizations for windowed games"), tr("Variable refresh rate"), tr("Hardware-accelerated GPU scheduling")],
+        Topic::Mouse => vec![
             tr("Mouse speed"),
-            tr("Pointer precision"),
             tr("Swap the mouse buttons"),
+            tr("Pointer precision"),
             tr("Lines per notch of the wheel"),
-            tr("Touchpad"),
-            tr("Keyboard"),
-            tr("Delay before a key repeats"),
-            tr("Printers and scanners"),
+            tr("Scroll inactive windows"),
+            tr("Double-click speed"),
+            tr("Pointer trails"),
+            tr("Hide pointer while typing"),
+            tr("Show the pointer with Ctrl"),
+            tr("Snap to the default button"),
+            tr("ClickLock"),
         ],
-        Topic::Internet => vec![tr("Wi-Fi"), tr("Airplane mode"), tr("Mobile hotspot"), tr("Proxy")],
+        Topic::Storage => vec![tr("Disks"), tr("Storage Sense"), tr("Recycle Bin"), tr("Temporary files older than a week")],
+        Topic::Bluetooth => vec!["Bluetooth", tr("Add a device"), tr("Touchpad"), tr("Keyboard"), tr("Delay before a key repeats"), tr("Printers and scanners")],
+        Topic::Internet => vec![tr("Wi-Fi"), tr("VPN"), tr("Airplane mode"), tr("Mobile hotspot"), tr("Proxy")],
         Topic::Sound => vec![
             tr("Volume"),
             tr("Output"),
@@ -143,43 +188,121 @@ fn here(t: Topic) -> Vec<&'static str> {
             tr("Live captions"),
             tr("Voice access"),
         ],
+        // Of the rest every row is found by itself.
+        _ => vec![],
     }
+}
+/// A few words about a page, for those who choose among several.
+fn about(t: Topic) -> String {
+    let v = match t {
+        Topic::Alerts => vec![tr("Do not disturb"), tr("Where they pop up"), tr("For how long")],
+        Topic::Tasking => vec!["Alt+Tab"],
+        Topic::Clips => vec![tr("Remember what I copy")],
+        Topic::Themes => vec![tr("Wallpaper"), tr("Colors"), tr("System sounds")],
+        Topic::Options => vec![tr("Download updates over metered connections"), tr("Get me up to date")],
+        Topic::Cameras => vec![],
+        Topic::Graphics => vec![tr("Graphics card for each app"), tr("Variable refresh rate")],
+        Topic::Start => vec![tr("Start button"), tr("Show pinned apps"), tr("Search")],
+        Topic::Bar => vec![tr("Place on the screen"), tr("Islands"), tr("Apps")],
+        Topic::Fonts => vec![tr("Typeface")],
+        Topic::Glass => vec![tr("Tint"), tr("Shadows"), tr("Round corners")],
+        Topic::Motion => vec![tr("Character"), tr("Speed")],
+        Topic::Home => vec![tr("Music"), tr("Timer and focus"), tr("To do")],
+        Topic::Quick => vec![tr("Wide tiles"), tr("Small tiles"), tr("Sliders")],
+        Topic::General => vec![tr("Size"), tr("Start with Windows"), tr("Replace the taskbar")],
+        Topic::Keys => vec![tr("Windows key"), tr("Volume keys"), tr("All shortcuts")],
+        Topic::Feeds => vec![tr("Weather"), tr("Calendars"), "GitHub"],
+        Topic::Sports => vec![tr("Teams")],
+        Topic::Discord => vec![tr("Show my voice channel")],
+        Topic::Ai => vec!["Claude", "Codex", "GitHub Copilot"],
+        Topic::Version => vec![tr("Version"), tr("Look for new versions")],
+        t => here(t).into_iter().take(3).collect(),
+    };
+    v.join(smooth_core::i18n::comma())
 }
 
 /// How wide the list at the side is: every name in it is there whole, in every language.
 fn side(ui: &Ui) -> f32 {
-    let names = Topic::ALL.map(|x| ui.p.measure(topic(x).1, 13.0, 600));
-    let most = names.into_iter().fold(ui.p.measure(tr("Windows settings"), 12.5, 400), f32::max);
-    (most.ceil() + 48.0).max(SIDE)
+    let names = Topic::main().iter().map(|x| ui.p.measure(topic(*x).1, 13.0, 600));
+    let most = names.fold(ui.p.measure(tr("Windows settings"), 12.5, 400), f32::max);
+    (most.ceil() + 50.0).max(SIDE)
+}
+/// What is typed into the search, in small letters.
+fn looked(st: &State) -> Option<String> {
+    let t = st.draft(Field::Find).trim();
+    (!t.is_empty()).then(|| flat(t))
+}
+
+/// Whose settings they are.
+fn owner(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let p = rect(r.x + 4.0, r.cy() - 21.0, 42.0, 42.0);
+    face(ui, p);
+    let x = p.right() + 12.0;
+    ui.text(&st.user, rect(x, r.cy() - 19.0, r.right() - x, 20.0), 14.0, 600, c.text);
+    ui.text(&st.desk.facts.about.name, rect(x, r.cy() + 1.0, r.right() - x, 18.0), 12.0, 400, c.dim);
+    ui.spot(r, &st.user, 12.0, Act::Desk(Do::Go(Topic::Account))).detail = tr("Accounts").into();
+}
+fn face(ui: &mut Ui, p: Rect) {
+    let c = ui.c;
+    match ui.st.desk.facts.face.as_ref().and_then(|p| ui.st.icon(&format!("{}{p}", crate::icons::FACE))) {
+        Some(b) => ui.p.image(&b, p, p.w / 2.0, 1.0),
+        None => {
+            ui.p.fill(p, p.w / 2.0, c.track);
+            ui.p.icon(g::PERSON, p, p.w * 0.44, c.text);
+        }
+    }
 }
 
 pub fn draw(ui: &mut Ui, t: Topic) {
     let c = ui.c;
     let area = ui.p.area();
     let side = side(ui);
-    let mut nav = rect(MARGIN, TOP + 4.0, side, area.h - TOP - 4.0 - MARGIN);
-    let query = wanted(ui.st).filter(|_| t != Topic::Apps);
-    let line = (nav.h / (Topic::ALL.len() + 1) as f32).clamp(27.0, NAV);
-    for x in Topic::ALL {
+    let mut nav = rect(MARGIN, TOP, side, area.h - TOP - MARGIN);
+    let finding = looked(ui.st).is_some();
+    // In a low window the list comes first.
+    if nav.h > 560.0 {
+        owner(ui, nav.cut_top(58.0));
+        nav.cut_top(6.0);
+    }
+    ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
+    nav.cut_top(8.0);
+    let line = ((nav.h - 9.0) / (Topic::main().len() + 1) as f32).clamp(24.0, NAV);
+    let at = t.head();
+    for x in Topic::main() {
+        if *x == Topic::Own {
+            let r = nav.cut_top(9.0);
+            ui.p.fill(rect(r.x + 10.0, r.y + 4.0, r.w - 20.0, 1.0), 0.0, c.line);
+        }
         let r = nav.cut_top(line);
         let r = rect(r.x, r.y, r.w, line - 3.0);
-        let on = x == t && query.is_none();
-        let (gl, name) = topic(x);
+        let on = *x == at && !finding;
+        let (gl, name) = topic(*x);
         if on {
             ui.p.fill(r, 11.0, c.raised);
         }
-        ui.p.icon(gl, rect(r.x + 11.0, r.y, 18.0, r.h), 16.0, if on { c.accent } else { c.dim });
-        ui.text(name, rect(r.x + 39.0, r.y, r.w - 44.0, r.h), 13.0, 600, c.text);
-        ui.spot(r, name, 11.0, Act::Desk(Do::Go(x))).role = Role::Radio(on);
+        let i = rect(r.x + 11.0, r.y, 18.0, r.h);
+        if *x == Topic::Own {
+            crate::views::welcome::mark(ui, i.center(18.0, 18.0));
+        } else {
+            ui.p.icon(gl, i, 16.0, if on { c.accent } else { c.dim });
+        }
+        ui.text(name, rect(r.x + 41.0, r.y, r.w - 44.0, r.h), 13.0, 600, c.text);
+        ui.spot(r, name, 11.0, Act::Desk(Do::Go(*x))).role = Role::Radio(on);
+        if *x == Topic::Own && ui.st.update.newer().is_some() {
+            ui.p.circle(r.right() - 12.0, r.cy(), 3.5, c.accent);
+        }
     }
     if nav.h >= line - 4.0 {
         let r = nav.cut_bottom(line - 3.0);
         ui.p.icon(g::WINDOW, rect(r.x + 11.0, r.y, 18.0, r.h), 14.0, c.dim);
-        ui.text(tr("Windows settings"), rect(r.x + 39.0, r.y, r.w - 44.0, r.h), 12.5, 400, c.dim);
+        ui.text(tr("Windows settings"), rect(r.x + 41.0, r.y, r.w - 44.0, r.h), 12.5, 400, c.dim);
         ui.spot(r, tr("Windows settings"), 11.0, Act::Url("ms-settings:".into()));
     }
-    let x = MARGIN + side + 10.0;
+    let x = MARGIN + side + 12.0;
     let mut a = rect(x, TOP, area.w - x - 7.0, area.h - TOP - 8.0);
+    let h = a.cut_top(46.0);
+    head(ui, rect(h.x + AIR, h.y, h.w - 2.0 * AIR, 38.0), t, finding);
     display::trial(ui, &mut a);
     toast(ui, &mut a);
     let mut l = List { ui, w: a.w - 2.0 * AIR, y: 0.0, dry: true };
@@ -191,9 +314,35 @@ pub fn draw(ui: &mut Ui, t: Topic) {
         ui.out.body = Some((a, h + 16.0));
     }
 }
+/// Where one is, and the way back.
+fn head(ui: &mut Ui, r: Rect, t: Topic, finding: bool) {
+    const SIZE: f32 = 21.0;
+    let c = ui.c;
+    if finding {
+        return ui.text(tr("Search"), r, SIZE, 600, c.text);
+    }
+    let mut x = r.x;
+    let mut way: Vec<Topic> = std::iter::successors(t.under(), |t| t.under()).collect();
+    way.reverse();
+    for up in way {
+        let name = topic(up).1;
+        let w = ui.p.measure(name, SIZE, 600).ceil();
+        ui.text(name, rect(x, r.y, w + 2.0, r.h), SIZE, 600, c.dim);
+        ui.spot(rect(x - 8.0, r.y, w + 16.0, r.h), name, 10.0, Act::Desk(Do::Go(up))).detail = tr("Back").into();
+        ui.p.icon(g::RIGHT, rect(x + w + 10.0, r.y + 1.0, 16.0, r.h), 12.0, c.dim);
+        x += w + 36.0;
+    }
+    ui.text(topic(t).1, rect(x, r.y, r.right() - x, r.h), SIZE, 600, c.text);
+}
 pub fn body(ui: &mut Ui, t: Topic) {
     let w = ui.p.area().w - 2.0 * AIR;
     rows(&mut List { ui, w, y: 0.0, dry: false }, t);
+}
+
+/// Let rows of the other kind go on at `y`. Returns where they end.
+fn high(y: f32, f: impl FnOnce(Rect) -> f32, w: f32) -> f32 {
+    const ROOM: f32 = 1e5;
+    y + ROOM - f(rect(AIR, y, w, ROOM))
 }
 
 /// Rows from top to bottom. A dry one only measures.
@@ -226,17 +375,19 @@ impl List<'_, '_, '_> {
     }
     /// The whole row, once its picture and its text are there. `ctl`: how much of it the control needs.
     pub fn row(&mut self, icon: IconRef, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        let r = self.take(if sub.is_empty() { 42.0 } else { 52.0 })?;
+        let r = self.take(if sub.is_empty() { 50.0 } else { 62.0 })?.inset(0.0, 3.0);
         let c = self.ui.c;
+        self.ui.plate(r, ROUND, c.card);
+        let r = r.inset(PAD, 0.0);
         match icon {
             IconRef::Glyph(gl) => self.ui.p.icon(gl, rect(r.x, r.y, 20.0, r.h), 17.0, c.text),
             i => self.ui.picture(&i, rect(r.x - 2.0, r.cy() - 12.0, 24.0, 24.0)),
         }
         let w = r.w - 31.0 - ctl - 12.0;
         if sub.is_empty() {
-            self.ui.text(title, rect(r.x + 31.0, r.y, w, r.h), 13.5, 600, c.text);
+            self.ui.text(title, rect(r.x + 31.0, r.y, w, r.h), 13.5, 400, c.text);
         } else {
-            self.ui.text(title, rect(r.x + 31.0, r.cy() - 19.0, w, 20.0), 13.5, 600, c.text);
+            self.ui.text(title, rect(r.x + 31.0, r.cy() - 19.0, w, 20.0), 13.5, 400, c.text);
             self.ui.text(sub, rect(r.x + 31.0, r.cy() + 1.0, w, 18.0), 12.0, 400, c.dim);
         }
         Some(r)
@@ -246,14 +397,13 @@ impl List<'_, '_, '_> {
     }
     pub fn switch_of(&mut self, i: IconRef, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.row(i, title, sub, 44.0) {
-            // Its highlight has some air, the switch itself stays in line.
-            self.ui.toggle(r.inset(-10.0, 1.0), 10.0, 11.0, on, title, act);
+            self.ui.toggle(card(r), PAD, ROUND, on, title, act);
         }
     }
     pub fn pick(&mut self, gl: char, title: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 22.0;
         // The choices may have what the name leaves.
-        let left = self.w - self.ui.p.measure(title, 13.0, 600) - 52.0;
+        let left = self.w - 2.0 * PAD - self.ui.p.measure(title, 13.5, 400) - 52.0;
         let w = (w * items.len() as f32).min(left.max(self.w * 0.5));
         let Some(r) = self.row(IconRef::Glyph(gl), title, "", w) else { return };
         let from = self.ui.out.spots.len();
@@ -285,19 +435,22 @@ impl List<'_, '_, '_> {
             if on {
                 self.ui.p.icon(g::CHECK, rect(r.right() - 24.0, r.y, 20.0, r.h), 14.0, c.accent);
             }
-            self.ui.spot(r.inset(-10.0, 1.0), title, 11.0, act).role = Role::Radio(on);
+            self.ui.spot(card(r), title, ROUND, act).role = Role::Radio(on);
         }
     }
     /// What it is now; pressed, there is more below it. True if it is open.
     pub fn fold(&mut self, key: &str, gl: char, title: &str, sub: &str, now: &str, some: bool) -> bool {
+        self.fold_of(key, IconRef::Glyph(gl), title, sub, now, some)
+    }
+    pub fn fold_of(&mut self, key: &str, i: IconRef, title: &str, sub: &str, now: &str, some: bool) -> bool {
         let open = self.ui.st.desk.open.contains(key);
         let w = self.ui.p.measure(now, 13.0, 400).ceil() + 26.0;
-        if let Some(r) = self.row(IconRef::Glyph(gl), title, sub, w) {
+        if let Some(r) = self.row(i, title, sub, w) {
             let c = self.ui.c;
             self.ui.right(now, rect(r.right() - w, r.y, w - 24.0, r.h), 13.0, 400, c.dim);
             if some {
                 self.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 18.0, r.y, 18.0, r.h), 11.0, c.dim);
-                self.ui.spot(r.inset(-10.0, 1.0), title, 11.0, Act::Desk(Do::Unfold(key.into()))).detail = now.into();
+                self.ui.spot(card(r), title, ROUND, Act::Desk(Do::Unfold(key.into()))).detail = now.into();
             }
         }
         open && some
@@ -311,28 +464,28 @@ impl List<'_, '_, '_> {
     }
     /// All of them at once, as many in a line as fit.
     pub fn chips(&mut self, title: &str, items: &[Pick]) {
-        let gap = 7.0;
-        let room = self.w - 31.0;
-        let most = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max).ceil() + 24.0;
-        let across = (((room + gap) / (most + gap)).floor().max(1.0) as usize).min(8);
-        let wide = ((room + gap) / across as f32 - gap).min(most.max(104.0));
-        for some in items.chunks(across) {
-            let Some(r) = self.take(32.0 + gap) else { continue };
-            let c = self.ui.c;
-            for (n, (name, on, act)) in some.iter().enumerate() {
-                let b = rect(r.x + 31.0 + n as f32 * (wide + gap), r.y, wide, 32.0);
-                self.ui.p.fill(b, 10.0, if *on { c.accent } else { c.card });
-                self.ui.center(name, b.inset(6.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { c.on_accent } else { c.text });
-                let s = self.ui.spot(b, name, 10.0, act.clone());
-                (s.role, s.detail) = (Role::Radio(*on), title.into());
-            }
+        let (w, y) = (self.w, self.y);
+        self.y += chips(self.ui, None, AIR, y, w, title, items);
+        if !self.dry {
+            chips(self.ui, Some(()), AIR, y, w, title, items);
         }
-        self.y += 5.0;
+    }
+    /// The way to another page.
+    pub fn leads(&mut self, gl: char, title: &str, sub: &str, act: Act) {
+        if let Some(r) = self.row(IconRef::Glyph(gl), title, sub, 24.0) {
+            let c = self.ui.c;
+            self.ui.p.icon(g::RIGHT, rect(r.right() - 18.0, r.y, 18.0, r.h), 11.0, c.dim);
+            self.ui.spot(card(r), title, ROUND, act).detail = sub.into();
+        }
+    }
+    /// What Clearpane has on that page.
+    fn ours(&mut self, p: Page) {
+        self.y = high(self.y, |a| fill(self.ui, a, self.dry, p), self.w);
     }
     /// The row is the button.
     pub fn whole(&mut self, gl: char, title: &str, act: Act) {
         if let Some(r) = self.row(IconRef::Glyph(gl), title, "", 0.0) {
-            self.ui.spot(r.inset(-10.0, 1.0), title, 11.0, act);
+            self.ui.spot(card(r), title, ROUND, act);
         }
     }
     pub fn note(&mut self, s: &str) {
@@ -361,51 +514,66 @@ impl List<'_, '_, '_> {
 fn rows(l: &mut List, t: Topic) {
     let st = l.ui.st;
     let f = &st.desk.facts;
-    if let Some(q) = wanted(st).filter(|_| t != Topic::Apps) {
+    if let Some(q) = looked(st) {
         return found(l, &q);
+    }
+    if [Topic::Bar, Topic::Islands, Topic::Icons].contains(&t) {
+        if let Some(r) = l.take(44.0) {
+            let go = |x: Topic, name: &str| (name.to_string(), x == t, Act::Desk(Do::Go(x)));
+            l.ui.segments(rect(r.x, r.y + 2.0, r.w, 36.0), &[go(Topic::Bar, tr("Bar")), go(Topic::Islands, tr("Islands")), go(Topic::Icons, tr("Apps and windows"))]);
+        }
     }
     let set = |d: Do| Act::Desk(d);
     let gl = IconRef::Glyph;
     match t {
-        Topic::Look => {
+        Topic::Personal => themes::head(l),
+        Topic::Paper => papers(l),
+        Topic::Colors => {
             looks(l);
-            l.section(tr("Use these instead of the Windows ones"));
-            for (p, name) in [
-                (Part::Files, tr("File manager")),
-                (Part::Popups, tr("Copy and delete popups")),
-                (Part::Tasks, tr("Task Manager")),
-                (Part::Prefs, tr("Settings")),
-                (Part::Menu, tr("Right-click menu")),
-                (Part::TitleBars, tr("Title bars")),
-                (Part::Notifications, tr("Notifications")),
-                (Part::Taskbar, tr("Taskbar")),
-            ] {
-                let on = p.is(&st.cfg);
-                l.switch(part_glyph(p), name, "", on, set(Do::Part(p, !on as u8)));
-            }
-            papers(l);
-            l.button(gl(g::LOCK), tr("Picture on the lock screen"), "", tr("Browse…"), Kind::Normal, set(Do::LockPaper));
-            l.section(tr("Effects"));
-            l.switch(g::STASH, tr("Transparent windows"), "", st.look.transparency, set(Do::Transparency(!st.look.transparency)));
+            themes::rows(l);
+        }
+        Topic::Themes => themes::tiles(l),
+        Topic::Lock => pages::lock(l),
+        Topic::Cameras => pages::cameras(l),
+        Topic::Region => pages::region(l),
+        Topic::Motion => {
+            l.section("Windows");
             l.switch(g::BOLT, tr("Animations"), "", st.look.animations, set(Do::Animations(!st.look.animations)));
         }
-        Topic::Themes => themes::rows(l),
         Topic::Display => {
             display::rows(l);
             pages::night(l);
         }
+        Topic::Mouse => {
+            l.switch(super::glyph::SWAP, tr("Swap the mouse buttons"), "", f.mouse.swapped, set(Do::Swap(!f.mouse.swapped)));
+            l.slider(super::glyph::MOUSE, tr("Mouse speed"), (f.mouse.speed.max(1) - 1) as f32 / (SPEEDS - 1) as f32, Slide::Mouse);
+            pages::pointer(l);
+            l.section(tr("Scrolling"));
+            // More than a page at once is what Windows calls a very large number.
+            let mut v = vec![1, 3, 5, 10];
+            if !v.contains(&f.mouse.lines) && f.mouse.lines < 100 {
+                v.push(f.mouse.lines);
+                v.sort_unstable();
+            }
+            l.pick(g::DOWN, tr("Lines per notch of the wheel"), &v.iter().map(|n| (n.to_string(), *n == f.mouse.lines, set(Do::Wheel(*n)))).collect::<Vec<_>>());
+            pages::clicks(l);
+        }
+        Topic::Graphics => pages::graphics(l),
+        Topic::Recover => pages::recover(l),
+        Topic::Options => pages::options(l),
         Topic::Updates => pages::updates(l),
         Topic::Storage => pages::storage(l),
         Topic::Privacy => pages::privacy(l),
         Topic::Time => pages::time(l),
         Topic::Gaming => pages::gaming(l),
-        Topic::System => {
+        Topic::About => {
             l.row(gl(super::glyph::LAPTOP), "Windows", &f.about.windows, 0.0);
             pages::typed(l, g::EDIT, tr("Name of this PC"), &f.about.name, Field::Computer);
             l.row(gl(g::CPU), tr("Processor"), &f.about.processor, 0.0);
             let s = &st.stats;
             l.row(gl(g::MEMORY), tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)), 0.0);
-            l.section(tr("Power"));
+        }
+        Topic::Power => {
             if let Some(b) = &st.battery {
                 let how = if b.charging {
                     tr("Charging")
@@ -455,16 +623,6 @@ fn rows(l: &mut List, t: Topic) {
                 }
                 None => l.note(&format!("Bluetooth: {}", tr("Not available"))),
             }
-            l.section(tr("Mouse"));
-            l.slider(super::glyph::MOUSE, tr("Mouse speed"), (f.mouse.speed.max(1) - 1) as f32 / (SPEEDS - 1) as f32, Slide::Mouse);
-            // More than a page at once is what Windows calls a very large number.
-            let mut v = vec![1, 3, 5, 10];
-            if !v.contains(&f.mouse.lines) && f.mouse.lines < 100 {
-                v.push(f.mouse.lines);
-                v.sort_unstable();
-            }
-            l.pick(g::DOWN, tr("Lines per notch of the wheel"), &v.iter().map(|n| (n.to_string(), *n == f.mouse.lines, set(Do::Wheel(*n)))).collect::<Vec<_>>());
-            l.switch(super::glyph::SWAP, tr("Swap the mouse buttons"), "", f.mouse.swapped, set(Do::Swap(!f.mouse.swapped)));
             pages::gear(l);
         }
         Topic::Internet => {
@@ -477,13 +635,7 @@ fn rows(l: &mut List, t: Topic) {
             if let Some(r) = l.take(84.0) {
                 let c = l.ui.c;
                 let p = rect(r.x, r.y + 10.0, 64.0, 64.0);
-                match f.face.as_ref().and_then(|p| st.icon(&format!("{}{p}", crate::icons::FACE))) {
-                    Some(b) => l.ui.p.image(&b, p, 32.0, 1.0),
-                    None => {
-                        l.ui.p.fill(p, 32.0, c.track);
-                        l.ui.p.icon(g::PERSON, p, 28.0, c.text);
-                    }
-                }
+                face(l.ui, p);
                 l.ui.text(&st.user, rect(p.right() + 16.0, p.y + 9.0, r.w - 84.0, 26.0), 19.0, 700, c.text);
                 l.ui.text(&f.about.name, rect(p.right() + 16.0, p.y + 35.0, r.w - 84.0, 20.0), 13.0, 400, c.dim);
             }
@@ -512,8 +664,26 @@ fn rows(l: &mut List, t: Topic) {
                 l.button(IconRef::Glyph(gl), name, "", tr("Open"), Kind::Normal, set(Do::Program(exe)));
             }
         }
+        _ => {}
     }
-    l.links(&more(t));
+    // Below the updates is a long list, so they put these above it.
+    if t != Topic::Updates {
+        parts(l, t);
+    }
+    if let Some(p) = t.ours() {
+        l.ours(p);
+    }
+    let v = more(t);
+    if !v.is_empty() {
+        l.links(&v);
+    }
+}
+/// The pages that this one leads to.
+pub(super) fn parts(l: &mut List, t: Topic) {
+    for x in t.parts() {
+        let (gl, name) = topic(*x);
+        l.leads(gl, name, &about(*x), Act::Desk(Do::Go(*x)));
+    }
 }
 
 /// How full they are.
@@ -591,7 +761,6 @@ fn looks(l: &mut List) {
 }
 fn papers(l: &mut List) {
     let st = l.ui.st;
-    l.section(tr("Wallpaper"));
     let across = ((l.w + 10.0) / 116.0).floor().max(3.0) as usize;
     // Two rows, and in the last place the way to all others.
     let v: Vec<Option<&String>> = st.wallpapers.iter().take(across * 2 - 1).map(Some).chain([None]).collect();
@@ -682,7 +851,10 @@ fn apps(l: &mut List) {
             &[(tr("Installed apps").into(), !d.starting, Act::Desk(Do::Starting(false))), (tr("Startup apps").into(), d.starting, Act::Desk(Do::Starting(true)))],
         );
     }
-    let query = wanted(st);
+    if let Some(r) = l.take(42.0) {
+        l.ui.field(rect(r.x, r.y, r.w, 34.0), Field::Desk, tr("Search"), Some(g::SEARCH), 13.0);
+    }
+    let query = Some(flat(st.draft(Field::Desk).trim())).filter(|q| !q.is_empty());
     let hit = |name: &str| query.as_ref().is_none_or(|q| flat(name).contains(q));
     if d.starting {
         for (n, s, (name, i)) in d.facts.starters.iter().enumerate().map(|(n, s)| (n, s, super::tasks::starter_name(st, s))) {
@@ -721,11 +893,10 @@ fn found(l: &mut List, q: &str) {
             if !seen.insert(s) {
                 continue;
             }
-            if let Some(r) = l.row(IconRef::Glyph(gl), s, if s == name { "" } else { name }, 0.0) {
-                l.ui.spot(r.inset(-10.0, 1.0), s, 11.0, Act::Desk(Do::Go(t)));
-            }
+            l.leads(gl, s, if s == name { "" } else { name }, Act::Desk(Do::Go(t)));
         }
     }
+    l.y = high(l.y, |a| crate::views::settings::found(l.ui, a, l.dry), l.w);
     for t in Topic::ALL {
         for (gl, s, to) in more(t).into_iter().filter(|m| hit(m.1)) {
             if !seen.insert(s) {
@@ -734,7 +905,7 @@ fn found(l: &mut List, q: &str) {
             if let Some(r) = l.row(IconRef::Glyph(gl), s, tr("Windows settings"), 24.0) {
                 let c = l.ui.c;
                 l.ui.p.icon(g::WINDOW, rect(r.right() - 22.0, r.y, 20.0, r.h), 13.0, c.faint);
-                l.ui.spot(r.inset(-10.0, 1.0), s, 11.0, page(to));
+                l.ui.spot(card(r), s, ROUND, page(to));
             }
         }
     }

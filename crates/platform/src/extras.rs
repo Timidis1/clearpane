@@ -4,6 +4,7 @@ use crate::fileop::menu_for;
 use crate::image::from_hbitmap;
 use crate::util::thread;
 use smooth_core::extras::{self, Page, Row};
+use std::cell::OnceCell;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -24,6 +25,8 @@ pub const OPTION: &str = "--extras";
 /// Longer than this nobody waits for a menu; the first one after a start of Windows may take longer.
 const PATIENCE: Duration = Duration::from_secs(6);
 const FIRST: Duration = Duration::from_secs(25);
+/// So many seconds without a key or the mouse.
+const PAUSE: u32 = 3;
 
 /// What the menu is about.
 #[derive(Clone, Debug, PartialEq)]
@@ -175,11 +178,20 @@ impl Helper {
 const HAVE: [&str; 14] = ["open", "openas", "runas", "cut", "copy", "paste", "delete", "rename", "properties", "copyaspath", "windows.modernshare", "windows.share", "display", "personalize"];
 const LINE: u32 = WM_APP + 1;
 
+/// Every kind of file brings in programs that open hidden windows, and for some PCs each of those holds up everything that is on
+/// screen for a moment. So it is done ahead only while nobody is there to notice, and not during a game or a film.
+fn nobody_looks() -> bool {
+    let free = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| ![QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&s));
+    free && crate::util::idle_seconds() >= PAUSE
+}
+
 /// The process of its own. Each line it is given is a menu to make, the number of what was chosen, or `close`.
 pub fn run() {
     unsafe {
         let _ = OleInitialize(None);
-        let Ok(owner) = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) else { return };
+        // Made with the first menu.
+        let owner = OnceCell::new();
+        let owner = || *owner.get_or_init(|| CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap_or_default());
         let mut msg = MSG::default();
         // There has to be a list of messages before anybody can write to it.
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
@@ -204,7 +216,7 @@ pub fn run() {
             format!("things\t{win}\\win.ini"),
             format!("things\t{win}\\notepad.exe"),
         ];
-        let _ = PostThreadMessageW(me, LINE, WPARAM(0), LPARAM(0));
+        let mut wait = SetTimer(None, 0, 300, None);
         let mut open: Option<Open> = None;
         let mut done: Option<Instant> = None;
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -224,8 +236,13 @@ pub fn run() {
                     Some(l) => match l.parse::<usize>() {
                         Ok(n) if n > 0 && done.is_none() => {
                             let Some(o) = &open else { return };
-                            let c =
-                                CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, hwnd: owner, lpVerb: PCSTR((n - 1) as *const u8), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+                            let c = CMINVOKECOMMANDINFO {
+                                cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+                                hwnd: owner(),
+                                lpVerb: PCSTR((n - 1) as *const u8),
+                                nShow: SW_SHOWNORMAL.0,
+                                ..Default::default()
+                            };
                             let _ = o.menu.InvokeCommand(&c);
                             done = Some(Instant::now());
                             SetTimer(None, 0, 500, None);
@@ -233,7 +250,7 @@ pub fn run() {
                         Ok(_) => {}
                         Err(_) => {
                             let _ = SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
-                            let (o, pages) = collect(l, owner).unwrap_or_default();
+                            let (o, pages) = collect(l, owner()).unwrap_or_default();
                             open = o;
                             let mut out = std::io::stdout();
                             // Without a page it means that there is none.
@@ -244,10 +261,13 @@ pub fn run() {
                     },
                 }
             }
-            if open.is_none() && done.is_none() {
+            if wait != 0 && open.is_none() && done.is_none() && nobody_looks() {
                 if let Some(l) = usual.pop() {
-                    let _ = collect(&l, owner);
-                    let _ = PostThreadMessageW(me, LINE, WPARAM(0), LPARAM(0));
+                    let _ = collect(&l, owner());
+                }
+                if usual.is_empty() {
+                    let _ = KillTimer(None, wait);
+                    wait = 0;
                 }
             }
             // Some of them open a window right here, or go on working for a while.

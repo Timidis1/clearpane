@@ -15,9 +15,9 @@ use smooth_core::removal::Remove;
 use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::toast::Click;
-use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_core::toast::{Click, Press};
+use smooth_core::{quickadd, rect, Rect};
+use smooth_platform::{apps, audio, clipboard, desks, knobs, media, net, notify, power, smirr, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -83,6 +83,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Hush(..)
+            | Act::TurnOff(_)
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
@@ -106,6 +107,16 @@ impl App {
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
+    }
+    fn smirr(&mut self) {
+        self.close(false);
+        if self.run.hands_off {
+            return;
+        }
+        if smirr::panel(&self.st.cfg.tools.smirr).is_none() {
+            self.say("Smirr", tr("That did not work"));
+        }
+        self.look_for_smirr();
     }
     /// Does something with the virtual desktops, or says that Windows did not take it.
     fn at_desks(&mut self, done: impl FnOnce() -> bool) {
@@ -323,6 +334,7 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::Smirr => self.smirr(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
             Act::NewDesktop => self.at_desks(desks::add),
@@ -494,6 +506,31 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteGrow(id) => self.grow((self.st.grown != Some(id)).then_some(id)),
+            Act::NoteMore(id) => {
+                self.st.untell(|t| t.note.id == id);
+                self.open(What::Home, Some(at.monitor), None);
+                self.st.tab = Tab::Notes;
+                self.st.unfolded = self.st.group_of(id);
+                self.grow(Some(id));
+            }
+            Act::NotePress(id, n) => self.push(id, n, at),
+            Act::TurnOff(id) => {
+                let from = self.st.notes.iter().chain(self.st.toasts().map(|t| &t.note)).filter(|n| self.st.sender(n) == id).map(|n| n.aumid.clone());
+                let mut all: Vec<_> = from.chain([id.clone()]).filter(|a| !a.is_empty()).collect();
+                all.sort_unstable();
+                all.dedup();
+                let gone = self.st.cards.iter().filter(|c| c.of.note().is_some_and(|t| self.st.sender(&t.note) == id)).map(|c| c.key).collect::<Vec<_>>();
+                for key in gone {
+                    self.st.cards.take(key, Instant::now());
+                }
+                util::thread("sender", move || {
+                    for a in all {
+                        notify::Leave::All.set(&a, false);
+                    }
+                });
+                self.dirty |= topic::NOTES;
+            }
             Act::Card(key) => match self.put_away(key) {
                 // After a while of focus: to the break that has begun, and to what came in the meantime.
                 Some(Popup::Note(Toast { to: To::Timer(true), .. })) => self.open(What::Home, Some(at.monitor), None),
@@ -608,6 +645,18 @@ impl App {
                 self.st.night = Some(on);
                 // Windows may miss one of two changes made at the same time.
                 self.later(Tick::Night, 150);
+                self.dirty |= topic::POWER;
+            }
+            Act::Sharing(on) => {
+                self.st.sharing = on;
+                util::thread("sharing", move || {
+                    knobs::share(on);
+                });
+                self.dirty |= topic::POWER;
+            }
+            Act::Captions(on) => {
+                self.st.captions = Some(on);
+                util::thread("captions", move || knobs::caption(on));
                 self.dirty |= topic::POWER;
             }
             Act::AllDark(on) => {
@@ -785,29 +834,9 @@ impl App {
                     self.say(tr("Copied"), &t);
                 }
             }
-            Act::Town(t) => {
-                self.st.drafts.insert(Field::Town, TextBox::default());
-                self.set_field(None);
-                self.set(|c| c.weather.town = Some(t));
-            }
-            Act::Follow(t) => {
-                self.st.drafts.insert(Field::Team, TextBox::default());
-                self.st.teams.clear();
-                self.set_field(None);
-                self.set(|c| c.follow(t));
-            }
-            Act::Discord(true) => {
-                self.set(|c| c.show_discord());
-                self.voice(true);
-            }
-            Act::Discord(false) => {
-                // First of all it has to stop, or it could write down again what is forgotten here.
-                self.discord = None;
-                crate::discord::forget(smooth_core::discord::app(&self.st.cfg.discord.app));
-                self.voice(false);
-            }
             Act::Call(c) => self.call(c),
-            Act::Here => jobs::here(&self.link),
+            // These are asked for in the window with the settings, which does them itself or has us do them.
+            Act::Town(_) | Act::Follow(_) | Act::Discord(_) | Act::Here | Act::Install | Act::ChooseTool(_) | Act::KeepSettings | Act::LoadSettings | Act::Claude(_) | Act::LookForUpdate => {}
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -816,49 +845,7 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::Install => {
-                if let Err(e) = crate::install::begin() {
-                    self.say(tr("That did not work"), &e.message());
-                }
-            }
-            Act::ChooseTool(t) => {
-                self.close(false);
-                jobs::choose_tool(&self.link, t);
-            }
-            Act::KeepSettings => {
-                self.close(false);
-                jobs::keep_settings(&self.link, self.st.cfg.clone());
-            }
-            Act::LoadSettings => {
-                self.close(false);
-                jobs::load_settings(&self.link);
-            }
-            Act::Claude(to) => {
-                let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
-                match &done {
-                    Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Ok(()) => {}
-                    Err(e) => self.say(tr("That did not work"), e),
-                }
-                if done.is_ok() || to == Claude::Off {
-                    self.set(|c| {
-                        c.ai.claude = to != Claude::Off;
-                        // Off is off: nothing is started either.
-                        c.ai.ask_claude &= c.ai.claude;
-                    });
-                }
-                self.after(Tick::Limits, 0);
-                self.st.claude_ready = crate::install::claude_ready();
-                self.dirty |= topic::VIEW | topic::LIMITS;
-            }
-            Act::LookForUpdate => self.look_for_update(),
-            Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-                    self.st.update.stage = Stage::Fetching(0.0);
-                    self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
-                }
-            }
+            Act::Update => self.take_update(),
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
@@ -1047,6 +1034,46 @@ impl App {
             _ => {}
         }
     }
+    /// Show all of one notification, ready for an answer if it takes one.
+    fn grow(&mut self, id: Option<u32>) {
+        self.st.grown = id;
+        self.st.drafts.remove(&Field::Reply);
+        let answers = id.and_then(|id| self.st.note(id)).is_some_and(|n| n.more.sends().is_some());
+        if answers || self.st.field == Some(Field::Reply) {
+            self.set_field(answers.then_some(Field::Reply));
+        }
+        self.dirty |= topic::NOTES | topic::VIEW;
+    }
+    /// A button of a notification. Its program gets to hear what was written, too.
+    fn push(&mut self, id: u32, n: usize, at: At) {
+        let Some(note) = self.st.note(id).cloned() else { return };
+        let Some(b) = note.more.buttons.get(n).cloned() else { return };
+        let written = self.st.draft(Field::Reply).trim().to_string();
+        if self.st.grown == Some(id) {
+            if b.sends && written.is_empty() {
+                return self.set_field(Some(Field::Reply));
+            }
+            self.grow(None);
+        }
+        self.dismiss(id);
+        match b.press {
+            Press::Dismiss => {}
+            Press::Open(link) => self.act(Act::Url(link), at),
+            Press::Tell(words) => {
+                let mut inputs = note.more.inputs.clone();
+                if let (Some(_), Some(first)) = (&note.more.hint, inputs.first_mut()) {
+                    first.1 = written;
+                }
+                let (from, link) = (self.st.sender(&note), self.link.clone());
+                self.expect();
+                util::thread("press", move || {
+                    if !notify::pressed(&note.aumid, &words, &inputs) {
+                        link.send(crate::jobs::Msg::Unheard(from));
+                    }
+                });
+            }
+        }
+    }
     /// Take away something that popped up.
     fn put_away(&mut self, key: u16) -> Option<Popup> {
         let n = self.st.cards.take(key, Instant::now())?;
@@ -1179,6 +1206,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Desk | Field::Computer | Field::Device | Field::Chimes | Field::Proxy | Field::Note => {}
+            Field::Reply => {
+                let to = self.st.grown.and_then(|id| Some((id, self.st.note(id)?.more.sends()?)));
+                if let Some((id, n)) = to.filter(|_| !text.is_empty()) {
+                    self.push(id, n, self.keyboard());
+                }
+            }
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1218,79 +1251,28 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
-            Field::Town => {
-                if let Some(t) = self.st.towns.first().cloned() {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| c.weather.town = Some(t));
-                }
-            }
-            Field::Team => {
-                if let Some(t) = self.st.teams.iter().find(|t| !self.st.cfg.sports.teams.iter().any(|x| x.same(t))).cloned() {
-                    clear(self);
-                    self.st.teams.clear();
-                    self.set_field(None);
-                    self.set(|c| c.follow(t));
-                }
-            }
-            Field::Calendar => {
-                let from = text.trim().trim_matches('"').to_string();
-                if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| {
-                        if !c.feeds.calendars.contains(&url) {
-                            c.feeds.calendars.push(url)
-                        }
-                    });
-                } else if !from.is_empty() {
-                    let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
-                    self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");
-                }
-            }
-            Field::Limits => {
-                // Explorer copies paths in quotes.
-                let from = text.trim().trim_matches('"').to_string();
-                if from.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| {
-                        if !c.ai.sources.contains(&from) {
-                            c.ai.sources.push(from)
-                        }
-                    });
-                } else if !from.is_empty() {
-                    self.say(tr("There is no such file"), &from);
-                }
-            }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            // These are in the window with the settings.
+            Field::Town | Field::Team | Field::Calendar | Field::Limits | Field::Name | Field::Words | Field::Engine | Field::Github => {}
         }
     }
-    /// Fields that hold a setting take effect when they are left.
+    pub fn take_update(&mut self) {
+        if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
+            self.st.update.stage = Stage::Fetching(0.0);
+            self.dirty |= topic::UPDATE;
+            crate::update::fetch(&self.link, r, self.run.trial);
+        }
+    }
+    /// A name takes effect when its field is left.
     pub fn commit_field(&mut self) {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
-        match f {
-            Field::FolderName => {
-                if let Some(id) = self.st.naming.take() {
-                    self.set(|c| c.bar.folders.rename(id, &t));
-                } else if let Some(id) = self.st.start_folder().map(|f| f.id) {
-                    self.arrange(|p| p.rename(id, &t));
-                }
-            }
-            Field::Name => self.set(|c| c.general.name = t),
-            Field::Words => self.set(|c| c.pill.words = t),
-            Field::Engine => {
-                let own = if t.is_empty() || t.contains("://") { t } else { format!("https://{t}") };
-                self.set(|c| c.search.own = own)
-            }
-            Field::Github => {
-                let name = feeds::github_user(&t).to_string();
-                self.set(|c| c.feeds.github = name)
-            }
-            _ => {}
+        if f != Field::FolderName {
+            return;
+        }
+        if let Some(id) = self.st.naming.take() {
+            self.set(|c| c.bar.folders.rename(id, &t));
+        } else if let Some(id) = self.st.start_folder().map(|f| f.id) {
+            self.arrange(|p| p.rename(id, &t));
         }
     }
 

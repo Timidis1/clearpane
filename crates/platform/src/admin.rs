@@ -1,5 +1,6 @@
 //! What only an administrator may change. The program starts itself once more for it, Windows asks the user, and that copy
 //! does one thing from this list and ends.
+use crate::dials::Dial;
 use crate::prefs;
 use crate::program::{self, Change, Who};
 use crate::services::{self, Turn};
@@ -24,6 +25,9 @@ pub enum Task {
     AutoZone(bool),
     SetClock,
     Rename(String),
+    Dial(Dial, u32),
+    /// By what Windows calls it.
+    Camera(String, bool),
     /// A program that starts for everybody, by its key.
     Start(String, bool),
     /// By its name.
@@ -41,6 +45,8 @@ impl Task {
             Task::AutoZone(on) => two("auto-zone", (*on as u8).to_string()),
             Task::SetClock => two("set-clock", "1".into()),
             Task::Rename(n) => two("rename", n.clone()),
+            Task::Dial(d, v) => two("dial", format!("{}:{v}", d.word())),
+            Task::Camera(id, on) => two(if *on { "camera" } else { "no-camera" }, id.bytes().map(|b| format!("{b:02x}")).collect()),
             Task::Service(n, how) => {
                 let what = match how {
                     Turn::Start => "service-start",
@@ -73,7 +79,12 @@ impl Task {
             "auto-zone" => Task::AutoZone(on()?),
             "set-clock" => Task::SetClock,
             "rename" => Task::Rename(value.to_string()).checked()?,
+            "dial" => {
+                let (d, v) = value.split_once(':')?;
+                Task::Dial(Dial::from_word(d)?, v.parse().ok()?).checked()?
+            }
             "start" | "no-start" => Task::Start(value.to_string(), what == "start").checked()?,
+            "camera" | "no-camera" => Task::Camera(plain(value)?, what == "camera"),
             "service-start" => Task::Service(plain(value)?, Turn::Start),
             "service-stop" => Task::Service(plain(value)?, Turn::Stop),
             "service-restart" => Task::Service(plain(value)?, Turn::Restart),
@@ -97,6 +108,7 @@ impl Task {
     fn checked(self) -> Option<Task> {
         match &self {
             Task::Rename(n) if !good_name(n) => None,
+            Task::Dial(d, v) if !d.shared() || !d.fits(*v) => None,
             Task::Start(k, _) if k.is_empty() || !k.bytes().all(|b| b.is_ascii_hexdigit()) => None,
             _ => Some(self),
         }
@@ -121,6 +133,9 @@ impl Task {
             Task::Start(k, on) => prefs::starters().iter().find(|s| s.shared && s.key() == *k).is_some_and(|s| prefs::let_start(s, *on)),
             // Only one of those that are there.
             Task::Service(n, how) => services::all().iter().any(|s| s.name == *n) && services::turn(n, *how),
+            // Only one of those that are there.
+            Task::Camera(id, on) => crate::cameras::cameras().iter().any(|c| c.id == *id) && tool("pnputil.exe", &format!("{} {id}", if *on { "/enable-device" } else { "/disable-device" })),
+            Task::Dial(d, v) => d.set(*v),
             Task::Program(who, c) => program::change(who, c),
             Task::Rename(n) => good_name(n) && unsafe { SetComputerNameExW(ComputerNamePhysicalDnsHostname, &HSTRING::from(n)) }.is_ok(),
         }
@@ -200,6 +215,8 @@ mod tests {
             Task::AutoZone(false),
             Task::SetClock,
             Task::Rename("LAKE-2".into()),
+            Task::Dial(Dial::Scheduler, 1),
+            Task::Camera(r"USB\VID_1&MI_00\6&2".into(), false),
             Task::Start("52756e2f61".into(), false),
             Task::Service("Some Service".into(), Turn::Restart),
             Task::Program(vec![(12, 133_000_000_000_000_000), (7, 5)], Change::Rank(4)),
@@ -213,6 +230,10 @@ mod tests {
             ("pause-updates", "36"),
             ("pause-updates", "x"),
             ("auto-time", "2"),
+            ("dial", "scheduler:2"),
+            ("dial", "hover:1"),
+            ("dial", "x:1"),
+            ("camera", "x y"),
             ("rename", "a b"),
             ("rename", "a & calc"),
             ("rename", ""),

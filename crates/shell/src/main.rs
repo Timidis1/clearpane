@@ -14,6 +14,7 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod live;
 mod overlay;
 mod pick;
 mod render;
@@ -95,13 +96,19 @@ fn main() {
             outlive();
             files::run(arg(1))
         }
+        "--choose" => {
+            outlive();
+            if files::choose(arg(1).parse().unwrap_or(0)).is_err() {
+                std::process::exit(1);
+            }
+        }
         "--tasks" => {
             outlive();
             desk::run(desk::Room::Tasks)
         }
         "--settings" => {
             outlive();
-            desk::run(desk::Room::Prefs(desk::Topic::from_word(arg(1)).unwrap_or(desk::Topic::Look)))
+            desk::run(desk::Room::Prefs(desk::Topic::from_word(arg(1)).unwrap_or(desk::Topic::System)))
         }
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::ID, env!("CARGO_PKG_VERSION")),

@@ -11,7 +11,7 @@ use smooth_platform::sessions::{self, Session};
 use smooth_platform::usage::{self, Used};
 use smooth_platform::{self as os, util, wins};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ROW: f32 = 38.0;
 const THIN: f32 = 32.0;
@@ -710,6 +710,46 @@ pub enum Ask {
 fn named(all: Vec<String>) -> Vec<(String, String)> {
     all.into_iter().map(|exe| (wins::describe(&exe), exe)).map(|(name, exe)| (exe, name)).collect()
 }
+/// When to measure next. All is counted from one measurement to the next, and over a few milliseconds the numbers are wild.
+struct Beat {
+    /// Milliseconds, 0 for never.
+    pace: u32,
+    rest: bool,
+    last: Instant,
+    due: Option<Instant>,
+}
+impl Beat {
+    const LEAST: Duration = Duration::from_millis(300);
+    fn new(pace: u32, now: Instant) -> Beat {
+        Beat { pace, rest: false, last: now, due: Some(now) }
+    }
+    /// How long to wait, if it is known.
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        self.due.filter(|_| !self.rest).map(|d| d.saturating_duration_since(now))
+    }
+    /// `first`: there is nothing to compare with yet, and somebody is waiting.
+    fn measured(&mut self, now: Instant, first: bool) {
+        self.last = now;
+        self.due = if first { Some(now + Duration::from_millis(120)) } else { self.next() };
+    }
+    fn next(&self) -> Option<Instant> {
+        (self.pace > 0).then(|| self.last + Duration::from_millis(self.pace as u64))
+    }
+    fn soon(&mut self) {
+        let soon = self.last + Self::LEAST;
+        self.due = Some(self.due.map_or(soon, |d| d.min(soon)));
+    }
+    fn set_pace(&mut self, pace: u32) {
+        self.pace = pace;
+        self.due = self.next();
+    }
+    fn set_rest(&mut self, rest: bool) {
+        if self.rest && !rest {
+            self.soon();
+        }
+        self.rest = rest;
+    }
+}
 /// Measures every second and tells.
 pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
     let (tx, rx) = channel();
@@ -718,11 +758,15 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
         let windows = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
         let (mut sampler, lister) = (os::tasks::Sampler::default(), wins::Lister::default());
         let mut known: HashSet<String> = HashSet::new();
-        let (mut turn, mut rest, mut pace, mut leaf, mut who) = (0u32, false, pace, leaf, None);
+        let (mut turn, mut beat, mut leaf, mut who) = (0u32, Beat::new(pace, Instant::now()), leaf, None);
+        // Something else is to be seen than before.
+        let mut turned = false;
         let mut groups_of: HashMap<String, String> = HashMap::new();
         let mut asked = false;
         loop {
-            if !rest {
+            let due = beat.wait(Instant::now()).is_some_and(|d| d.is_zero());
+            if due {
+                beat.measured(Instant::now(), turn == 0);
                 let (load, mut procs) = sampler.read();
                 let mut shown: HashMap<u32, Shown> = HashMap::new();
                 for (w, _) in lister.list(true) {
@@ -748,10 +792,13 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
                     let link = link.clone();
                     util::thread("names", move || link.send(Msg::Desk(News::Names(named(new)))));
                 }
-                if turn > 0 && matches!(leaf, Leaf::Details | Leaf::Users) {
+                turn += 1;
+            }
+            if (due || std::mem::take(&mut turned)) && !beat.rest && turn > 1 {
+                if matches!(leaf, Leaf::Details | Leaf::Users) {
                     link.send(Msg::Desk(News::Owners(program::owners(), sessions::all())));
                 }
-                if turn > 0 && leaf == Leaf::Services {
+                if leaf == Leaf::Services {
                     let mut v = services::all();
                     if groups_of.is_empty() {
                         link.send(Msg::Desk(News::Services(v.clone())));
@@ -763,7 +810,6 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
                 if let Some(pid) = who {
                     link.send(Msg::Desk(News::About(Box::new(program::about(pid)))));
                 }
-                turn += 1;
             }
             if leaf == Leaf::History && !asked {
                 asked = true;
@@ -794,14 +840,17 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
                     let _ = smooth_core::store::save(&file, &keep);
                 });
             }
-            let wait = if turn < 2 { 120 } else { pace };
-            let ask = if rest || wait == 0 { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { rx.recv_timeout(Duration::from_millis(wait as u64)) };
+            let ask = match beat.wait(Instant::now()) {
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(d) => rx.recv_timeout(d),
+            };
             match ask {
-                Ok(Ask::Rest(on)) => rest = on,
-                Ok(Ask::Now) | Err(RecvTimeoutError::Timeout) => {}
-                Ok(Ask::Pace(p)) => pace = p,
-                Ok(Ask::Leaf(l)) => leaf = l,
-                Ok(Ask::About(p)) => who = p,
+                Ok(Ask::Rest(on)) => beat.set_rest(on),
+                Ok(Ask::Now) => beat.soon(),
+                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Ask::Pace(p)) => beat.set_pace(p),
+                Ok(Ask::Leaf(l)) => (leaf, turned) = (l, true),
+                Ok(Ask::About(p)) => (who, turned) = (p, true),
                 Ok(Ask::Change(name, who, c)) => {
                     let how = match c {
                         Change::End => os::tasks::end(&who.iter().map(|w| w.0).collect::<Vec<_>>()),
@@ -809,6 +858,7 @@ pub fn start(link: &Link, pace: u32, leaf: Leaf) -> Sender<Ask> {
                         _ => os::tasks::End::Refused,
                     };
                     link.send(Msg::Desk(News::Changed(name, who, c, how)));
+                    beat.soon();
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -1007,6 +1057,32 @@ pub fn demo_tasks(st: &mut State) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pulling_the_window_about_does_not_measure_more_often() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        let mut b = Beat::new(1000, t);
+        assert_eq!(b.wait(t), Some(ms(0)));
+        b.measured(t, false);
+        for n in 1..900 {
+            b.set_rest(false);
+            assert_eq!(b.wait(t + ms(n)), Some(ms(1000 - n)));
+        }
+        // Asked for, or back from the taskbar: soon, and still not at once.
+        b.soon();
+        assert_eq!(b.wait(t + ms(10)), Some(ms(290)));
+        b.measured(t, false);
+        b.set_rest(true);
+        assert_eq!(b.wait(t + ms(5000)), None);
+        b.set_rest(false);
+        assert_eq!(b.wait(t + ms(5000)), Some(ms(0)));
+        // Paused, it only looks when asked.
+        b.set_pace(0);
+        assert_eq!(b.wait(t), None);
+        b.soon();
+        assert_eq!(b.wait(t), Some(ms(300)));
+        b.measured(t, false);
+        assert_eq!(b.wait(t), None);
+    }
     use super::tools::{endable, is_explorer};
     use super::*;
     fn some() -> State {

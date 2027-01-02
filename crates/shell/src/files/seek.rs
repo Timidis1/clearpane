@@ -112,7 +112,7 @@ impl App {
             if let Some((by, down)) = by {
                 files::sort(v, by, down);
             }
-            files::group(v, group, by.unwrap_or((By::Name, false)), self.today());
+            files::group(v, group, by.unwrap_or((By::Name, false)), self.today(), self.first_day());
         } else if *self.trail.here() == Place::Net {
             files::sort(v, By::Name, false);
         }
@@ -126,6 +126,7 @@ impl App {
             self.seek_by = Some((by, down));
         } else {
             (self.manner.by, self.manner.down) = (by, down);
+            self.keep_way();
         }
         self.again();
     }
@@ -134,6 +135,7 @@ impl App {
             self.seek_group = by;
         } else {
             self.manner.group = by;
+            self.keep_way();
         }
         self.again();
     }
@@ -423,8 +425,9 @@ impl App {
         match self.view() {
             View::Photos => Some(rect(r.x + 8.0, r.y + 8.0, 20.0, 20.0)),
             _ if !self.habits.boxes => None,
-            View::Details | View::List => Some(rect(r.x + 9.0, r.cy() - 9.0, 18.0, 18.0)),
+            View::Details | View::List | View::Small => Some(rect(r.x + 9.0, r.cy() - 9.0, 18.0, 18.0)),
             View::Tiles => Some(rect(r.right() - 26.0, r.y + 7.0, 18.0, 18.0)),
+            View::Content => Some(rect(r.x + 9.0, r.cy() - 9.0, 18.0, 18.0)),
             _ => Some(rect(r.x + 6.0, r.y + 6.0, 20.0, 20.0)),
         }
     }

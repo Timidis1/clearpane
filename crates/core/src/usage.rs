@@ -1,6 +1,7 @@
 //! How much of an AI plan is used up, read from what the tools leave on this PC.
 use crate::config::{Ai, Number, Showing};
 use crate::date::{Date, DAY};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod asked;
@@ -11,7 +12,7 @@ pub use asked::{claude_report, codex_report, Report};
 pub use money::Money;
 pub use orca::orca;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Window {
     /// What is limited, when it is not simply everything: a model, a feature.
     pub label: String,
@@ -25,7 +26,7 @@ pub struct Window {
 }
 
 /// One account somewhere.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     /// Stays the same from one reading to the next, whoever did the reading.
     pub id: String,

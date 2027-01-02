@@ -483,7 +483,8 @@ pub fn english(shown: &str) -> Option<&'static str> {
 }
 /// The languages that have the texts of Clearpane as well as those of Smooth.
 const WHOLE: [&str; 15] = ["cs", "de", "es", "fr", "hu", "it", "ja", "ko", "pl", "pt", "ru", "tr", "vi", "zh-cn", "zh-tw"];
-/// The texts that are only ours. The other languages came with Smooth and show these in English until somebody translates them.
+/// The texts of Clearpane that the other languages still wait for. They show these in English until somebody translates them.
+/// Since the end of 2026 none is missing, and a new one is put here until it is known everywhere.
 const UNTRANSLATED: &str = include_str!("untranslated.txt");
 /// Whether every language other than English has this text, apart from ours that some do not have yet.
 pub fn known(en: &str) -> bool {

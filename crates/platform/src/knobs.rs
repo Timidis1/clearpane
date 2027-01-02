@@ -27,6 +27,15 @@ pub enum Knob {
     Predictions,
     Mono,
     Proxy,
+    /// Tips and more on the lock screen.
+    Facts,
+    /// What notifications may do, and those of Windows itself.
+    Sounds,
+    Locked,
+    LockedCalls,
+    Welcome,
+    Suggestions,
+    Tips,
 }
 struct Place {
     path: &'static str,
@@ -37,7 +46,7 @@ struct Place {
     usual: bool,
 }
 impl Knob {
-    pub const ALL: [Knob; 19] = [
+    pub const ALL: [Knob; 26] = [
         Knob::Advertising,
         Knob::SiteLanguages,
         Knob::Launches,
@@ -57,6 +66,13 @@ impl Knob {
         Knob::Predictions,
         Knob::Mono,
         Knob::Proxy,
+        Knob::Facts,
+        Knob::Sounds,
+        Knob::Locked,
+        Knob::LockedCalls,
+        Knob::Welcome,
+        Knob::Suggestions,
+        Knob::Tips,
     ];
     fn place(self) -> Place {
         let p = |path, names, usual| Place { path, names, on: 1, off: 0, usual };
@@ -80,6 +96,13 @@ impl Knob {
             Knob::Autocorrect => p(r"Software\Microsoft\TabletTip\1.7", &["EnableAutocorrection"], true),
             Knob::Predictions => p(r"Software\Microsoft\Input\Settings", &["EnableHwkbTextPrediction"], false),
             Knob::Mono => p(r"Software\Microsoft\Multimedia\Audio", &["AccessibilityMonoMixState"], false),
+            Knob::Sounds => p(NOTIFY, &["NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND"], true),
+            Knob::Locked => p(NOTIFY, &["NOC_GLOBAL_SETTING_ALLOW_TOASTS_ABOVE_LOCK"], true),
+            Knob::LockedCalls => p(NOTIFY, &["NOC_GLOBAL_SETTING_ALLOW_CRITICAL_TOASTS_ABOVE_LOCK"], true),
+            Knob::Welcome => p(CONTENT, &["SubscribedContent-310093Enabled"], true),
+            Knob::Suggestions => p(r"Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement", &["ScoobeSystemSettingEnabled"], true),
+            Knob::Tips => p(CONTENT, &["SubscribedContent-338389Enabled"], true),
+            Knob::Facts => p(CONTENT, &["RotatingLockScreenOverlayEnabled", "SubscribedContent-338387Enabled"], true),
             Knob::Proxy => p(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", &["ProxyEnable"], false),
         }
     }
@@ -97,11 +120,13 @@ impl Knob {
         done
     }
 }
+const NOTIFY: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+const CONTENT: &str = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
 const SENSE: &str = r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy";
 const PAD: &str = r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad";
 
 /// Whoever keeps these in mind reads them again.
-fn tell(what: &str) {
+pub(crate) fn tell(what: &str) {
     let what = HSTRING::from(what);
     unsafe {
         SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(what.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None);
@@ -208,9 +233,19 @@ pub enum Right {
     Videos,
     Music,
     Files,
+    PhoneCalls,
+    Tasks,
+    Radios,
+    Devices,
+    Diagnostics,
+    Downloads,
+    Capture,
+    Borderless,
+    Models,
+    Passkeys,
 }
 impl Right {
-    pub const ALL: [Right; 15] = [
+    pub const ALL: [Right; 25] = [
         Right::Place,
         Right::Camera,
         Right::Microphone,
@@ -226,6 +261,16 @@ impl Right {
         Right::Videos,
         Right::Music,
         Right::Files,
+        Right::PhoneCalls,
+        Right::Tasks,
+        Right::Radios,
+        Right::Devices,
+        Right::Diagnostics,
+        Right::Downloads,
+        Right::Capture,
+        Right::Borderless,
+        Right::Models,
+        Right::Passkeys,
     ];
     fn word(self) -> &'static str {
         match self {
@@ -244,7 +289,21 @@ impl Right {
             Right::Videos => "videosLibrary",
             Right::Music => "musicLibrary",
             Right::Files => "broadFileSystemAccess",
+            Right::PhoneCalls => "phoneCall",
+            Right::Tasks => "userDataTasks",
+            Right::Radios => "radios",
+            Right::Devices => "bluetoothSync",
+            Right::Diagnostics => "appDiagnostics",
+            Right::Downloads => "downloadsFolder",
+            Right::Capture => "graphicsCaptureProgrammatic",
+            Right::Borderless => "graphicsCaptureWithoutBorder",
+            Right::Models => "systemAIModels",
+            Right::Passkeys => "passkeys",
         }
+    }
+    /// Older versions of Windows do not ask for all of them.
+    pub fn there(self) -> bool {
+        reg_text(HKEY_LOCAL_MACHINE, &self.path().replacen("Software", "SOFTWARE", 1), "Value").is_some()
     }
     fn path(self) -> String {
         format!(r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{}", self.word())
@@ -281,6 +340,32 @@ pub fn set_consent(r: Right, app: Option<&str>, on: bool) -> bool {
         path = format!(r"{path}\{a}");
     }
     reg_set_text(HKEY_CURRENT_USER, &path, "Value", if on { "Allow" } else { "Deny" }).is_ok()
+}
+
+const SHARES: &str = r"Software\Microsoft\Windows\CurrentVersion\CDP";
+/// Whether devices nearby may send something. Windows keeps 0 for nobody, 1 for one's own devices and 2 for everyone.
+pub fn sharing() -> bool {
+    crate::util::reg_u32(HKEY_CURRENT_USER, SHARES, "NearShareChannelUserAuthzPolicy").is_some_and(|v| v > 0)
+}
+/// Switched on it is only for one's own devices. Whoever wants everyone says so in the settings of Windows.
+pub fn share(on: bool) -> bool {
+    let put = |name, v| crate::util::reg_set_u32(HKEY_CURRENT_USER, SHARES, name, v).is_ok();
+    put("NearShareChannelUserAuthzPolicy", on as u32) && (!on || put("CdpSessionUserAuthzPolicy", 1))
+}
+fn captions_window() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    unsafe { FindWindowW(windows::core::w!("LiveCaptionsDesktopWindow"), None) }.ok().map(|h| h.0 as isize)
+}
+/// Whether the live captions are on the screen, where Windows has them.
+pub fn captions() -> Option<bool> {
+    std::path::Path::new(&crate::util::system("LiveCaptions.exe")).is_file().then(|| captions_window().is_some())
+}
+pub fn caption(on: bool) {
+    match captions_window() {
+        None if on => drop(crate::util::run(&crate::util::system("LiveCaptions.exe"), "", false)),
+        Some(h) if !on => crate::wins::close(h),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

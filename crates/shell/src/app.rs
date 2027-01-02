@@ -1,7 +1,7 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
 use crate::ask::Audience;
-use crate::icons::FACE;
+use crate::icons::{FACE, SCENE};
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
@@ -58,6 +58,8 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    /// Tell the window with the settings what is new.
+    Live,
     Second,
     /// The next second on the clock of the bar.
     Clock,
@@ -119,8 +121,6 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
-    Towns,
-    Teams,
     Rescan,
     /// Switch night light, once the clicks have stopped.
     Night,
@@ -410,6 +410,8 @@ pub struct App {
     visible: bool,
     sports: Sports,
     pub discord: Option<crate::discord::Talk>,
+    /// The window with the settings, while it is open.
+    pub listener: Option<crate::live::Listener>,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
@@ -609,6 +611,7 @@ impl App {
             visible: true,
             sports: Sports::default(),
             discord: None,
+            listener: None,
             looks: 0,
             listening: None,
             mixing: false,
@@ -681,6 +684,7 @@ impl App {
         }
         a.voice(false);
         a.look_at_keyboard();
+        a.look_for_smirr();
         a.look_for_drives();
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
@@ -771,6 +775,9 @@ impl App {
             self.tell();
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
+            if self.listener.is_some() && !self.waiting(Tick::Live) {
+                self.after(Tick::Live, 200);
+            }
             self.refresh(dirty);
             if self.renew_tip() {
                 self.refresh(topic::VIEW);
@@ -1004,6 +1011,7 @@ impl App {
                 }
                 self.power();
                 self.look_at_keyboard();
+                self.look_for_smirr();
                 self.screen_time();
                 if self.st.cfg.look.sun && !self.run.trial && !self.run.hands_off {
                     let dark = night(&self.st.cfg);
@@ -1169,21 +1177,6 @@ impl App {
                     jobs::files(&self.link, q, self.st.cfg.search.everything);
                 }
             }
-            Tick::Towns => {
-                let q = self.st.draft(Field::Town).trim().to_string();
-                if q.chars().count() >= 2 {
-                    jobs::towns(&self.link, &q);
-                }
-            }
-            Tick::Teams => {
-                let q = self.st.draft(Field::Team).trim().to_string();
-                if q.chars().count() >= 2 {
-                    jobs::teams(&self.link, q);
-                } else {
-                    self.st.teams.clear();
-                    self.dirty |= topic::VIEW;
-                }
-            }
             Tick::Rescan => {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
@@ -1260,7 +1253,8 @@ impl App {
             }
             Tick::Limits => {
                 let by = match self.panel() {
-                    Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
+                    Some(What::Widget(Island::Ai)) => Audience::Panel,
+                    _ if self.listens(&[Page::Ai]) => Audience::Panel,
                     _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
                     _ => Audience::Nobody,
                 };
@@ -1284,14 +1278,12 @@ impl App {
                 }
             }
             Tick::Save => self.save(),
+            Tick::Live => self.tell_listener(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
             Tick::Settled => {
-                if let Some(size) = self.st.size.take() {
-                    self.set(|c| c.general.size = size);
-                }
                 self.reserve();
                 self.look_around();
             }
@@ -1358,7 +1350,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1481,11 +1473,7 @@ impl App {
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
-            Ev::Part(n, v) => {
-                if let Some(p) = crate::desk::Part::ALL.get(n) {
-                    self.set(|c| p.apply(c, v));
-                }
-            }
+            Ev::Say(h, b) => self.told(h, &b),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
@@ -1564,6 +1552,19 @@ impl App {
     fn look_for_drives(&self) {
         if self.st.cfg.quick.drives {
             jobs::drives(&self.link);
+        }
+    }
+    /// Its button comes and goes with the program, and keeps its place meanwhile.
+    pub fn look_for_smirr(&mut self) {
+        if self.run.hands_off {
+            return;
+        }
+        let at = smooth_platform::smirr::find(&self.st.cfg.tools.smirr);
+        if at.is_some() != std::mem::replace(&mut self.st.smirr, at.is_some()) {
+            self.dirty = topic::ALL;
+        }
+        if let Some(path) = at.filter(|p| *p != self.st.cfg.tools.smirr) {
+            self.set(|c| c.tools.smirr = path);
         }
     }
     /// See what the window in front is typed into with, if anybody can see the answer.
@@ -2020,7 +2021,6 @@ impl App {
             }
             Msg::Words(found) => self.words(found),
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
-            Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
             Msg::Weather(_, w) => match w {
@@ -2031,21 +2031,6 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Here(_, Some((lat, lon))) => {
-                let town = smooth_core::feeds::Town { name: tr("Where I am").into(), region: String::new(), lat, lon };
-                self.set(|c| c.weather.town = Some(town));
-            }
-            Msg::Here(..) => self.say(tr("Windows does not tell where you are"), tr("Allow location access for desktop apps")),
-            Msg::Towns(_, v) => {
-                st.towns = v;
-                self.dirty |= topic::VIEW;
-            }
-            Msg::Teams(q, v) => {
-                if st.draft(Field::Team).trim() == q {
-                    st.teams = v;
-                    self.dirty |= topic::VIEW;
-                }
-            }
             Msg::Sports(s) => self.scores(s),
             Msg::Streaming(on) => {
                 if st.discord.streaming != on {
@@ -2095,7 +2080,7 @@ impl App {
             }
             Msg::Updated(Err(e)) => {
                 // These say it themselves.
-                if !matches!(self.panel(), Some(What::Update | What::Settings(Page::General | Page::About))) {
+                if self.panel() != Some(&What::Update) && !self.listens(&[Page::About]) {
                     self.say(tr("That did not work"), &e);
                 }
                 self.st.update.stage = Stage::Failed(e);
@@ -2131,18 +2116,8 @@ impl App {
                     c.bar.start_button = StartButton::Picture;
                 }
             }),
-            Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
-            Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
-            Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
-            Msg::Loaded(None) => self.say(tr("That did not work"), tr("This file does not hold settings of Smooth")),
-            Msg::Loaded(Some(new)) => {
-                // Which programs start is not for a file to say that may come from somebody else.
-                self.set(|c| {
-                    let general = smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() };
-                    *c = Config { general, tools: std::mem::take(&mut c.tools), ..*new };
-                });
-                self.say(tr("The settings are loaded"), "");
-            }
+            // Only the window with the settings asks for these.
+            Msg::Towns(..) | Msg::Here(..) | Msg::Teams(..) | Msg::ChosenTool(..) | Msg::Kept(_) | Msg::Loaded(_) => {}
             Msg::Picked(p) => self.picked(p),
             Msg::Desk(_) => {}
             Msg::Desktop(os::desktop::Event::Asked(s)) => self.desktop_menu(s),
@@ -2509,6 +2484,11 @@ impl App {
             os::cabinet::instead(crate::folders::open);
         }
         os::cabinet::ON.store(files && !self.run.hands_off, Relaxed);
+        let asks = !self.run.trial && g.replace_dialogs && !self.run.hands_off;
+        if asks {
+            os::dialog::instead(crate::folders::choose);
+        }
+        os::dialog::ON.store(asks, Relaxed);
         keys::TASKS.store(on && g.replace_tasks, Relaxed);
         keys::SETTINGS.store(on && g.replace_settings, Relaxed);
         keys::CONTEXT.store(on && g.replace_menu, Relaxed);
@@ -2841,10 +2821,6 @@ impl App {
         if self.game || changed || moved {
             self.leave_to_game();
         }
-        // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::covers(front, p.monitor)) {
-            self.close(false);
-        }
         self.aside();
         self.surface();
         self.banners();
@@ -3008,6 +2984,16 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        // They have a window of their own.
+        if let What::Settings(p) = what {
+            self.close(false);
+            if !self.run.hands_off {
+                util::thread("open", move || {
+                    crate::desk::open(crate::desk::Room::Prefs(crate::desk::Topic::of(p)));
+                });
+            }
+            return;
+        }
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -3060,16 +3046,13 @@ impl App {
         self.st.monitor = monitor;
         self.show_focus(None);
         self.set_field(None);
-        // Choosing a page ends the search, also the one that was open before it.
-        self.st.drafts.remove(&Field::Find);
         if fresh {
             if what == What::Start {
                 self.theirs.opened();
             }
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        // Choosing the page that is there already ends a search for a setting.
-        if fresh || was || matches!(what, What::Settings(_)) {
+        if fresh || was {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
@@ -3161,7 +3144,7 @@ impl App {
                     self.st.tab = Tab::Stash;
                 }
                 self.st.day = self.st.today();
-                self.st.unfolded = None;
+                (self.st.unfolded, self.st.grown) = (None, None);
                 self.st.now = util::local_now();
             }
             What::Quick(q) => {
@@ -3175,6 +3158,7 @@ impl App {
                     Quick::Main => {
                         self.look_for_drives();
                         self.st.all_dark = util::all_dark();
+                        (self.st.sharing, self.st.captions) = (os::knobs::sharing(), os::knobs::captions());
                         // Until it is written down, our own change is the newer one.
                         if !self.waiting(Tick::Night) {
                             self.st.night = os::night::get();
@@ -3198,15 +3182,6 @@ impl App {
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
-            }
-            What::Settings(_) => {
-                self.st.drafts.remove(&Field::Find);
-                let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
-                    self.st.drafts.insert(f, TextBox::new(t));
-                }
-                self.st.autostart = crate::install::autostart();
-                self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
         }
@@ -3423,9 +3398,6 @@ impl App {
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
             self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
         }
-        if what == What::Menu(Menu::Fonts) {
-            self.st.fonts = self.gfx.shared.families();
-        }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.show_focus(None);
@@ -3468,8 +3440,14 @@ impl App {
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
-                self.st.notes = v;
+                // Some may only pop up, and wait nowhere.
+                let (listed, rest): (Vec<_>, Vec<_>) = v.into_iter().partition(|n| notify::Leave::Listed.allows(&n.aumid));
+                let passing: Vec<_> = rest.into_iter().filter(|n| new.contains(&n.id)).collect();
+                self.st.notes = listed;
                 self.st.meet_senders();
+                if self.st.grown.is_some_and(|id| self.st.note(id).is_none()) {
+                    self.st.grown = None;
+                }
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3480,7 +3458,9 @@ impl App {
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
-                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.mutes(n)).cloned().collect();
+                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(SCENE).is_none_or(|p| notes.iter().any(|n| n.more.picture.as_deref() == Some(p))));
+                let fresh = self.st.notes.iter().chain(&passing).filter(|n| new.contains(&n.id) && !self.st.mutes(n));
+                let fresh: Vec<_> = fresh.filter(|n| notify::Leave::All.allows(&n.aumid) && notify::Leave::Banner.allows(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     // Windows shows it, with buttons that ours does not have.
                     if n.asks && wins::NO_BANNERS.load(Relaxed) {
@@ -3505,7 +3485,8 @@ impl App {
         self.st.cfg.alerts.quiet_shared && os::privacy::shared()
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
+        let alerts = &self.st.cfg.alerts;
+        alerts.do_not_disturb || alerts.rests((self.st.now.rem_euclid(86_400) / 60) as u16) || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -3543,7 +3524,8 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.alerts.in_pill && !self.quiet() {
+        let first = !n.aumid.is_empty() && self.st.cfg.alerts.priority.contains(&n.aumid) && !self.shared();
+        if self.st.cfg.alerts.in_pill && (first || !self.quiet()) {
             // Windows shows it already. A balloon has no number, and Windows may have no banner for it.
             if n.id != 0 && wins::NO_BANNERS.load(Relaxed) && self.st.cfg.alerts.by_windows.contains(&n.aumid) {
                 return;
@@ -3591,7 +3573,20 @@ impl App {
         if alerts.flashing && !told && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id) {
             let app = self.st.app_name(id);
             let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
+            self.toast(notify::Note {
+                id: 0,
+                app: app.clone(),
+                aumid: id.into(),
+                title: app,
+                body,
+                at: util::now(),
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                more: Default::default(),
+            });
             for t in self.st.cards.iter_mut().filter_map(Popup::toast).filter(|t| t.note.id == 0 && t.note.aumid == id) {
                 t.to = To::Flash;
             }
@@ -3657,6 +3652,7 @@ impl App {
             source: None,
             tray: None,
             asks: false,
+            more: Default::default(),
         };
         let mut t = Toast { note: n, to: To::Sender };
         dress(&mut t);
@@ -3786,7 +3782,7 @@ impl App {
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false, more: Default::default() });
                 }
             }
         }
@@ -4187,7 +4183,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            let ours = (g.replace_files, g.replace_tasks, g.replace_settings, g.replace_menu, g.replace_popups, g.title_bars);
+            let ours = (g.replace_files, g.replace_tasks, g.replace_settings, g.replace_menu, g.replace_popups, g.replace_dialogs, g.title_bars);
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
             (ours, hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
@@ -4409,6 +4405,7 @@ impl App {
         self.screens.clear();
         if !self.run.trial && !self.run.hands_off {
             os::cabinet::ON.store(false, Relaxed);
+            os::dialog::ON.store(false, Relaxed);
             crate::folders::give_back();
             os::frames::set(None);
         }

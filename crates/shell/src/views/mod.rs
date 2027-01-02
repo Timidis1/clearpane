@@ -9,6 +9,7 @@ pub mod menu;
 pub mod note;
 pub mod quick;
 pub mod settings;
+pub mod smirr;
 pub mod sports;
 pub mod start;
 pub mod switcher;
@@ -88,7 +89,6 @@ pub fn title(st: &State, w: &What) -> String {
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::End(p)) => menu::ending(st, p),
-        What::Menu(Menu::Reset(p)) => settings::reset(*p).0.into(),
         What::Menu(Menu::Keyboard) => tr("Keyboard language").into(),
         What::Menu(Menu::Desktops) => tr("Virtual desktops").into(),
         What::Menu(_) => tr("Menu").into(),
@@ -106,7 +106,7 @@ pub fn topics(w: &What) -> u64 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop) => 0,
+        What::Island(I::ShowDesktop | I::Smirr) => 0,
         What::Island(I::Desktops) => APPS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory) => MEMORY,
@@ -204,10 +204,8 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).trim().is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
-        What::Desk(crate::desk::Room::Prefs(t)) => ("desk".into(), format!("{t:?}{}", st.desk.starting)),
+        What::Desk(crate::desk::Room::Prefs(t)) => ("desk".into(), if st.draft(Field::Find).trim().is_empty() { format!("{t:?}{}", st.desk.starting) } else { "find".into() }),
         What::Menu(Menu::Desktop(Part::More(_))) => (format!("{w:?}"), format!("{}", st.extras.len())),
-        What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tip(_) => ("tip".into(), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
@@ -246,7 +244,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Joined => discord::size(st, sh),
-        What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
+        // It has a window of its own.
+        What::Settings(_) => (0.0, 0.0),
         What::Welcome(_) => welcome::SIZE,
         What::Desk(r) => crate::desk::size(*r),
     }
@@ -303,7 +302,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
         }
         What::Joined => discord::draw(ui),
-        What::Settings(p) => settings::draw(ui, *p),
+        What::Settings(_) => {}
         What::Welcome(n) => welcome::draw(ui, *n),
         What::Desk(r) => crate::desk::draw(ui, *r),
     }
@@ -329,7 +328,6 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::BarFolder(id) => start::bar_folder_body(ui, *id),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
-        What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Desk(r) => crate::desk::body(ui, *r),
         What::Menu(m) => menu::body(ui, m),
@@ -351,7 +349,8 @@ mod tests {
         assert_eq!(change(&home, &todo), Change::Content);
         st.month = true;
         assert_eq!(change(&todo, &key(&st, &What::Home, 0)), Change::InPlace);
-        assert_eq!(change(&key(&st, &What::Settings(Page::General), 0), &key(&st, &What::Settings(Page::Look), 0)), Change::Content);
+        let prefs = |t| What::Desk(crate::desk::Room::Prefs(t));
+        assert_eq!(change(&key(&st, &prefs(crate::desk::Topic::General), 0), &key(&st, &prefs(crate::desk::Topic::Glass), 0)), Change::Content);
         let clips = key(&st, &What::Clips, 0);
         st.sort = smooth_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips, 0)), Change::Content);
@@ -360,7 +359,7 @@ mod tests {
         assert_eq!(change(&start, &key(&st, &What::Start, 0)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main), 0), &key(&st, &What::Quick(Quick::Wifi), 0)), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0), 0), &key(&st, &What::Welcome(1), 0)), Change::Page);
-        assert_eq!(change(&home, &key(&st, &What::Settings(Page::General), 0)), Change::Page);
+        assert_eq!(change(&home, &key(&st, &prefs(crate::desk::Topic::General), 0)), Change::Page);
         let tip = |t: &str| What::Tip(t.into());
         assert_eq!(change(&key(&st, &tip("12 MB/s"), 0), &key(&st, &tip("13 MB/s"), 0)), Change::InPlace);
         assert!(flows(&tip("#ff0000"), &tip("#ff0011")) && !flows(&tip("One icon"), &tip("Another")));

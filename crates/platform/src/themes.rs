@@ -30,6 +30,8 @@ pub struct Colours {
     pub apps_dark: bool,
     pub windows_dark: bool,
     pub themes: Vec<Choice>,
+    /// Those for more contrast.
+    pub contrasts: Vec<Choice>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choice {
@@ -56,6 +58,7 @@ fn recent() -> Vec<u32> {
 /// Slow: asks for every theme.
 pub fn colours() -> Colours {
     let is = |path, name, v| reg_u32(HKEY_CURRENT_USER, path, name) == Some(v);
+    let (themes, contrasts) = themes();
     Colours {
         accent: reg_u32(HKEY_CURRENT_USER, DWM, "AccentColor").map_or(0x0078D4, turned),
         auto: reg_u32(HKEY_CURRENT_USER, DESKTOP, "AutoColorization").is_some_and(|v| v != 0),
@@ -64,7 +67,8 @@ pub fn colours() -> Colours {
         on_titles: is(DWM, "ColorPrevalence", 1),
         apps_dark: is(PERSONAL, "AppsUseLightTheme", 0),
         windows_dark: is(PERSONAL, "SystemUsesLightTheme", 0),
-        themes: themes(),
+        themes,
+        contrasts,
     }
 }
 
@@ -166,13 +170,14 @@ fn expand(s: &str) -> String {
     let n = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut b)) } as usize;
     b.get(..n.saturating_sub(1)).map_or(s.into(), String::from_utf16_lossy)
 }
-/// The files behind them, without those for more contrast.
-fn files() -> Vec<Theme> {
+/// The files behind them: those for more contrast, or all others.
+fn files(contrast: bool) -> Vec<Theme> {
     let dir = |var: &str, rest: &str| PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest);
     let own = dir("LOCALAPPDATA", r"Microsoft\Windows\Themes");
     // One from a pack has a folder of its own.
     let packs = std::fs::read_dir(&own).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir());
     let dirs: Vec<PathBuf> = [own.clone()].into_iter().chain(packs).chain([dir("SystemRoot", r"Resources\Themes")]).collect();
+    let dirs = if contrast { vec![dir("SystemRoot", r"Resources\Ease of Access Themes")] } else { dirs };
     let mut out = vec![];
     for f in dirs.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()) {
         if !f.extension().is_some_and(|e| e.eq_ignore_ascii_case("theme")) {
@@ -194,23 +199,27 @@ fn files() -> Vec<Theme> {
     }
     out
 }
-fn themes() -> Vec<Choice> {
-    let mut known = files();
+fn themes() -> (Vec<Choice>, Vec<Choice>) {
+    let (mut known, strong) = (files(false), files(true));
     let names = manager(|m| unsafe {
         let (mut n, mut now) = (0, -1);
         m.get_theme_count(&mut n).ok().ok()?;
         let _ = m.get_current_theme(&mut now);
         Some((0..n).filter_map(|i| Some((i, name(m, i)?, i == now))).collect::<Vec<_>>())
     });
-    let mut out = vec![];
+    let (mut out, mut contrasts) = (vec![], vec![]);
     for (n, name, on) in names.unwrap_or_default() {
+        if strong.iter().any(|t| t.name == name) {
+            contrasts.push(Choice { n, name, on, looks: None });
+            continue;
+        }
         let looks = known.iter().position(|t| t.name == name).map(|i| known.remove(i));
         // Those for more contrast have a page of their own.
         if looks.is_some() || on {
             out.push(Choice { n, name, on, looks });
         }
     }
-    out
+    (out, contrasts)
 }
 /// Wallpaper, colours, sounds and pointers at once.
 pub fn choose(n: i32, called: String) -> bool {
@@ -235,7 +244,7 @@ mod tests {
     }
     #[test]
     fn files_have_names() {
-        assert!(files().iter().all(|t| !t.name.is_empty() && !t.name.starts_with('@') && !t.wallpaper.contains('%')), "{:?}", files());
+        assert!(files(false).iter().chain(&files(true)).all(|t| !t.name.is_empty() && !t.name.starts_with('@') && !t.wallpaper.contains('%')), "{:?}", files(true));
     }
     #[test]
     #[ignore = "asks what is not documented"]

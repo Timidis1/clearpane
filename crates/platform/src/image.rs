@@ -110,6 +110,16 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
         Ok(Pixels { w, h, bgra })
     }
 }
+/// Some of what makes icons starts GDI+ for each of them and ends it again, with two hidden windows every time. While somebody
+/// else uses it, it stays, and there are none.
+pub fn keep_gdiplus() {
+    use windows::Win32::Graphics::GdiPlus::{GdiplusStartup, GdiplusStartupInput, GdiplusStartupOutput};
+    let input = GdiplusStartupInput { GdiplusVersion: 1, SuppressBackgroundThread: true.into(), ..Default::default() };
+    let (mut token, mut out) = (0, GdiplusStartupOutput::default());
+    unsafe {
+        GdiplusStartup(&mut token, &input, &mut out);
+    }
+}
 /// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
     unsafe {

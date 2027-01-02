@@ -8,6 +8,7 @@ use smooth_platform::folder::{self, Habits, Places, Quest};
 use smooth_platform::image::Pixels;
 use smooth_platform::inner;
 use smooth_platform::places;
+use smooth_platform::sight::{self, Sight};
 use smooth_platform::util::{hwnd, thread};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
@@ -34,6 +35,8 @@ pub enum Msg {
     /// New files that can be made: ending and name.
     Kinds(Vec<(String, String)>),
     About(String, About),
+    /// What is inside of a file.
+    Sight(String, Sight),
     /// How far an archive is, and then what came of it.
     Packing(f32),
     Packed(Result<String, String>),
@@ -136,16 +139,18 @@ pub struct Want {
     /// What is in the file, not what it looks like among others.
     pub inside: bool,
     pub px: i32,
+    /// Of a PDF.
+    pub page: Option<u32>,
 }
 impl PartialEq for Want {
     fn eq(&self, o: &Want) -> bool {
-        (&self.key, self.inside, self.px) == (&o.key, o.inside, o.px)
+        (&self.key, self.inside, self.px, self.page) == (&o.key, o.inside, o.px, o.page)
     }
 }
 impl Eq for Want {}
 impl std::hash::Hash for Want {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        (&self.key, self.inside, self.px).hash(h)
+        (&self.key, self.inside, self.px, self.page).hash(h)
     }
 }
 /// Fetches pictures on a few threads, always the ones asked for last.
@@ -165,7 +170,13 @@ impl Pool {
                     }
                 };
                 drop(l);
-                let p = if w.inside { folder::thumbnail(&w.from, w.px) } else { folder::icon(&w.from, w.px) };
+                let p = if let Some(n) = w.page {
+                    sight::page(&w.from, n, w.px as u32)
+                } else if w.inside {
+                    folder::thumbnail(&w.from, w.px)
+                } else {
+                    folder::icon(&w.from, w.px)
+                };
                 link.send(Msg::Picture(w, p));
             });
         }

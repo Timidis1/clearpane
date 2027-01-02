@@ -338,6 +338,17 @@ fn gdi(name: PCSTR) -> Option<Call> {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     unsafe { GetProcAddress(LoadLibraryW(w!("gdi32.dll")).ok()?, name).map(|f| std::mem::transmute::<_, Call>(f)) }
 }
+/// Whether a card can keep its own list of what to do, and if so whether it does unless somebody says otherwise.
+pub fn scheduling() -> Option<bool> {
+    // 70: what came with that. Its bits: it can, it does, and it does by itself.
+    const WDDM27: u32 = 70;
+    let all = unsafe {
+        let f = CreateDXGIFactory1::<IDXGIFactory1>().ok()?;
+        (0..).map_while(|n| f.EnumAdapters1(n).ok()).filter_map(|a| a.GetDesc1().ok()).collect::<Vec<_>>()
+    };
+    let bits = |d: &DXGI_ADAPTER_DESC1| Gate::open((d.AdapterLuid.HighPart as i64) << 32 | d.AdapterLuid.LowPart as i64)?.ask(WDDM27, 0u32);
+    all.iter().filter(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0).filter_map(bits).find(|b| b & 1 != 0).map(|b| b & 4 != 0)
+}
 impl Gate {
     fn open(id: i64) -> Option<Gate> {
         #[repr(C)]
