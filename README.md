@@ -56,6 +56,8 @@ Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>
   pinned to the Windows taskbar come along.
 - **Discord:** your voice channel on the bar, and who joins it. Click it to see who is there, and to mute, deafen, stream or leave. Off until you
   switch it on, and Discord asks you first. If Discord does not allow the connection yet, the names are read from its window, without pictures or controls.
+- **Smirr:** if you have [Smirr](https://github.com/Timidis1/smirr), my rain and snow for the desktop, the bar can have a button for its panel. The snow
+  settles on the bar.
 
 ![Pop-ups in the corner, the page for screens, and sports and Discord on the bar](docs/images/popups.jpg)
 
@@ -98,4 +100,5 @@ Get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then run `c
 
 GPL 3.0, like Smooth. Three of its crates (`motion`, `shapes` and `compose`) are also under MIT or Apache 2.0.
 Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0. Scores from ESPN.
-Two icons by [Pictogrammers](https://pictogrammers.com), [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0). Not connected with Microsoft, ESPN or Discord.
+Two icons by [Pictogrammers](https://pictogrammers.com), [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0). The leaf is from the
+[Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) by Microsoft, MIT. Not connected with Microsoft, ESPN or Discord.

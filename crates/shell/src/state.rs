@@ -431,6 +431,8 @@ pub enum Act {
     EndProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
+    /// The panel of Smirr.
+    Smirr,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
     Desktop(usize),
     NewDesktop,
@@ -849,6 +851,8 @@ pub struct State {
     pub rtl: bool,
     /// The day a week begins with in the region of Windows: 0 = Monday … 6 = Sunday.
     pub week: usize,
+    /// Smirr is on this computer. Without it there is no button for it, whatever the settings say.
+    pub smirr: bool,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
     pub pal: Palette,
@@ -1119,6 +1123,7 @@ impl State {
             look,
             rtl: false,
             week: 0,
+            smirr: false,
             contrast: None,
             accent,
             now,
@@ -1521,7 +1526,7 @@ impl State {
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key) && (*i != Island::Smirr || self.smirr))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {

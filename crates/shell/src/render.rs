@@ -546,6 +546,11 @@ fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Quick(Quick::Tray),
             }
         }
+        "bar-smirr" => {
+            st.smirr = true;
+            st.cfg.bar.order = vec![Island::Memory, Island::Smirr, Island::Status, Island::Pill, Island::Apps];
+            return Some(vec![]);
+        }
         "bar-sports" | "bar-sports-next" => {
             st.cfg.bar.order = vec![Island::Memory, Island::Sports, Island::Status, Island::Pill, Island::Apps];
             if name.ends_with("next") {

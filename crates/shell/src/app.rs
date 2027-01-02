@@ -684,6 +684,7 @@ impl App {
         }
         a.voice(false);
         a.look_at_keyboard();
+        a.look_for_smirr();
         a.look_for_drives();
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
@@ -1010,6 +1011,7 @@ impl App {
                 }
                 self.power();
                 self.look_at_keyboard();
+                self.look_for_smirr();
                 self.screen_time();
                 if self.st.cfg.look.sun && !self.run.trial && !self.run.hands_off {
                     let dark = night(&self.st.cfg);
@@ -1550,6 +1552,19 @@ impl App {
     fn look_for_drives(&self) {
         if self.st.cfg.quick.drives {
             jobs::drives(&self.link);
+        }
+    }
+    /// Its button comes and goes with the program, and keeps its place meanwhile.
+    pub fn look_for_smirr(&mut self) {
+        if self.run.hands_off {
+            return;
+        }
+        let at = smooth_platform::smirr::find(&self.st.cfg.tools.smirr);
+        if at.is_some() != std::mem::replace(&mut self.st.smirr, at.is_some()) {
+            self.dirty = topic::ALL;
+        }
+        if let Some(path) = at.filter(|p| *p != self.st.cfg.tools.smirr) {
+            self.set(|c| c.tools.smirr = path);
         }
     }
     /// See what the window in front is typed into with, if anybody can see the answer.
@@ -2469,6 +2484,11 @@ impl App {
             os::cabinet::instead(crate::folders::open);
         }
         os::cabinet::ON.store(files && !self.run.hands_off, Relaxed);
+        let asks = !self.run.trial && g.replace_dialogs && !self.run.hands_off;
+        if asks {
+            os::dialog::instead(crate::folders::choose);
+        }
+        os::dialog::ON.store(asks, Relaxed);
         keys::TASKS.store(on && g.replace_tasks, Relaxed);
         keys::SETTINGS.store(on && g.replace_settings, Relaxed);
         keys::CONTEXT.store(on && g.replace_menu, Relaxed);
@@ -4163,7 +4183,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            let ours = (g.replace_files, g.replace_tasks, g.replace_settings, g.replace_menu, g.replace_popups, g.title_bars);
+            let ours = (g.replace_files, g.replace_tasks, g.replace_settings, g.replace_menu, g.replace_popups, g.replace_dialogs, g.title_bars);
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
             (ours, hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
@@ -4385,6 +4405,7 @@ impl App {
         self.screens.clear();
         if !self.run.trial && !self.run.hands_off {
             os::cabinet::ON.store(false, Relaxed);
+            os::dialog::ON.store(false, Relaxed);
             crate::folders::give_back();
             os::frames::set(None);
         }

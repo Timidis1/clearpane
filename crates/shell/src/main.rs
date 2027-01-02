@@ -96,6 +96,12 @@ fn main() {
             outlive();
             files::run(arg(1))
         }
+        "--choose" => {
+            outlive();
+            if files::choose(arg(1).parse().unwrap_or(0)).is_err() {
+                std::process::exit(1);
+            }
+        }
         "--tasks" => {
             outlive();
             desk::run(desk::Room::Tasks)

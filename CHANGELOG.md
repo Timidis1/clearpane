@@ -19,13 +19,21 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - The notifications page has what the one of Windows has: do not disturb at set times, and for each app banners, sound, the lock screen and
   high priority.
 - The file explorer has a preview pane, in the *View* menu and with Alt+P: pictures, texts and PDFs can be read right beside the list. Alt+Shift+P is
-  the details pane, as in Windows.
+  the details pane, as in Windows. Both have a button above the list, and they can be on together: the file on top, its details below.
+- *Save As*, *Open* and *Select Folder* look like the file explorer, in every program that asks for a file. Everything is where Windows has it.
+  Hold Shift for the one from Windows, or switch it off under *Replace the Save and Open windows*. Programs that run as administrator, and the
+  few that add fields of their own, keep the one from Windows.
+- Delete works in the file explorer even while another file still waits for an answer, for example because a program has it open. Ctrl+D deletes
+  too, as in Windows.
+- Opening a folder window no longer makes the PC stutter for the first seconds. What other programs add to the menu is now loaded while nobody is
+  using the PC.
 - *Small icons* and *Content*, the two views that were missing.
 - Two more tiles for the quick settings: *Nearby sharing* and *Live captions*. Switch them on in the settings, under *Quick settings*.
 - Every folder in the file explorer keeps its own order, groups and view. What was set in Windows' own is taken over, and *Downloads* begins
   with what came last, under *Today*, *Yesterday*, *Last week* and so on.
 - Sorted the other way round, folders come last, as in Windows.
 - The texts of Clearpane are now in all 39 languages. In 24 of them they were still in English.
+- A button for Smirr, for those who have it: a click opens its panel right there. Switch it on in the settings, where the other parts of the bar are.
 
 ## 0.7.1
 

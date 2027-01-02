@@ -286,6 +286,8 @@ pub enum Island {
     ShowDesktop,
     Sports,
     Discord,
+    #[serde(alias = "cozy")]
+    Smirr,
 }
 
 impl Island {
@@ -307,6 +309,7 @@ impl Island {
         Island::ShowDesktop,
         Island::Sports,
         Island::Discord,
+        Island::Smirr,
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
@@ -417,6 +420,9 @@ pub struct Tools {
     pub file_manager: String,
     /// Gets the address of the page, such as `ms-settings:display`.
     pub settings: String,
+    /// Where Smirr was the last time it was seen.
+    #[serde(alias = "cozy")]
+    pub smirr: String,
 }
 impl Tools {
     pub fn slot(&mut self, t: Tool) -> &mut String {
@@ -488,6 +494,8 @@ pub struct General {
     pub replace_settings: bool,
     /// What comes up while files are copied, moved or deleted.
     pub replace_popups: bool,
+    /// The windows in which programs ask for a file.
+    pub replace_dialogs: bool,
     /// The right button on the desktop opens our menu.
     pub replace_menu: bool,
     /// Give the windows of other programs title bars and borders that match.
@@ -1276,6 +1284,7 @@ impl Default for General {
             replace_tasks: true,
             replace_settings: true,
             replace_popups: true,
+            replace_dialogs: true,
             replace_menu: true,
             title_bars: true,
             win_key: true,
@@ -2148,6 +2157,12 @@ mod tests {
         // Nothing in it makes sense, or it is only whole with all its parts.
         assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
         assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);
+    }
+    #[test]
+    fn smirr_is_known_by_its_first_name_too() {
+        let c = Config::parse("[bar]\norder = [\"pill\", \"apps\", \"status\"]\nright = [\"cozy\", \"show-desktop\"]\n[tools]\ncozy = \"a.exe\"\n");
+        assert_eq!((c.bar.zone(Island::Smirr), c.tools.smirr.as_str()), (Some(Zone::Right), "a.exe"));
+        assert!(!c.text().unwrap().contains("cozy"));
     }
     #[test]
     fn no_program_is_asked_unless_somebody_wants_it() {

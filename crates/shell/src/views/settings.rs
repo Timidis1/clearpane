@@ -353,6 +353,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::Sports => tr("Sports"),
         Island::Discord => "Discord",
+        Island::Smirr => "Smirr",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -367,6 +368,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.replace_taskbar",
             "general.replace_files",
             "general.replace_popups",
+            "general.replace_dialogs",
             "general.replace_tasks",
             "general.replace_settings",
             "general.replace_menu",
@@ -582,6 +584,7 @@ fn general(l: &mut List) {
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
     l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open in Clearpane Files"), cfg.general.replace_files, |c| c.general.replace_files ^= true);
     l.toggle(tr("Replace the file popups"), tr("Copying, moving and deleting get windows from Clearpane"), cfg.general.replace_popups, |c| c.general.replace_popups ^= true);
+    l.toggle(tr("Replace the Save and Open windows"), tr("Where programs ask for a file. Hold Shift for the one from Windows"), cfg.general.replace_dialogs, |c| c.general.replace_dialogs ^= true);
     l.toggle(tr("Replace the Task Manager"), tr("Ctrl+Shift+Esc opens the one from Clearpane"), cfg.general.replace_tasks, |c| c.general.replace_tasks ^= true);
     l.toggle(tr("Replace the Windows settings"), tr("Win+I opens the window from Clearpane"), cfg.general.replace_settings, |c| c.general.replace_settings ^= true);
     l.toggle(tr("Match the right-click menu"), tr("On the desktop. Hold Shift for the one from Windows"), cfg.general.replace_menu, |c| c.general.replace_menu ^= true);
@@ -785,12 +788,13 @@ fn bar(l: &mut List) {
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    let smirr = smooth_platform::smirr::find(&cfg.tools.smirr).is_some();
     if let Some(key) = only(l) {
         if !has_bar(l, &key) {
             return;
         }
         l.section(tr("On the bar of this screen"));
-        for i in cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray())) {
+        for i in cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray()) && (*i != Island::Smirr || smirr)) {
             let (on, key) = (cfg.bar.is_on(i, &key), key.clone());
             let act = Act::Set(Rc::new(move |c: &mut Config| {
                 c.bar.on_screen(&key, |s| {
@@ -829,6 +833,8 @@ fn islands(l: &mut List) {
             .collect();
         match i {
             Island::Tray if !cfg.bar.has_tray() => {}
+            // Only for those who have it.
+            Island::Smirr if !smirr => {}
             _ => {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
@@ -1693,6 +1699,7 @@ mod tests {
             "alerts.priority",
             "ai.sources",
             "ai.accounts",
+            "tools.smirr",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

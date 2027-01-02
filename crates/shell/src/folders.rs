@@ -63,6 +63,11 @@ pub fn open(path: &str) -> bool {
     util::run(&exe.to_string_lossy(), &if path.is_empty() { "--files".into() } else { format!("--files \"{path}\"") }, false)
 }
 
+/// Our window instead of one in which a program asks for a file.
+pub fn choose(theirs: isize) -> Option<std::process::Child> {
+    std::process::Command::new(std::env::current_exe().ok()?).arg("--choose").arg(theirs.to_string()).spawn().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

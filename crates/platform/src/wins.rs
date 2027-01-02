@@ -983,6 +983,7 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     "CabinetWClass" => return crate::cabinet::shown(h),
+                    "#32770" => return crate::dialog::shown(h),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,
                 }
@@ -1004,6 +1005,7 @@ pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
         if !h.is_invalid() {
             crate::frames::front(h);
+            crate::dialog::front(h);
         }
     }
     fn tell(what: Change) {
@@ -1048,6 +1050,12 @@ pub fn watch(post: Post<Change>) {
             }
         }
     }
+    /// Every window of every program comes by here, so most of them have to be told apart at once.
+    unsafe extern "system" fn made(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+        if obj == OBJID_WINDOW.0 && child == 0 && crate::dialog::on() && class(h) == "DUIViewWndClassName" {
+            crate::dialog::coming(h);
+        }
+    }
     crate::util::thread("windows", move || unsafe {
         POST.set(Some(post));
         for (a, b) in [
@@ -1060,6 +1068,7 @@ pub fn watch(post: Post<Change>) {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT);
+        SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, None, Some(made), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         follow(GetForegroundWindow());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {

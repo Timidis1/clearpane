@@ -68,7 +68,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the middle go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_mid(i));
+        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop | Island::Smirr), from_mid(i));
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
@@ -558,6 +558,20 @@ mod tests {
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
+        }
+    }
+    #[test]
+    fn the_button_of_smirr_is_only_there_when_asked_for_and_with_smirr() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        assert!(islands(&st, &sh, &mut ctx, None).iter().all(|i| i.0 != Island::Smirr));
+        for z in [Zone::Left, Zone::Middle, Zone::Right] {
+            st.cfg.bar.put(Island::Smirr, Some(z));
+            st.smirr = false;
+            assert!(islands(&st, &sh, &mut ctx, None).iter().all(|i| i.0 != Island::Smirr) && !no_room(&st, &sh, ctx).contains(&Island::Smirr));
+            st.smirr = true;
+            let r = islands(&st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Smirr).unwrap().1;
+            assert_eq!((r.w, r.h), (bar::H, bar::H));
         }
     }
     #[test]

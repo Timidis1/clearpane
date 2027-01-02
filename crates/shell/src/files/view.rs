@@ -37,12 +37,14 @@ pub const LETTERS: usize = 0x250;
 /// The row of tabs with the way below it, the row of buttons, the line at the bottom, a heading in the list.
 pub const HEAD: f32 = 86.0;
 const BAR: f32 = 42.0;
-const FOOT: f32 = 30.0;
+pub const FOOT: f32 = 30.0;
 const TITLE: f32 = 38.0;
 /// A day in the gallery.
 const DAY: f32 = 46.0;
 /// What is known about the chosen thing, at the right.
 const PANE: f32 = 282.0;
+/// How much of its height shows the inside of a file while the details are below it.
+const SHARE: f32 = 0.56;
 /// How wide the facts are in the contents.
 const FACTS: f32 = 236.0;
 /// So many lines of a text are shown beside the list.
@@ -71,6 +73,7 @@ pub mod glyph {
     pub const REDO: char = '\u{E7A6}';
     pub const GROUP: char = '\u{F168}';
     pub const PANE: char = '\u{E90D}';
+    pub const PREVIEW: char = '\u{E8FF}';
     pub const ZIP: char = '\u{F012}';
     pub const EJECT: char = '\u{F847}';
     pub const SELECT: char = '\u{E8B3}';
@@ -132,6 +135,8 @@ pub struct Scene {
     foot: Layer,
     pane: Layer,
     tip: Layer,
+    /// A question above everything else.
+    ask: Layer,
     pub field: ContainerVisual,
     field_layer: Layer,
     caret: Caret,
@@ -165,6 +170,7 @@ impl Scene {
             foot: gfx.layer()?,
             pane: gfx.layer()?,
             tip: gfx.layer()?,
+            ask: gfx.layer()?,
             field_layer: gfx.layer()?,
             caret: Caret::new(gfx, pal.accent)?,
             view,
@@ -195,6 +201,7 @@ impl Scene {
             s.focus.visual.cast()?,
             s.toast.visual.cast()?,
             s.tip.visual.cast()?,
+            s.ask.visual.cast()?,
         ] {
             s.glass.content.Children()?.InsertAtTop(&v)?;
         }
@@ -339,6 +346,34 @@ fn picture(p: &Painter, b: &Bitmap, a: Rect, inside: bool, shade: f32, air: f32)
     }
 }
 
+/// What the details say in words, as much of it as there is room for.
+fn write_about(p: &Painter, pal: &Palette, a: Rect, (name, kind, facts): &(String, String, Vec<(String, String)>)) {
+    let (x, room, bottom) = (a.x, a.w, a.bottom());
+    let mut at = a.y;
+    let wrapped = |size, weight, col, align| smooth_compose::TextStyle { wrap: true, ..Ui::style(size, weight, col, align) };
+    let t = breakable(name);
+    let high = p.height(&t, 15.0, 600, room);
+    p.text(&t, rect(x, at, room, high + 1.0), wrapped(15.0, 600, pal.text, Align::Left));
+    at += high + 2.0;
+    if !kind.is_empty() {
+        let high = p.height(kind, 12.5, 400, room);
+        p.text(kind, rect(x, at, room, high + 1.0), wrapped(12.5, 400, pal.dim, Align::Left));
+        at += high;
+    }
+    at += 12.0;
+    let half = (room * 0.42).round();
+    for (name, value) in facts {
+        let (l, v) = (breakable(name), breakable(value));
+        let high = p.height(&l, 12.0, 400, half - 8.0).max(p.height(&v, 12.0, 400, room - half));
+        // Only what is there as a whole.
+        if at + high > bottom {
+            break;
+        }
+        p.text(&l, rect(x, at, half - 8.0, high + 1.0), wrapped(12.0, 400, pal.dim, Align::Left));
+        p.text(&v, rect(x + half, at, room - half, high + 1.0), wrapped(12.0, 400, pal.text, Align::Left));
+        at += high + 7.0;
+    }
+}
 fn draw_tick(p: &Painter, pal: &Palette, r: Rect, on: bool) {
     if on {
         p.fill(r, 6.0, pal.accent);
@@ -412,12 +447,15 @@ impl App {
     }
     /// There is only room for it beside a list that is wide enough.
     pub fn pane_width(&self) -> f32 {
+        if self.folded() {
+            return 0.0;
+        }
         let room = self.unit().0 - self.side_w;
-        if room - PANE > 330.0 && self.manner.pane {
-            PANE
-        } else if room - PANE > 330.0 && self.manner.preview {
+        if room - PANE > 330.0 && self.manner.preview {
             // To look inside of something takes more room.
             (room * 0.42).min(room - 331.0).clamp(PANE, 620.0).round()
+        } else if room - PANE > 330.0 && self.manner.pane {
+            PANE
         } else {
             0.0
         }
@@ -428,7 +466,7 @@ impl App {
         let x = MARGIN + self.side_w + 20.0 - AIR;
         let table = self.view() == View::Details && !self.entries.is_empty();
         let y = HEAD + BAR + if table { 28.0 } else { 0.0 };
-        rect(x, y, (w - x - self.pane_width()).max(1.0), (h - y - FOOT).max(1.0))
+        rect(x, y, (w - x - self.pane_width()).max(1.0), (h - y - self.foot()).max(1.0))
     }
     /// The least width of a cell, the space between two, and how high a picture is where nothing has more to show than an icon.
     fn cells(&self) -> (f32, f32, f32) {
@@ -594,13 +632,15 @@ impl App {
     pub fn spots(&mut self) {
         let (w, h) = self.unit();
         let mut v: Vec<Spot> = vec![];
+        let picks = self.picker.is_some();
         let spot = |r, act, label: &str, alive| Spot { r, act, label: label.into(), radius: 9.0, on: false, alive, glyph: None, text: false, arrow: false, dent: 0.0, pill: 0 };
         let icon = |r, act, glyph, label: &str, alive| Spot { glyph: Some(glyph), ..spot(r, act, label, alive) };
         let here = self.trail.here().clone();
         // The window.
         let mut x = w - 12.0 - 32.0;
         let size = if self.zoomed { (glyph::SMALLER, tr("Restore")) } else { (glyph::MAXIMIZE, tr("Maximize")) };
-        for (act, g, label) in [(Act::Close, glyph::CLOSE, tr("Close")), (Act::Maximize, size.0, size.1), (Act::Minimize, glyph::MINIMIZE, tr("Minimize"))] {
+        let all = [(Act::Close, glyph::CLOSE, tr("Close")), (Act::Maximize, size.0, size.1), (Act::Minimize, glyph::MINIMIZE, tr("Minimize"))];
+        for (act, g, label) in all.into_iter().take(if picks { 1 } else { 3 }) {
             v.push(icon(rect(x, 8.0, 32.0, 32.0), act, g, label, true));
             x -= 32.0;
         }
@@ -611,7 +651,7 @@ impl App {
         let named: Vec<f32> = names.iter().map(|s| wide(s, true) + 4.0).collect();
         let all = named.iter().sum::<f32>() <= room;
         let mut x = 12.0;
-        for (n, name) in names.iter().enumerate() {
+        for (n, name) in names.iter().enumerate().filter(|_| !picks) {
             let on = n == self.tab;
             let tw = if all || on { named[n] - 4.0 } else { 34.0 };
             if x + tw > 12.0 + room + 1.0 && !on {
@@ -624,21 +664,32 @@ impl App {
             v.push(Spot { on, radius: 10.0, ..spot(a, Act::Tab(n), name, true) });
             x += tw + 4.0;
         }
-        v.push(icon(rect(x, 8.0, 32.0, 32.0), Act::NewTab, glyph::NEW, tr("New tab"), true));
+        if !picks {
+            v.push(icon(rect(x, 8.0, 32.0, 32.0), Act::NewTab, glyph::NEW, tr("New tab"), true));
+        }
         // The way.
-        let steps = [
+        let mut steps = [
             (Act::Back, g::BACK, tr("Back"), self.trail.can(false) || self.found.is_some()),
             (Act::Forward, glyph::FORWARD, tr("Forward"), self.trail.can(true)),
             (Act::Up, glyph::UP, tr("Up"), here.up().is_some()),
             (Act::Refresh, g::REFRESH, tr("Refresh"), true),
         ];
+        if picks {
+            // Here it has the places of Windows: where one was, and the other button behind the lane.
+            steps.swap(2, 3);
+            steps[2] = (Act::WhereMenu, g::DOWN, tr("Recent"), self.picker.as_ref().is_some_and(|p| p.been()));
+        }
         for (n, (act, g, label, alive)) in steps.into_iter().enumerate() {
             v.push(icon(rect(12.0 + n as f32 * 34.0, 47.0, 32.0, 32.0), act, g, label, alive));
         }
         let seek = if here == Place::Bin { 0.0 } else { (w * 0.24).clamp(150.0, 260.0) };
         self.seek = rect(w - 14.0 - seek, 47.0, seek, 32.0);
         let left = 12.0 + 4.0 * 34.0 + 8.0;
-        let right = if seek > 0.0 { self.seek.x - 8.0 } else { w - 14.0 };
+        let mut right = if seek > 0.0 { self.seek.x - 8.0 } else { w - 14.0 };
+        if picks {
+            right -= 36.0;
+            v.push(icon(rect(right + 2.0, 47.0, 32.0, 32.0), Act::Refresh, g::REFRESH, tr("Refresh"), true));
+        }
         self.lane = rect(left, 47.0, (right - left).max(40.0), 32.0);
         let names: Vec<(String, String)> = match &here {
             Place::Folder(p) => {
@@ -683,16 +734,21 @@ impl App {
             }
             v.push(Spot { radius: 10.0, ..spot(self.seek, Act::Search, tr("Search"), true) });
         }
-        if self.seeking() {
+        if picks {
+            self.choosing_spots(&mut v);
+        }
+        if self.folded() {
+        } else if self.seeking() {
             self.pills(&mut v);
         } else if self.in_gallery() {
             self.gallery_row(&mut v);
-        } else {
+        } else if !picks {
             self.buttons(&mut v);
         }
         // The line at the bottom.
         let y = h - FOOT + 1.0;
-        if self.packing.is_some() {
+        if picks {
+        } else if self.packing.is_some() {
             let x = MARGIN + self.side_w + 20.0 + self.foot_text().1 + 4.0;
             v.push(icon(rect(x, y, 26.0, 26.0), Act::Stop, g::CLOSE, tr("Stop"), true));
         } else if self.free() {
@@ -702,9 +758,10 @@ impl App {
             }
         }
         // The places.
-        let mut y = HEAD + 4.0;
+        let top = self.side_top();
+        let mut y = top + 4.0;
         let mut side = vec![];
-        for place in self.side() {
+        for place in self.side().into_iter().filter(|_| !self.folded()) {
             let Some((to, name, deep, folds)) = place else {
                 y += 12.0;
                 continue;
@@ -719,13 +776,13 @@ impl App {
             side.push(Spot { on: to.is(&here), radius: 11.0, dent, ..spot(a, Act::Go(to), &name, true) });
             y += high + 2.0;
         }
-        self.side_total = (y + MARGIN - HEAD).max(h - HEAD);
-        self.side_scroll = self.side_scroll.clamp(0.0, self.side_total - (h - HEAD));
+        self.side_total = (y + MARGIN - top).max(self.side_high());
+        self.side_scroll = self.side_scroll.clamp(0.0, self.side_total - self.side_high());
         for s in &mut side {
             s.r.y -= self.side_scroll;
         }
         // The columns.
-        if self.view() == View::Details && !self.entries.is_empty() {
+        if self.view() == View::Details && !self.entries.is_empty() && !self.folded() {
             let a = self.area();
             let w = a.w - 2.0 * AIR - 14.0;
             let (name, all) = self.columns(w);
@@ -747,6 +804,7 @@ impl App {
                 to += w;
             }
         }
+        self.question_spots(&mut v);
         self.side_from = v.len();
         v.extend(side);
         self.spots = v;
@@ -786,24 +844,27 @@ impl App {
             all.push(Some((Act::Unpack, glyph::ZIP, tr("Extract All"), true, false, true)));
         }
         all.push(Some((Act::RestMenu, g::MORE, tr("Menu"), false, false, true)));
-        let pane = (Act::Pane, glyph::PANE, tr("Details"), true, false, true);
         let wide = |b: &Button, named: bool| match b {
             None => 13.0,
             Some((_, _, l, text, arrow, _)) if *text && named => 45.0 + self.gfx.shared.measure(l, NAME, 400, None).0.ceil() + if *arrow { 18.0 } else { 0.0 },
             Some((.., arrow, _)) => 34.0 + if *arrow { 12.0 } else { 0.0 },
         };
-        let end = (self.unit().0 - self.side_w - PANE > 330.0).then_some(pane);
+        let mut ends: Vec<Button> = vec![];
+        if self.unit().0 - self.side_w - PANE > 330.0 {
+            ends.push(Some((Act::Preview, glyph::PREVIEW, tr("Preview"), true, false, true)));
+            ends.push(Some((Act::Pane, glyph::PANE, tr("Details"), true, false, true)));
+        }
         // What is in the menu of a file as well goes first.
         for spare in [Act::Share, Act::Rename] {
-            if all.iter().chain([&end]).map(|b| wide(b, false) + 1.0).sum::<f32>() + 8.0 > right - left {
+            if all.iter().chain(&ends).map(|b| wide(b, false) + 1.0).sum::<f32>() + 8.0 > right - left {
                 all.retain(|b| b.as_ref().is_none_or(|b| b.0 != spare));
             }
         }
-        let named = all.iter().chain([&end]).map(|b| wide(b, true) + 1.0).sum::<f32>() + 16.0 <= right - left;
+        let named = all.iter().chain(&ends).map(|b| wide(b, true) + 1.0).sum::<f32>() + 16.0 <= right - left;
         let mut put = |b: &Button, x: f32| {
             let w = wide(b, named);
             if let Some((act, g, label, text, arrow, alive)) = b {
-                let on = *act == Act::Pane && self.manner.pane;
+                let on = *act == Act::Pane && self.manner.pane || *act == Act::Preview && self.manner.preview;
                 v.push(Spot {
                     r: rect(x, y, w, 32.0),
                     act: act.clone(),
@@ -824,7 +885,12 @@ impl App {
         for b in &all {
             x += put(b, x) + 1.0;
         }
-        put(&end, right - wide(&end, named));
+        let mut x = right;
+        for b in ends.iter().rev() {
+            x -= wide(b, named);
+            put(b, x);
+            x -= 2.0;
+        }
     }
     /// Windows asks about these while we may be busy.
     fn tell_window(&self) {
@@ -915,6 +981,10 @@ impl App {
             let what = self.edit.as_ref().map(|e| e.what);
             s.top.paint(w, HEAD + BAR, k, |p| {
                 let faint = pal.faint.alpha(pal.faint.a * 0.6);
+                if let Some(c) = &self.picker {
+                    p.icon(c.glyph(), rect(14.0, 9.0, 28.0, 32.0), 15.0, pal.text);
+                    p.text(c.title(), rect(50.0, 9.0, w - 110.0, 32.0), Ui::style(13.5, 600, pal.text, Align::Left));
+                }
                 // Where one can type.
                 p.fill(self.lane, 10.0, pal.raised.alpha(pal.raised.a * 0.55));
                 if self.seek.w > 0.0 {
@@ -980,13 +1050,18 @@ impl App {
                         }
                         continue;
                     }
+                    if x.act == Act::Organize {
+                        p.text(&x.label, rect(x.r.x + 12.0, x.r.y, x.r.w - 12.0, x.r.h), Ui::style(NAME, 400, col, Align::Left));
+                        p.icon(g::DOWN, rect(x.r.right() - 22.0, x.r.y + 1.0, 14.0, x.r.h), 8.0, pal.dim);
+                        continue;
+                    }
                     let Some(g) = x.glyph.filter(|_| x.r.y < HEAD + BAR) else { continue };
                     if x.on {
                         p.fill(x.r, x.radius, pal.raised);
                     }
                     let size = match x.act {
                         Act::Minimize | Act::Maximize | Act::Close => 10.5,
-                        Act::CloseTab(_) | Act::Unseek => 9.5,
+                        Act::CloseTab(_) | Act::Unseek | Act::WhereMenu => 9.5,
                         Act::Bigger(false) => 12.0,
                         Act::Bigger(true) => 18.0,
                         _ if x.pill == 3 => 9.5,
@@ -1033,10 +1108,11 @@ impl App {
         };
         asked.extend(side.iter().filter(|x| x.r.bottom() > 0.0 && x.r.y < h).filter_map(icon).map(|x| self.want_icon(&x, 22.0)));
         if std::mem::take(&mut self.stale.side) {
-            Scene::at(&s.side.visual, 0.0, HEAD, k)?;
-            s.side.paint(MARGIN + self.side_w, h - HEAD, k, |p| {
+            let top = self.side_top();
+            Scene::at(&s.side.visual, 0.0, top, k)?;
+            s.side.paint(MARGIN + self.side_w, self.side_high(), k, |p| {
                 for x in &side {
-                    let r = x.r.offset(0.0, -HEAD);
+                    let r = x.r.offset(0.0, -top);
                     let Some(path) = icon(x) else {
                         p.icon(x.glyph.unwrap_or(g::RIGHT), r, 9.0, pal.dim);
                         continue;
@@ -1051,19 +1127,26 @@ impl App {
                     );
                 }
             })?;
-            match side.iter().find(|x| x.on && x.r.bottom() > HEAD && x.r.y >= HEAD) {
+            match side.iter().find(|x| x.on && x.r.bottom() > top && x.r.y >= top && x.r.y < top + self.side_high()) {
                 Some(x) => s.here.go(x.r.scale(k), x.radius * k, self.motion.follow(), self.motion.content_in())?,
                 None => s.here.hide(self.motion.content_out())?,
             }
         }
+        let bare = !self.folded();
+        s.view.SetIsVisible(bare)?;
+        s.side.visual.SetIsVisible(bare)?;
+        s.head.visual.SetIsVisible(bare)?;
         self.paint_foot(s, w, h, k)?;
+        self.paint_ask(s, w, h, k)?;
         self.paint_pane(s, w, h, k, &mut asked)?;
         self.paint_tip(s, w, k)?;
         self.paint_list(s, k, &mut asked)?;
         self.paint_field(s, k)?;
         // What the pointer is on.
         let spot = match self.hover {
-            Hover::Spot(n) => self.spots.get(n).filter(|x| x.alive && !x.on && !(self.edit.is_some() && matches!(x.act, Act::Path | Act::Search))),
+            Hover::Spot(n) => {
+                self.spots.get(n).filter(|x| x.alive && !x.on && !self.questioned() && x.act != Act::Accept && !(self.edit.is_some() && matches!(x.act, Act::Path | Act::Search | Act::Name)))
+            }
             _ => None,
         };
         match spot {
@@ -1084,7 +1167,7 @@ impl App {
                     p.stroke(p.area().inset(0.5, 0.5), 15.5, 1.0, pal.line);
                     p.text(t, rect(18.0, 11.0, bw - 34.0, bh), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 400, pal.text, Align::Left) });
                 })?;
-                Scene::at(&s.toast.visual, (w - bw) / 2.0, h - bh - 18.0, k)?;
+                Scene::at(&s.toast.visual, (w - bw) / 2.0, h - bh - 18.0 - if self.picker.is_some() { self.foot() - 8.0 } else { 0.0 }, k)?;
             }
             fade(&s.toast.visual, None, self.toast.is_some() as u8 as f32, self.motion.content_in(), Duration::ZERO)?;
         }
@@ -1534,6 +1617,7 @@ impl App {
             }
             What::Search => self.seek,
             What::Path => self.lane,
+            What::Name => self.name_rect(),
         }
     }
     fn paint_field(&mut self, s: &mut Scene, k: f32) -> Result<()> {
@@ -1611,7 +1695,11 @@ impl App {
         if let Some(e) = &self.edit {
             let r = self.field_rect();
             let r = if matches!(e.what, What::Rename(_)) { r.offset(a.x, a.y - to) } else { r };
-            let name = if e.what == What::Search { tr("Search") } else { tr("Name") };
+            let name = match e.what {
+                What::Search => tr("Search"),
+                What::Name => tr("File name:"),
+                _ => tr("Name"),
+            };
             nodes.push(uia::Node { id: 9, parent: 1, name: name.into(), role: Some(Role::Field), r: r.scale(k), text: Some(e.t.text.clone()), ..Default::default() });
         }
         let mut focus = match (&self.edit, self.focus) {
@@ -1683,6 +1771,10 @@ impl App {
         if !std::mem::take(&mut self.stale.foot) {
             return Ok(());
         }
+        if self.picker.is_some() {
+            Scene::at(&s.foot.visual, 0.0, h - self.foot(), k)?;
+            return s.foot.paint(w, self.foot(), k, |p| self.paint_choosing(p, w));
+        }
         let pal = self.pal;
         let x = MARGIN + self.side_w + 20.0;
         Scene::at(&s.foot.visual, x, h - FOOT, k)?;
@@ -1700,15 +1792,48 @@ impl App {
             }
         })
     }
+    fn paint_ask(&mut self, s: &mut Scene, w: f32, h: f32, k: f32) -> Result<()> {
+        let on = self.questioned();
+        s.ask.visual.SetIsVisible(on)?;
+        if on {
+            s.ask.paint(w, h, k, |p| self.paint_question(p))?;
+        }
+        Ok(())
+    }
+    /// How high the places at the side are.
+    pub fn side_high(&self) -> f32 {
+        (self.unit().1 - self.side_top() - self.taken_below()).max(1.0)
+    }
+    /// Where they begin. The buttons of a window that asks for a file go all the way across.
+    pub fn side_top(&self) -> f32 {
+        HEAD + if self.picker.is_some() { BAR } else { 0.0 }
+    }
+    /// What goes off everything above the part with the name, if there is one.
+    fn taken_below(&self) -> f32 {
+        if self.picker.is_some() {
+            self.foot()
+        } else {
+            0.0
+        }
+    }
     /// A picture, the name, and everything Windows knows.
     fn paint_pane(&mut self, s: &mut Scene, w: f32, h: f32, k: f32, asked: &mut Vec<Want>) -> Result<()> {
         let wide = self.pane_width();
+        let h = h - self.taken_below();
         s.pane.visual.SetIsVisible(wide > 0.0)?;
         if wide == 0.0 {
             return Ok(());
         }
+        let both = self.manner.preview && self.manner.pane;
         if self.manner.preview {
-            return self.paint_sight(s, wide, w, h, k, asked);
+            let sight = self.chosen.on.first().filter(|_| self.chosen.on.len() == 1).and_then(|i| self.entries.get(*i)).filter(|e| !e.folder).map(|e| self.sight.as_ref().filter(|s| s.0 == e.path));
+            match sight {
+                // What is there stays until it is known what comes.
+                Some(None) if both => return Ok(()),
+                // For the rest the details have the icon or the picture.
+                None | Some(Some((_, Sight::None))) if both => {}
+                _ => return self.paint_sight(s, wide, w, h, k, asked),
+            }
         }
         let one = if self.chosen.on.len() == 1 { self.chosen.on.first().and_then(|i| self.entries.get(*i)).cloned() } else { None };
         let place = self.trail.here().path().to_string();
@@ -1728,18 +1853,7 @@ impl App {
         }
         let pic = wants.iter().find_map(|w| self.pics.get(w).and_then(|p| p.0.clone()).map(|b| (b, w.inside)));
         let about = one.as_ref().and_then(|e| self.about.as_ref().filter(|a| a.0 == e.path)).map(|a| &a.1);
-        let (name, kind) = match &one {
-            Some(e) => (e.label().to_string(), e.kind.clone()),
-            None if self.chosen.on.len() > 1 => (tr("{} selected").replace("{}", &self.chosen.on.len().to_string()), String::new()),
-            None => (self.tab_title(self.tab), plural(self.entries.len() as u64, "item", "items")),
-        };
-        let mut facts: Vec<(String, String)> = about.map_or(vec![], |a| a.facts.clone());
-        if self.chosen.on.len() > 1 {
-            let v: Vec<&Entry> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).collect();
-            if v.iter().all(|e| !e.folder) {
-                facts.push((tr("Size").into(), size(v.iter().map(|e| e.size).sum())));
-            }
-        }
+        let told = self.told(one.as_ref());
         let pal = self.pal;
         let y = HEAD + BAR;
         Scene::at(&s.pane.visual, w - wide, y, k)?;
@@ -1747,10 +1861,9 @@ impl App {
         s.pane.paint(wide, h - y, k, |p| {
             let (x, room) = (12.0, wide - 28.0);
             let bottom = h - y - 14.0;
-            let wrapped = |size, weight, col, align| smooth_compose::TextStyle { wrap: true, ..Ui::style(size, weight, col, align) };
             p.fill(rect(0.0, 2.0, 1.0, bottom - 4.0), 0.0, pal.line);
             let mut at = 4.0;
-            let show = (bottom * 0.42).min(190.0);
+            let show = if both { bottom * SHARE } else { (bottom * 0.42).min(190.0) };
             if let Some(t) = &text {
                 let a = rect(x, at, room, show);
                 p.fill(a, 11.0, pal.raised.alpha(pal.raised.a * 0.6));
@@ -1762,7 +1875,7 @@ impl App {
                     }
                     let part: String = line.chars().take(400).collect();
                     let high = p.height(&part, 10.5, 400, a.w - 22.0).max(14.0);
-                    p.text(&part, rect(a.x + 11.0, y, a.w - 22.0, high + 1.0), wrapped(10.5, 400, pal.dim, Align::Left));
+                    p.text(&part, rect(a.x + 11.0, y, a.w - 22.0, high + 1.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(10.5, 400, pal.dim, Align::Left) });
                     y += high;
                 }
                 p.unclip();
@@ -1780,34 +1893,39 @@ impl App {
                 };
                 at = a.bottom() + 14.0;
             }
-            let t = breakable(&name);
-            let high = p.height(&t, 15.0, 600, room);
-            p.text(&t, rect(x, at, room, high + 1.0), wrapped(15.0, 600, pal.text, Align::Left));
-            at += high + 2.0;
-            if !kind.is_empty() {
-                let high = p.height(&kind, 12.5, 400, room);
-                p.text(&kind, rect(x, at, room, high + 1.0), wrapped(12.5, 400, pal.dim, Align::Left));
-                at += high;
-            }
-            at += 12.0;
-            let half = (room * 0.42).round();
-            for (name, value) in &facts {
-                let (l, v) = (breakable(name), breakable(value));
-                let high = p.height(&l, 12.0, 400, half - 8.0).max(p.height(&v, 12.0, 400, room - half));
-                // Only what is there as a whole.
-                if at + high > bottom {
-                    break;
-                }
-                p.text(&l, rect(x, at, half - 8.0, high + 1.0), wrapped(12.0, 400, pal.dim, Align::Left));
-                p.text(&v, rect(x + half, at, room - half, high + 1.0), wrapped(12.0, 400, pal.text, Align::Left));
-                at += high + 7.0;
-            }
+            write_about(p, &pal, rect(x, at, room, bottom - at), &told);
         })
+    }
+    /// The name, the kind and the rest of what the details say.
+    fn told(&self, one: Option<&Entry>) -> (String, String, Vec<(String, String)>) {
+        let about = one.and_then(|e| self.about.as_ref().filter(|a| a.0 == e.path)).map(|a| &a.1);
+        let (name, kind) = match one {
+            Some(e) => (e.label().to_string(), e.kind.clone()),
+            None if self.chosen.on.len() > 1 => (tr("{} selected").replace("{}", &self.chosen.on.len().to_string()), String::new()),
+            None => (self.tab_title(self.tab), plural(self.entries.len() as u64, "item", "items")),
+        };
+        let mut facts: Vec<(String, String)> = about.map_or(vec![], |a| a.facts.clone());
+        if self.chosen.on.len() > 1 {
+            let v: Vec<&Entry> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).collect();
+            if v.iter().all(|e| !e.folder) {
+                facts.push((tr("Size").into(), size(v.iter().map(|e| e.size).sum())));
+            }
+        }
+        (name, kind, facts)
     }
     /// How far down one can go in what is inside of a file.
     pub fn sight_most(&self) -> f32 {
-        let seen = self.unit().1 - HEAD - BAR - FOOT;
+        let seen = self.sight_seen(self.unit().1 - self.taken_below());
         self.sight_rows.1.last().map_or(0.0, |all| (all - seen).max(0.0))
+    }
+    /// The details are below it if they are on as well.
+    fn sight_seen(&self, h: f32) -> f32 {
+        let all = h - HEAD - BAR - FOOT;
+        if self.manner.pane {
+            (all * SHARE).round()
+        } else {
+            all
+        }
     }
     /// The width of what is inside of a file, in a pane this wide.
     fn sight_room(wide: f32) -> f32 {
@@ -1817,7 +1935,7 @@ impl App {
         let one = if self.chosen.on.len() == 1 { self.chosen.on.first().and_then(|i| self.entries.get(*i)).cloned() } else { None };
         let sight = one.as_ref().and_then(|e| self.sight.as_ref().filter(|s| s.0 == e.path)).map(|s| s.1.clone());
         let room = Self::sight_room(wide);
-        let (y, seen) = (HEAD + BAR, h - HEAD - BAR - FOOT);
+        let (y, seen) = (HEAD + BAR, self.sight_seen(h));
         // Where each line or page begins, and at last where all of it ends.
         if self.sight_rows.0 != room || self.sight_rows.1.is_empty() {
             let mut at = 0.0;
@@ -1845,8 +1963,8 @@ impl App {
                 _ => {}
             }
             self.sight_rows = (room, rows);
-            self.sight_at = self.sight_at.min(self.sight_most());
         }
+        self.sight_at = self.sight_at.min(self.sight_most());
         let rows = self.sight_rows.1.clone();
         let top = self.sight_at;
         let shown = |n: usize| rows[n + 1] > top && rows[n] < top + seen;
@@ -1865,12 +1983,17 @@ impl App {
         if !std::mem::take(&mut self.stale.pane) {
             return Ok(());
         }
+        let told = self.manner.pane.then(|| self.told(one.as_ref()));
         let pics: Vec<_> = wants.iter().map(|w| (w.page, self.pics.get(w).map(|p| p.0.clone()))).collect();
         let pal = self.pal;
         Scene::at(&s.pane.visual, w - wide, y, k)?;
         s.pane.paint(wide, h - y, k, |p| {
             let a = rect(12.0, 0.0, room, seen);
-            p.fill(rect(0.0, 2.0, 1.0, seen - 4.0), 0.0, pal.line);
+            p.fill(rect(0.0, 2.0, 1.0, h - y - FOOT - 4.0), 0.0, pal.line);
+            if let Some(t) = &told {
+                let at = seen + 14.0;
+                write_about(p, &pal, rect(a.x, at, room, h - y - 14.0 - at), t);
+            }
             let words = |t: &str| p.text(t, rect(a.x, a.y + a.h * 0.42, a.w, 40.0), smooth_compose::TextStyle { wrap: true, ..Ui::style(NAME, 400, pal.dim, Align::Center) });
             match (&one, &sight) {
                 (None, _) => words(tr("Select a file to preview.")),

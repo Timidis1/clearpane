@@ -172,6 +172,10 @@ impl App {
         v.push(None);
         v.push(Some((Place::Net, p.net.clone(), 0, false)));
         v.push(Some((Place::Bin, p.bin.clone(), 0, false)));
+        if self.picker.is_some() {
+            // Nothing in it can be given to a program.
+            v.pop();
+        }
         // The names come a moment after the window.
         v.retain(|x| x.as_ref().is_none_or(|x| !x.1.is_empty()));
         v

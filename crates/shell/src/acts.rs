@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::{Click, Press};
 use smooth_core::{quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, knobs, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, knobs, media, net, notify, power, smirr, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -107,6 +107,16 @@ impl App {
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
+    }
+    fn smirr(&mut self) {
+        self.close(false);
+        if self.run.hands_off {
+            return;
+        }
+        if smirr::panel(&self.st.cfg.tools.smirr).is_none() {
+            self.say("Smirr", tr("That did not work"));
+        }
+        self.look_for_smirr();
     }
     /// Does something with the virtual desktops, or says that Windows did not take it.
     fn at_desks(&mut self, done: impl FnOnce() -> bool) {
@@ -324,6 +334,7 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::Smirr => self.smirr(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
             Act::NewDesktop => self.at_desks(desks::add),

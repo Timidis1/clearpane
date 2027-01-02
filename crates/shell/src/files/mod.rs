@@ -1,4 +1,5 @@
 //! The file manager: a program of its own, one for every window. It waits, hears what happened, and shows what that changed.
+mod choose;
 mod dnd;
 pub(crate) mod frame;
 mod menu;
@@ -158,6 +159,19 @@ pub enum Act {
     NewWindow,
     Undo,
     Refresh,
+    /// While a file is being chosen for a program.
+    Accept,
+    Name,
+    NameMenu,
+    Named(String),
+    WhereMenu,
+    OfKindMenu,
+    OfKind(usize),
+    Organize,
+    ToolsMenu,
+    Help,
+    Fold,
+    Reply(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,6 +186,8 @@ pub enum What {
     Rename(usize),
     Search,
     Path,
+    /// That of a file somebody asks for.
+    Name,
 }
 pub struct Edit {
     pub what: What,
@@ -207,6 +223,7 @@ enum Tick {
     About,
     Shape,
     Nest,
+    Theirs,
 }
 /// What can be done with what is chosen.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -314,6 +331,8 @@ pub struct App {
     queue: VecDeque<Next>,
     /// A quick change is being made.
     quick: bool,
+    /// Since when.
+    quick_at: Instant,
     /// To be chosen as soon as they are there, and whether the first is to be renamed.
     want: Vec<String>,
     rename: bool,
@@ -366,6 +385,8 @@ pub struct App {
     stale: Stale,
     dirty: bool,
 
+    /// A program wants to know a file.
+    picker: Option<choose::Picker>,
     edit: Option<Edit>,
     menu: Option<Menu>,
     /// The ones it came out of, which stay open next to it.
@@ -429,12 +450,13 @@ pub fn run(path: &str) {
         let _ = std::fs::write(util::data_dir().join("crash-files.txt"), text);
         before(p);
     }));
-    if let Err(e) = start(path) {
+    if let Err(e) = start(path, None) {
         crate::install::failed(&e);
         std::process::exit(1);
     }
 }
 
+pub use choose::run as choose;
 /// Before an update: Windows does not let go of a program with open windows.
 pub fn close_all() {
     for class in [frame::CLASS, crate::desk::TASKS, crate::desk::PREFS] {
@@ -451,7 +473,7 @@ pub fn close_all() {
     }
 }
 
-fn start(path: &str) -> Result<()> {
+fn start(path: &str, picker: Option<choose::Picker>) -> Result<()> {
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_ID));
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -459,7 +481,8 @@ fn start(path: &str) -> Result<()> {
         let _queue = CreateDispatcherQueueController(options)?;
         let _ = OleInitialize(None);
         popup::host();
-        let (app, screen) = App::new(path)?;
+        smooth_platform::image::keep_gdiplus();
+        let (app, screen) = App::new(path, picker)?;
         let zoomed = app.manner.zoomed;
         // Once the window is up, so that opening it takes no longer.
         util::thread("warm", || {
@@ -477,6 +500,11 @@ fn start(path: &str) -> Result<()> {
         if !quiet {
             util::foreground(util::hwnd(screen));
         }
+        APP.with_borrow_mut(|a| {
+            if let Some(a) = a.as_mut() {
+                a.begin_choosing();
+            }
+        });
         loop {
             let next = pump();
             if APP.with_borrow(|a| a.as_ref().is_none_or(|a| a.quit)) {
@@ -495,6 +523,11 @@ fn start(path: &str) -> Result<()> {
             DispatchMessageW(&m);
         }
         dnd::refuse(screen);
+        APP.with_borrow_mut(|a| {
+            if let Some(a) = a.as_mut() {
+                a.end_choosing();
+            }
+        });
         win::visible(screen, false);
         let app = APP.take();
         if let Some(a) = &app {
@@ -560,15 +593,22 @@ fn kept_manner() -> Manner {
 }
 
 impl App {
-    fn new(path: &str) -> Result<(App, isize)> {
+    fn new(path: &str, mut picker: Option<choose::Picker>) -> Result<(App, isize)> {
         let cfg = Config::load(&config_file());
         let look = util::system_look();
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, look.language));
-        let manner = kept_manner();
-        let gfx = Gfx::new()?;
+        let mut manner = kept_manner();
+        let mut least = frame::LEAST;
+        if let Some(p) = &picker {
+            manner = p.manner(manner);
+            least.1 = HEAD + p.foot();
+        }
+        let gfx = match picker.as_mut().and_then(|p| p.gfx.take()) {
+            Some(g) => g,
+            None => Gfx::new()?,
+        };
         gfx.shared.set_family(&cfg.look.font);
         gfx.shared.set_locale(smooth_core::i18n::tag(), smooth_core::i18n::zero());
-        let least = frame::LEAST;
         let pump = || {
             pump();
         };
@@ -576,20 +616,28 @@ impl App {
         let (win, k) = frame::window(smooth_core::APP, manner.width.max(least.0), manner.height.max(least.1), cfg.general.size / 100.0)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let link = Link::new(tx, win);
+        if let Some(p) = &picker {
+            p.place(win);
+        }
         let screen = frame::client(win);
         // The colours come from the wallpaper. It is worth a moment, so that nothing changes colour on the way in.
         let mut wall = None;
         if cfg.look.accent.is_empty() {
             let (tell, told) = std::sync::mpsc::channel();
             let link = link.clone();
+            let hurry = picker.is_some();
             util::thread("wallpaper", move || {
                 let c = smooth_core::color::accent(&wallpaper::pixels(&wallpaper::current(screen.0 + screen.2 / 2, screen.1 + screen.3 / 2), 320, 180).rgba());
                 let Some(c) = c else { return };
-                if tell.send(c).is_err() {
+                if tell.send(c).is_err() || hurry {
                     link.send(Msg::Accent(c));
                 }
             });
-            wall = told.recv_timeout(Duration::from_millis(250)).ok();
+            // A program is waiting: the colour of the last time is right nearly always.
+            wall = picker.as_ref().and_then(|p| p.colour());
+            if wall.is_none() {
+                wall = told.recv_timeout(Duration::from_millis(250)).ok();
+            }
         }
         let pal = palette(&cfg, &look, wall);
         let style = style(&gfx, &cfg, &look, &pal, k)?;
@@ -668,6 +716,7 @@ impl App {
             undo: vec![],
             queue: Default::default(),
             quick: false,
+            quick_at: Instant::now(),
             rename: false,
             side_w: 153.0,
             side_total: 0.0,
@@ -693,6 +742,7 @@ impl App {
             paints: 0,
             stale: Stale::all(),
             dirty: true,
+            picker,
             edit: None,
             menu: None,
             under: vec![],
@@ -736,6 +786,9 @@ impl App {
         util::thread("places", move || link.send(Msg::Places(folder::places())));
     }
     fn keep(&self) {
+        if self.picker.is_some() {
+            return;
+        }
         // Another window may have changed some folder in the meantime.
         let _ = store::save(&manner_file(), &Manner { own: kept_manner().own, ..self.manner.clone() });
     }
@@ -745,6 +798,11 @@ impl App {
             self.manner.own = kept_manner().own;
             let path = self.trail.here().path().to_string();
             self.manner.keep_way(&path);
+            if self.picker.is_some() {
+                // The rest is not that of the file manager.
+                let _ = store::save(&manner_file(), &Manner { own: self.manner.own.clone(), ..kept_manner() });
+                return;
+            }
             let _ = store::save(&manner_file(), &self.manner);
         }
     }
@@ -790,6 +848,9 @@ impl App {
             if !any {
                 break;
             }
+        }
+        if self.dirty {
+            self.follow_chosen();
         }
         if self.dirty && (self.manner.pane || self.manner.preview) && self.chosen.on != self.could.on {
             self.after(Tick::About, 90);
@@ -863,7 +924,7 @@ impl App {
             self.read_album();
         }
         self.title = Some(folder::title(self.trail.here().path())).filter(|t| !t.is_empty());
-        let name = self.tab_title(self.tab);
+        let name = self.picker.as_ref().map_or_else(|| self.tab_title(self.tab), |p| p.title().into());
         unsafe {
             let _ = SetWindowTextW(util::hwnd(self.win), &HSTRING::from(name));
         }
@@ -910,6 +971,7 @@ impl App {
         self.stop_edit(false);
         self.dismiss_menu();
         self.chosen = Chosen::default();
+        self.moved_on();
         (self.hover, self.focus, self.over) = (Hover::None, None, None);
         self.forget();
         self.scroll_to(0.0, false);
@@ -938,6 +1000,9 @@ impl App {
     }
     /// The new list takes the place of the old one, with the same things chosen.
     fn listed(&mut self, mut v: Vec<Entry>) {
+        if let Some(p) = &self.picker {
+            p.sift(&mut v);
+        }
         self.put_in_order(&mut v);
         self.busy = false;
         if v == self.entries && self.want.is_empty() {
@@ -1103,8 +1168,13 @@ impl App {
                 self.relay();
             }
             Msg::Accent(c) => {
-                self.wall = Some(c);
-                self.restyle();
+                if let Some(p) = &mut self.picker {
+                    p.keep_colour(c);
+                }
+                if self.wall != Some(c) {
+                    self.wall = Some(c);
+                    self.restyle();
+                }
             }
             Msg::Extras(no, p) if no == self.extras_no => match p {
                 Some(p) => {
@@ -1135,6 +1205,7 @@ impl App {
         match t {
             Tick::Jump => self.typed.clear(),
             Tick::Nest => self.follow_pointer(),
+            Tick::Theirs => self.look_at_theirs(),
             Tick::Toast => {
                 self.toast = None;
                 self.stale.toast = true;
@@ -1217,7 +1288,12 @@ impl App {
     }
     /// Copies run side by side, but whatever comes right after a new name has to wait for it.
     fn next_job(&mut self) {
-        while !self.quick {
+        loop {
+            // A question may be waiting for its answer, and that must not keep other files from being deleted.
+            let passes = self.quick_at.elapsed() > Duration::from_millis(1500) && matches!(self.queue.front(), Some(Next::New(Job::Delete(..) | Job::Destroy(..))));
+            if self.quick && !passes {
+                return;
+            }
             let Some(next) = self.queue.pop_front() else { return };
             let of = |u: Undo| match u {
                 Undo::Move(v) => Job::Back(v),
@@ -1242,6 +1318,7 @@ impl App {
                 },
             };
             self.quick = !matches!(job, Job::Copy(..) | Job::Move(..) | Job::Unzip(..));
+            self.quick_at = Instant::now();
             self.start_job(job, way);
         }
     }
@@ -1399,6 +1476,9 @@ impl App {
         });
     }
     fn open(&mut self) {
+        if self.picker.is_some() {
+            return self.open_chosen();
+        }
         let bin = *self.trail.here() == Place::Bin;
         let v: Vec<Entry> = self.chosen.on.iter().filter_map(|i| self.entries.get(*i)).cloned().collect();
         if v.is_empty() {
@@ -1441,6 +1521,9 @@ impl App {
     }
 
     fn act(&mut self, a: Act, at: Option<(i32, i32)>) {
+        if self.choosing_act(&a, at) {
+            return;
+        }
         let win = self.win;
         let v = self.taken();
         let link = self.link.clone();
@@ -1454,6 +1537,8 @@ impl App {
         let bin = *self.trail.here() == Place::Bin;
         match a {
             Act::None => {}
+            // Only there while a program waits, and done already.
+            Act::Accept | Act::Name | Act::NameMenu | Act::Named(_) | Act::WhereMenu | Act::OfKindMenu | Act::OfKind(_) | Act::Organize | Act::ToolsMenu | Act::Help | Act::Fold | Act::Reply(_) => {}
             // Also when it was asked for with the keyboard.
             Act::Delete | Act::Cut | Act::Rename | Act::MoveTo if !bin && !self.can().change => {}
             Act::Copy if !self.can().copy => {}
@@ -1638,13 +1723,15 @@ impl App {
                 }
             }
             Act::Pane => {
-                (self.manner.pane, self.manner.preview) = (!self.manner.pane, false);
+                self.manner.pane = !self.manner.pane;
+                self.stale.pane = true;
                 self.relay();
                 self.ask_about();
                 self.keep();
             }
             Act::Preview => {
-                (self.manner.preview, self.manner.pane) = (!self.manner.preview, false);
+                self.manner.preview = !self.manner.preview;
+                self.stale.pane = true;
                 self.relay();
                 self.ask_about();
                 self.keep();
@@ -1896,7 +1983,11 @@ impl App {
 
     // ---- Menus
 
-    fn open_menu(&mut self, items: Vec<Item>, at: Option<(i32, i32)>, centred: bool) {
+    fn open_menu(&mut self, mut items: Vec<Item>, at: Option<(i32, i32)>, centred: bool) {
+        if self.picker.is_some() {
+            // It has no tabs, and there is only one of it.
+            items.retain(|i| !matches!(i, Item::Row { act: Act::NewTab | Act::NewWindow | Act::Window(_) | Act::Beside(_), .. }));
+        }
         let (x, y) = at.unwrap_or_else(dnd::pointer);
         let mut place = if centred { At::Middle(x, y) } else { At::Point(x, y) };
         match self.menu.take_if(|_| std::mem::take(&mut self.nested)) {
@@ -2245,6 +2336,9 @@ impl App {
         win::cancel_ime(self.win);
         win::text_cursor(false);
         e.t.preedit = None;
+        if let Some(p) = self.picker.as_mut().filter(|_| e.what == What::Name) {
+            p.name = e.t.text.clone();
+        }
         self.relay();
         match e.what {
             What::Rename(i) if take => {
@@ -2283,8 +2377,10 @@ impl App {
     fn typing(&mut self) {
         self.stale.field = true;
         self.dirty = true;
-        if self.edit.as_ref().is_some_and(|e| e.what == What::Search) {
-            self.after(Tick::Search, 180);
+        match self.edit.as_ref().map(|e| e.what) {
+            Some(What::Search) => self.after(Tick::Search, 180),
+            Some(What::Name) => self.typed_name(),
+            _ => {}
         }
     }
     /// `true` if the field has use for the key.
@@ -2316,6 +2412,25 @@ impl App {
                     t.insert(s.lines().next().unwrap_or(""));
                 }
             }
+            VK_ESCAPE if what == What::Name => {
+                self.quit = true;
+                return true;
+            }
+            VK_RETURN if what == What::Name => {
+                self.accept();
+                return true;
+            }
+            VK_TAB if what == What::Name => {
+                self.leave_name(shift);
+                return true;
+            }
+            VK_DOWN if what == What::Name => {
+                let r = self.name_rect();
+                let (ox, oy, ..) = frame::client(self.win);
+                let at = (ox + (r.x * self.k) as i32, oy + ((r.bottom() + 6.0) * self.k) as i32);
+                self.act(Act::NameMenu, Some(at));
+                return true;
+            }
             VK_ESCAPE => {
                 self.stop_edit(false);
                 if what == What::Search {
@@ -2345,7 +2460,7 @@ impl App {
                             self.chosen.only(0);
                         }
                     }
-                    What::Rename(_) => self.stop_edit(true),
+                    What::Rename(_) | What::Name => self.stop_edit(true),
                 }
                 return true;
             }
@@ -2419,6 +2534,9 @@ impl App {
                 }
             }
             Ev::Wheel(_, turn, x, y) => {
+                if self.questioned() {
+                    return;
+                }
                 let d = turn.delta;
                 if let Some((level, _)) = self.menu_under(x, y) {
                     let (motion, k) = (self.motion, self.k);
@@ -2440,8 +2558,7 @@ impl App {
                 let (x, y) = self.unit_at(x, y);
                 let by = -d as f32 * 0.9;
                 if x < self.area().x {
-                    let h = self.size.1 as f32 / self.k;
-                    let to = (self.side_scroll + by).clamp(0.0, (self.side_total - (h - HEAD)).max(0.0));
+                    let to = (self.side_scroll + by).clamp(0.0, (self.side_total - self.side_high()).max(0.0));
                     if to != self.side_scroll {
                         self.side_scroll = to;
                         self.relay();
@@ -2602,10 +2719,14 @@ impl App {
             self.dirty = true;
             return;
         }
+        if self.choosing_key(k, ctrl, alt) {
+            return;
+        }
         if self.edit.is_some() && !alt && self.edit_key(k, ctrl, shift) {
             return;
         }
-        if self.edit.is_some() && !ctrl && !alt && !matches!(k, VK_F2 | VK_F5 | VK_ESCAPE) {
+        let named = matches!(k, VK_F3 | VK_F4) && self.edit.as_ref().is_some_and(|e| e.what == What::Name);
+        if self.edit.is_some() && !ctrl && !alt && !named && !matches!(k, VK_F2 | VK_F5 | VK_ESCAPE) {
             return;
         }
         let act = match k {
@@ -2656,6 +2777,7 @@ impl App {
                 return;
             }
             VK_DELETE => Act::Delete,
+            VK_D if ctrl => Act::Delete,
             _ => Act::None,
         };
         if act != Act::None {
@@ -2676,6 +2798,10 @@ impl App {
                 if self.found.is_some() {
                     return self.moved();
                 }
+                if self.picker.is_some() {
+                    self.quit = true;
+                    return;
+                }
                 self.chosen.clear();
                 self.cut.clear();
                 self.focus = None;
@@ -2693,6 +2819,9 @@ impl App {
                     (Some(p), true) => p.checked_sub(1),
                 };
                 self.focus = next.and_then(|p| alive.get(p)).copied();
+                if self.focus.and_then(|f| self.spots.get(f)).is_some_and(|s| s.act == Act::Name) {
+                    return self.edit_name();
+                }
                 if self.focus.is_none() && self.chosen.on.is_empty() && n > 0 {
                     self.chosen.only(at);
                 }
@@ -2705,6 +2834,7 @@ impl App {
                 }
                 return;
             }
+            VK_RETURN if self.picker.is_some() && self.chosen.on.is_empty() => return self.accept(),
             VK_RETURN => return self.open(),
             VK_APPS => {
                 let at = self.focus_point();
@@ -2765,7 +2895,11 @@ impl App {
         self.sheet.at(x, y).filter(|i| *i < self.entries.len())
     }
     fn hover_at(&self, x: f32, y: f32) -> Hover {
-        match self.spots.iter().enumerate().position(|(n, s)| s.r.contains(x, y) && !self.area().contains(x, y) && (y >= HEAD || n < self.side_from)) {
+        if self.questioned() {
+            return self.spots.iter().take(2).position(|s| s.r.contains(x, y)).map_or(Hover::None, Hover::Spot);
+        }
+        let side = self.side_top()..self.side_top() + self.side_high();
+        match self.spots.iter().enumerate().position(|(n, s)| s.r.contains(x, y) && !self.area().contains(x, y) && (side.contains(&y) || n < self.side_from)) {
             Some(n) => Hover::Spot(n),
             None => self.item_at(x, y).map_or(Hover::None, Hover::Item),
         }
@@ -2915,6 +3049,12 @@ impl App {
         }
         let (ux, uy) = self.unit_at(x, y);
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        if self.questioned() {
+            if let (Button::Left, Hover::Spot(n)) = (b, self.hover_at(ux, uy)) {
+                self.grab = Grab::Spot(n);
+            }
+            return;
+        }
         if self.on_field(ux, uy) {
             if b == Button::Left {
                 let again = self.twice(x, y, None);
@@ -3042,6 +3182,7 @@ impl App {
                 }
             }
             (Button::Left, Grab::Item(_, _, Some(i))) if i < self.entries.len() => self.chosen.only(i),
+            (Button::Right, _) if self.questioned() => {}
             (Button::Right, _) => match self.hover_at(ux, uy) {
                 Hover::Item(_) => self.item_menu(Some((x, y))),
                 Hover::Spot(n) => {
