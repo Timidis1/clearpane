@@ -501,19 +501,16 @@ impl App {
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
                 self.dismiss(id);
+                self.close_note(false);
                 if let Some(n) = note {
                     self.answer(n, at);
                 }
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
-            Act::NoteGrow(id) => self.grow((self.st.grown != Some(id)).then_some(id)),
-            Act::NoteMore(id) => {
-                self.st.untell(|t| t.note.id == id);
-                self.open(What::Home, Some(at.monitor), None);
-                self.st.tab = Tab::Notes;
-                self.st.unfolded = self.st.group_of(id);
-                self.grow(Some(id));
+            Act::NoteDismiss(id) => {
+                self.dismiss(id);
+                self.close_note(true);
             }
+            Act::NoteGrow(id) => self.grow((self.st.grown != Some(id)).then_some(id)),
             Act::NotePress(id, n) => self.push(id, n, at),
             Act::TurnOff(id) => {
                 let from = self.st.notes.iter().chain(self.st.toasts().map(|t| &t.note)).filter(|n| self.st.sender(n) == id).map(|n| n.aumid.clone());
@@ -1044,6 +1041,13 @@ impl App {
         }
         self.dirty |= topic::NOTES | topic::VIEW;
     }
+    /// The one that hangs from the pill is dealt with.
+    fn close_note(&mut self, back: bool) {
+        if self.panel() == Some(&What::Note) {
+            // One that came by itself never had the keyboard.
+            self.close(back && !self.soft);
+        }
+    }
     /// A button of a notification. Its program gets to hear what was written, too.
     fn push(&mut self, id: u32, n: usize, at: At) {
         let Some(note) = self.st.note(id).cloned() else { return };
@@ -1056,6 +1060,7 @@ impl App {
             self.grow(None);
         }
         self.dismiss(id);
+        self.close_note(true);
         match b.press {
             Press::Dismiss => {}
             Press::Open(link) => self.act(Act::Url(link), at),

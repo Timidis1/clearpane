@@ -371,7 +371,9 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             now.sort_by_key(|n| std::cmp::Reverse((n.at, n.id)));
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+            let mut new: Vec<u32> = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+            // One that has come again under the same number is, though.
+            new.extend(now.iter().filter(|n| last.iter().any(|o| o.id == n.id && o.at < n.at)).map(|n| n.id).filter(|id| !new.contains(id)).collect::<Vec<_>>());
             seen = Some(ids);
             // Even if there is nothing, now that it may be read.
             if std::mem::take(&mut denied) || now != last {

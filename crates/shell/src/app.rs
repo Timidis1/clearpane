@@ -1083,7 +1083,8 @@ impl App {
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Banner => {
-                if self.banner.missed() {
+                // Not into the face of somebody who writes an answer right now.
+                if self.st.field != Some(Field::Reply) && self.banner.missed(Instant::now()) {
                     wins::let_banner();
                 }
             }
@@ -3001,6 +3002,9 @@ impl App {
         if what != What::Start {
             self.st.start_folder = None;
         }
+        if what != What::Note {
+            self.forget_note();
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -3088,6 +3092,16 @@ impl App {
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
+    }
+    /// Let a notification hang down from the pill, or open in place of its card. It has been seen then, and the others wait until it is gone.
+    pub fn hang_note(&mut self, note: notify::Note, card: Option<u16>, monitor: isize, from: Rect) {
+        let id = note.id;
+        self.st.untell(|t| t.note.id == id);
+        self.st.cards.hold(true, Instant::now());
+        self.st.drafts.remove(&Field::Reply);
+        (self.st.hanging, self.st.hung, self.st.grown) = (Some(note), card, Some(id));
+        self.open_soft(What::Note, monitor, from);
+        self.dirty |= topic::NOTES;
     }
     /// Whether the pointer is still where it opened the player.
     fn in_zone(&self) -> bool {
@@ -3186,6 +3200,15 @@ impl App {
             _ => {}
         }
     }
+    /// What was written to one that hung from the pill is not for another.
+    fn forget_note(&mut self) {
+        if self.st.hanging.take().is_some() {
+            (self.st.hung, self.st.grown) = (None, None);
+            self.st.drafts.remove(&Field::Reply);
+            self.st.cards.hold(false, Instant::now());
+            self.dirty |= topic::NOTES;
+        }
+    }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.end_peek();
@@ -3205,6 +3228,7 @@ impl App {
         }
         self.commit_field();
         self.set_field(None);
+        self.forget_note();
         self.st.start_folder = None;
         self.forget_password();
         self.st.only = None;
@@ -3443,13 +3467,16 @@ impl App {
                 // Some may only pop up, and wait nowhere.
                 let (listed, rest): (Vec<_>, Vec<_>) = v.into_iter().partition(|n| notify::Leave::Listed.allows(&n.aumid));
                 let passing: Vec<_> = rest.into_iter().filter(|n| new.contains(&n.id)).collect();
-                self.st.notes = listed;
+                let old = std::mem::replace(&mut self.st.notes, listed);
+                let other = |n: &notify::Note| old.iter().any(|o| o.id == n.id && (&o.title, &o.body) != (&n.title, &n.body));
+                let changed = self.st.notes.iter().any(other);
                 self.st.meet_senders();
                 if self.st.grown.is_some_and(|id| self.st.note(id).is_none()) {
                     self.st.grown = None;
                 }
-                if !new.is_empty() {
-                    self.banner.told(Instant::now());
+                // The same one with other words has a banner as well.
+                if (changed || !new.is_empty()) && self.banner.told(Instant::now()) {
+                    wins::hide_banner();
                 }
                 // Even from an app that is muted. The banner may be a moment behind.
                 if self.st.notes.iter().any(|n| (n.asks || self.st.cfg.alerts.by_windows.contains(&n.aumid)) && new.contains(&n.id)) && !wins::let_banner() {

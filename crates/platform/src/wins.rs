@@ -940,6 +940,14 @@ pub fn let_banner() -> bool {
     true
 }
 
+/// Put away the one that was brought back: it is known now what it was about.
+pub fn hide_banner() {
+    let h = std::mem::take(&mut BANNER.lock().unwrap().1);
+    if h != 0 && NO_BANNERS.load(Relaxed) {
+        put_away(hwnd(h));
+    }
+}
+
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.

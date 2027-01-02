@@ -95,7 +95,7 @@ pub fn draw(ui: &mut Ui, key: u16) {
                 ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::FOLDER, tr("Open file location"), Act::Reveal(p.clone()));
                 a.cut_right(6.0);
             }
-            if let Some((label, name, act, w)) = super::note::extra(st, ui.p.shared(), t) {
+            if let Some((label, name, act, w)) = super::note::extra(ui.p.shared(), t) {
                 ui.button(a.cut_right(w).center(w, 28.0), None, &label, Kind::Normal, act).label = if name.is_empty() { label.clone() } else { name.into() };
                 a.cut_right(8.0);
             }

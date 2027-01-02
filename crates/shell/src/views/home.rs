@@ -2,6 +2,7 @@
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::color::Color;
 use smooth_core::date::{countdown, minutes, part, Part};
@@ -569,16 +570,16 @@ fn timer(ui: &mut Ui, r: Rect) {
 }
 
 /// How tall the parts of a notification are when it shows all it has: its words, its picture, its field and its buttons.
-struct Grown {
-    words: f32,
-    picture: f32,
-    field: f32,
-    buttons: f32,
+pub(super) struct Grown {
+    pub words: f32,
+    pub picture: f32,
+    pub field: f32,
+    pub buttons: f32,
 }
 impl Grown {
-    fn of(ui: &Ui, n: &Note, w: f32) -> Grown {
-        let words = if n.body.is_empty() { 16.0 } else { ui.p.shared().measure(&n.body, 12.0, 400, Some(w)).1.ceil() };
-        let picture = n.more.picture.as_ref().map_or(0.0, |p| ui.st.icon(&scene(p)).map_or(0.0, |b| (w * b.h as f32 / b.w as f32).min(150.0).round() + 8.0));
+    pub fn of(st: &State, sh: &Shared, n: &Note, w: f32) -> Grown {
+        let words = if n.body.is_empty() { 16.0 } else { sh.measure(&n.body, 12.0, 400, Some(w)).1.ceil() };
+        let picture = n.more.picture.as_ref().map_or(0.0, |p| st.icon(&scene(p)).map_or(0.0, |b| (w * b.h as f32 / b.w as f32).min(150.0).round() + 8.0));
         let sends = n.more.sends();
         let others = n.more.buttons.len() - sends.is_some() as usize;
         Grown { words, picture, field: if sends.is_some() { 42.0 } else { 0.0 }, buttons: others.div_ceil(3) as f32 * 38.0 }
@@ -601,7 +602,7 @@ fn has_more(ui: &Ui, n: &Note, w: f32) -> bool {
 fn note_height(ui: &Ui, row: &NoteRow, w: f32) -> f32 {
     let n = &ui.st.notes[row.i];
     if ui.st.grown == Some(n.id) {
-        Grown::of(ui, n, wordy(w, row)).height()
+        Grown::of(ui.st, ui.p.shared(), n, wordy(w, row)).height()
     } else {
         row_height(Tab::Notes)
     }
@@ -713,7 +714,7 @@ pub fn body(ui: &mut Ui) {
             for row in rows {
                 let n = &st.notes[row.i];
                 let room = wordy(a.w, &row);
-                let grown = (st.grown == Some(n.id)).then(|| Grown::of(ui, n, room));
+                let grown = (st.grown == Some(n.id)).then(|| Grown::of(st, ui.p.shared(), n, room));
                 let tall = note_height(ui, &row, a.w);
                 let mut r = a.cut_top(tall);
                 let hit = rect(r.x, r.y + 1.0, r.w, tall - 2.0);
@@ -760,33 +761,39 @@ pub fn body(ui: &mut Ui) {
                 }
                 ui.p.text(&body, words, smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
                 let Some(size) = grown else { continue };
-                let mut rest = rect(r.x, words.bottom(), room, r.bottom() - words.bottom());
-                if let Some(b) = n.more.picture.as_ref().filter(|_| size.picture > 0.0).and_then(|p| st.icon(&scene(p))) {
-                    let q = rest.cut_top(size.picture);
-                    let high = q.h - 8.0;
-                    let wide = (high * b.w as f32 / b.h as f32).min(q.w);
-                    ui.p.image(&b, rect(q.x, q.y + 8.0, wide, high), 10.0, 1.0);
-                }
-                let sends = n.more.sends();
-                if let Some(k) = sends {
-                    let mut q = rest.cut_top(size.field);
-                    q.cut_top(8.0);
-                    let label = &n.more.buttons[k].label;
-                    let w = (ui.p.measure(label, 13.0, 600).ceil() + 26.0).min(q.w * 0.4);
-                    ui.button(q.cut_right(w), None, label, Kind::Primary, Act::NotePress(n.id, k));
-                    q.cut_right(6.0);
-                    let hint = n.more.hint.as_deref().filter(|h| !h.is_empty()).unwrap_or(tr("Reply"));
-                    ui.field(q, Field::Reply, hint, None, 13.0);
-                }
-                let others: Vec<_> = n.more.buttons.iter().enumerate().filter(|b| Some(b.0) != sends).collect();
-                for line in others.chunks(3) {
-                    let mut q = rest.cut_top(38.0);
-                    q.cut_top(8.0);
-                    for (b, (k, of)) in q.columns(line.len(), 6.0).into_iter().zip(line) {
-                        ui.button(b, None, &of.label, Kind::Normal, Act::NotePress(n.id, *k));
-                    }
-                }
+                let rest = rect(r.x, words.bottom(), room, r.bottom() - words.bottom());
+                offers(ui, n, rest, &size);
             }
+        }
+    }
+}
+
+/// What a notification has below its words: its picture, its field and its buttons.
+pub(super) fn offers(ui: &mut Ui, n: &Note, mut rest: Rect, size: &Grown) {
+    let st = ui.st;
+    if let Some(b) = n.more.picture.as_ref().filter(|_| size.picture > 0.0).and_then(|p| st.icon(&scene(p))) {
+        let q = rest.cut_top(size.picture);
+        let high = q.h - 8.0;
+        let wide = (high * b.w as f32 / b.h as f32).min(q.w);
+        ui.p.image(&b, rect(q.x, q.y + 8.0, wide, high), 10.0, 1.0);
+    }
+    let sends = n.more.sends();
+    if let Some(k) = sends {
+        let mut q = rest.cut_top(size.field);
+        q.cut_top(8.0);
+        let label = &n.more.buttons[k].label;
+        let w = (ui.p.measure(label, 13.0, 600).ceil() + 26.0).min(q.w * 0.4);
+        ui.button(q.cut_right(w), None, label, Kind::Primary, Act::NotePress(n.id, k));
+        q.cut_right(6.0);
+        let hint = n.more.hint.as_deref().filter(|h| !h.is_empty()).unwrap_or(tr("Reply"));
+        ui.field(q, Field::Reply, hint, None, 13.0);
+    }
+    let others: Vec<_> = n.more.buttons.iter().enumerate().filter(|b| Some(b.0) != sends).collect();
+    for line in others.chunks(3) {
+        let mut q = rest.cut_top(38.0);
+        q.cut_top(8.0);
+        for (b, (k, of)) in q.columns(line.len(), 6.0).into_iter().zip(line) {
+            ui.button(b, None, &of.label, Kind::Normal, Act::NotePress(n.id, *k));
         }
     }
 }

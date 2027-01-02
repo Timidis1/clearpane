@@ -488,6 +488,14 @@ fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.thumbs.insert(401, ids.iter().filter_map(ready).collect());
             What::Windows("MSEdge".into())
         }
+        "reply" | "reply-long" => {
+            let mut n = os::notify::Note { more: answers(), ..st.notes[0].clone() };
+            if name == "reply-long" {
+                n.body = "Are we still on for tomorrow? I can bring the prints. The small room is taken until ten, so we could meet at the station first and walk over together.".into();
+            }
+            (st.grown, st.hanging, st.field) = (Some(n.id), Some(n), Some(Field::Reply));
+            What::Note
+        }
         "card" | "card-reply" | "card-song" | "card-join" => {
             st.cfg.alerts.place = smooth_core::config::Corner::TopRight;
             let note = st.notes[0].clone();

@@ -294,6 +294,12 @@ pub fn cards(st: &State, ctx: Ctx, to: Corner, n: usize, fan: bool, bar: &[Rect]
     }
     pile(to, (x, if to.top() { edge } else { ctx.h - edge - h }), w, n, fan)
 }
+/// A card of that size opened up, away from its side of the screen.
+pub fn opened(to: Corner, ctx: Ctx, card: Rect, (w, h): (f32, f32)) -> Rect {
+    let x = (card.x + (card.w - w) * to.along()).round();
+    let y = if to.top() { card.y } else { card.bottom() - h };
+    rect(x.min(ctx.w - w - MARGIN).max(MARGIN), y.min(ctx.h - h - MARGIN).max(MARGIN), w, h)
+}
 /// The same, with the front one at a given place.
 pub fn pile(to: Corner, at: (f32, f32), w: f32, n: usize, fan: bool) -> Vec<Rect> {
     let h = cards::SIZE.1;
@@ -320,6 +326,19 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn a_card_opens_where_it_is() {
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0)] {
+            let (ctx, st) = screen(w, h);
+            for to in [Corner::TopLeft, Corner::Top, Corner::TopRight, Corner::BottomLeft, Corner::Bottom, Corner::BottomRight] {
+                let card = cards(&st, ctx, to, 1, false, &[])[0];
+                let r = opened(to, ctx, card, (400.0, 190.0));
+                assert!(on_screen(ctx, r), "{to:?}");
+                assert!(r.x <= card.x + 1.0 && r.right() >= card.right() - 1.0, "{to:?}: the pointer stays on it");
+                assert_eq!(if to.top() { r.y - card.y } else { r.bottom() - card.bottom() }, 0.0, "{to:?}");
+            }
+        }
     }
     /// All of it, and not at the very edge.
     fn on_screen(ctx: Ctx, r: Rect) -> bool {

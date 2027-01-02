@@ -544,9 +544,14 @@ impl App {
             if let (true, Some(at)) = (over_apps, at) {
                 self.screens[n].lens_to(at);
             }
-            // On its way across the pill it is not asking for the music.
-            if let (Some((_, Slot::Bar(Island::Pill), _)), Some((_, a, b)), Some((x, y))) = (hit, before, at) {
-                if (x - a).abs().max((y - b).abs()) > 1.5 && self.shown.panel.is_none() && self.waiting(Tick::Tip) && self.st.points(self.screens[n].m.id) {
+            // On its way across the pill it is not asking for what is in it.
+            if let (Some((_, Slot::Bar(Island::Pill) | Slot::Card(_), _)), Some((_, a, b)), Some((x, y))) = (hit, before, at) {
+                let card = matches!(hit, Some((_, Slot::Card(k), _)) if self.card_opens(k).is_some());
+                if (x - a).abs().max((y - b).abs()) > 1.5
+                    && self.shown.panel.is_none()
+                    && self.waiting(Tick::Tip)
+                    && (card || self.st.points(self.screens[n].m.id) || self.st.hangs(self.screens[n].m.id).is_some())
+                {
                     self.later(Tick::Tip, self.rest(SONG));
                 }
             }
@@ -698,6 +703,12 @@ impl App {
             _ => None,
         };
         let on = hit.and_then(|h| self.index(h.0)).map_or(0, |n| self.screens[n].m.id);
+        let hangs = !matches!(spot, Some((Act::CardDismiss(_), _)))
+            && match hit {
+                Some((_, Slot::Bar(Island::Pill), Some(_))) => self.st.hangs(on).is_some(),
+                Some((_, Slot::Card(k), Some(_))) => self.card_opens(k).is_some(),
+                _ => false,
+            };
         let song = matches!(hit, Some((_, Slot::Bar(Island::Pill), Some(_)))) && self.st.points(on);
         // The pictures of its windows are what one points at an app for.
         let rest = self.rest(if windows.is_some() { 250 } else { 450 });
@@ -722,15 +733,19 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if self.shown.panel.is_none() && song {
+        } else if self.shown.panel.is_none() && (song || hangs) {
             self.after(Tick::Tip, self.rest(SONG));
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
+    /// The notification on that card, if it has something to press.
+    fn card_opens(&self, key: u16) -> Option<&smooth_platform::notify::Note> {
+        crate::views::cards::seen(&self.st, key)?.note()?.opens()
+    }
     /// Does this belong to the panel that is open, or to the island it grew from?
     fn in_panel(&self, s: Slot) -> bool {
-        s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i))
+        s == Slot::Pop || matches!(s, Slot::Bar(i) if self.st.hung.is_none() && self.panel().and_then(crate::overlay::panel_owner) == Some(i))
     }
     /// How long to rest on something. Whoever has just called the bar is still looking for something, not pointing at it.
     fn rest(&self, ms: u64) -> u64 {
@@ -799,6 +814,17 @@ impl App {
         }
         if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && self.st.points(mon) {
             return self.open_soft(What::Player, mon, r);
+        }
+        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && !matches!(s.act, Act::CardDismiss(_)) {
+            if let Some(note) = self.st.hangs(mon).cloned() {
+                return self.hang_note(note, None, mon, r);
+            }
+        }
+        if let (Slot::Card(k), true) = (slot, self.shown.panel.is_none() && !matches!(s.act, Act::CardDismiss(_))) {
+            let card = self.screens[n].surface(slot).map(|s| s.rect);
+            if let Some((note, r)) = self.card_opens(k).cloned().zip(card) {
+                return self.hang_note(note, Some(k), mon, r);
+            }
         }
         if matches!(s.act, Act::Tray(_)) {
             self.tray_hover.rest();
@@ -1377,7 +1403,7 @@ impl App {
     }
     /// Once nobody points at them any more, their time goes on soon.
     pub fn unhold(&mut self) {
-        if !self.st.fanned() || self.on_card() {
+        if !self.st.fanned() || self.on_card() || self.st.hanging.is_some() {
             self.cancel(Tick::Fold);
         } else if !self.waiting(Tick::Fold) {
             self.after(Tick::Fold, 350);
@@ -1390,7 +1416,7 @@ impl App {
                 self.point(n, Some((x, y)));
             }
         }
-        if self.st.fanned() && !self.on_card() {
+        if self.st.fanned() && !self.on_card() && self.st.hanging.is_none() {
             self.st.cards.hold(false, Instant::now());
             self.dirty |= topic::NOTES;
         }

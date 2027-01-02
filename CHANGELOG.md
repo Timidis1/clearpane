@@ -5,6 +5,11 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
+## Next
+
+- Rest the pointer on a notification and it opens right there, in the pill or wherever yours pop up, with the whole message, a field to answer in and its buttons. It stays short until then: no more **Reply** on it, and the notifications in Home stay closed.
+- Windows' own popup no longer comes up in the corner when a notification changes its words, or while you write an answer. If Windows is slow to say what one of its popups is about, it goes away as soon as it does.
+
 ## 0.8.2
 
 - On the pages of Clearpane the settings only list what belongs to Clearpane, with *Return to Windows settings* below. They stood among all

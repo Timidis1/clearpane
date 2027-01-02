@@ -38,6 +38,8 @@ pub enum What {
     Home,
     /// Only the music of it, for as long as the song in the pill is pointed at.
     Player,
+    /// One notification with all it has, to answer it.
+    Note,
     /// The whole month, which the clock can open.
     Calendar,
     Start,
@@ -481,7 +483,6 @@ pub enum Act {
     /// Show all of a notification, or only its first lines again.
     NoteGrow(u32),
     /// Show all of one that popped up, where there is room for it.
-    NoteMore(u32),
     /// One of the buttons it came with.
     NotePress(u32, usize),
     /// Windows shows nothing more from that app.
@@ -697,6 +698,12 @@ pub struct Toast {
     pub note: os::notify::Note,
     /// Where a click leads.
     pub to: To,
+}
+impl Toast {
+    /// The notification, if there is more to it than is shown at first.
+    pub fn opens(&self) -> Option<&os::notify::Note> {
+        (matches!(self.to, To::Sender) && self.note.id != 0 && !self.note.more.buttons.is_empty()).then_some(&self.note)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -954,6 +961,10 @@ pub struct State {
     pub unfolded: Option<String>,
     /// The notification that shows all it has.
     pub grown: Option<u32>,
+    /// The one that hangs from the pill. It stays while somebody writes, even if Windows forgets it meanwhile.
+    pub hanging: Option<os::notify::Note>,
+    /// The card it was, if it popped up at a side of the screen. It opens in its place then.
+    pub hung: Option<u16>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -1191,6 +1202,8 @@ impl State {
             drag: None,
             unfolded: None,
             grown: None,
+            hanging: None,
+            hung: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -1322,6 +1335,10 @@ impl State {
     pub fn points(&self, monitor: isize) -> bool {
         self.cfg.home.point && self.plays(monitor)
     }
+    /// The notification in the pill, if there is more to it than fits there. Resting on it lets it hang down.
+    pub fn hangs(&self, monitor: isize) -> Option<&os::notify::Note> {
+        self.toast().filter(|_| self.pill(monitor) == Pill::Toast)?.opens()
+    }
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {
         f == Field::WifiPassword && !self.wifi_show
@@ -1431,10 +1448,6 @@ impl State {
                 self.names.insert(id.clone(), Some(os::apps::sender_name(id)).filter(|n| !n.is_empty()).unwrap_or_else(|| os::util::file_stem(id)));
             }
         }
-    }
-    /// What the sender of this one is called in the list.
-    pub fn group_of(&self, id: u32) -> Option<String> {
-        self.note(id).map(|n| format!("{}\n{}\n{}", self.sender(n), n.app, n.source.as_deref().unwrap_or("")))
     }
     /// The list of notifications: the newest of each sender with the others behind it. With one sender there is nothing
     /// to keep apart.
@@ -1904,7 +1917,7 @@ impl State {
     }
     /// The one on show first: it may know about a tray icon.
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
-        self.toasts().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
+        self.toasts().map(|t| &t.note).chain(&self.notes).chain(&self.hanging).find(|n| n.id == id)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
@@ -2269,6 +2282,35 @@ pub mod tests {
         assert_eq!(st.pill(0), Pill::Media);
         st.cfg.pill.music = false;
         assert_eq!(st.pill(0), Pill::Idle);
+    }
+    #[test]
+    fn a_notification_in_the_pill_hangs_down_only_with_something_to_press() {
+        use smooth_core::toast::{Button, More, Press};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.alerts.place = smooth_core::config::Corner::Pill;
+        let more = More { buttons: vec![Button { label: "Send".into(), press: Press::Tell("s".into()), sends: true }], ..Default::default() };
+        for (id, more, to, hangs) in [(7, more.clone(), To::Sender, true), (8, More::default(), To::Sender, false), (9, more, To::Flash, false)] {
+            let note = os::notify::Note {
+                id,
+                app: "Chat".into(),
+                aumid: "Chat.App".into(),
+                title: "Olek Kowal".into(),
+                body: "Are we still on?".into(),
+                at: 0,
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                more,
+            };
+            st.untell(|_| true);
+            st.cards.push(Popup::Note(Toast { note, to }), Duration::from_secs(60), Instant::now(), |_| false);
+            assert_eq!(st.hangs(1).map(|n| n.id), hangs.then_some(id));
+        }
+        st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+        assert!(st.hangs(1).is_none(), "the pill shows something else");
     }
     #[test]
     fn music_paused_in_the_pill_stays_there_until_the_pointer_leaves() {

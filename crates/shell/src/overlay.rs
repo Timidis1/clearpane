@@ -61,17 +61,22 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    panel_owner(w).filter(|_| !floats(st, w) && !by_card(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some() && !by_card(st, w) && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+}
+
+/// A notification that opens in the place of its card, away from the bar.
+fn by_card(st: &State, w: &What) -> bool {
+    *w == What::Note && st.hung.is_some()
 }
 
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Player | What::Note | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
     }
@@ -108,6 +113,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+        w if by_card(st, w) => layout::opened(st.cfg.alerts.place, ctx, p.from, s),
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
         _ => layout::above(st, ctx, p.from, s, 10.0),
     }
@@ -667,7 +673,7 @@ impl Overlay {
                 let r = apps.page.out.sprites.iter().find(|s| s.key == smooth_core::folders::key(*id))?.r;
                 return Some(Shape { rect: px(r.offset(apps.rect.x, apps.rect.y), scale), radius: r.h * 0.3 * scale });
             }
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(w).filter(|i| !by_card(st, w) && edge.upright() && *w != What::Start && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -834,6 +840,12 @@ impl Overlay {
             (&mut self.bubble, joined, grow),
         ];
         let subs = self.subs.iter_mut().enumerate().map(|(n, s)| (s, shown.subs.get(n).filter(|p| p.monitor == self.m.id).cloned(), opens));
+        // The card itself turns into what opens in its place.
+        if let (None, Some(p)) = (&slots[0].0, &slots[0].1) {
+            if let Some(i) = self.cards.iter().position(|c| by_card(st, &p.what) && Some(c.0) == st.hung) {
+                *slots[0].0 = Some(self.cards.remove(i).1);
+            }
+        }
         for (slot, want, anchor) in slots.into_iter().chain(subs) {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -927,7 +939,12 @@ impl Overlay {
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let to = st.drag.map_or(st.cfg.alerts.place, |d| d.to);
-        let there = layout::cards(st, self.ctx, to, keys.len(), st.fanned(), bar);
+        let mut there = layout::cards(st, self.ctx, to, keys.len(), st.fanned(), bar);
+        // Those that wait make room for the one that is open.
+        if let Some(open) = self.pop.as_ref().filter(|p| by_card(st, &p.what)) {
+            let by = (open.rect.h + 10.0) * if to.top() { 1.0 } else { -1.0 };
+            there.iter_mut().for_each(|r| *r = r.offset(0.0, by));
+        }
         let places = match st.drag {
             Some(d) => {
                 let pill = self.bar.iter().find(|b| b.0 == Island::Pill && self.side.shows(b.0)).map(|b| b.1.rect);
@@ -1805,7 +1822,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Start, What::Home, What::Player, What::Note, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             for what in [What::Quick(Quick::Main), What::Weather] {
