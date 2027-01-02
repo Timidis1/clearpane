@@ -5,6 +5,11 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
+## Next
+
+- On the pages of Clearpane the settings only list what belongs to Clearpane, with *Return to Windows settings* below. They stood among all
+  the pages of Windows.
+
 ## 0.8.1
 
 - Whoever switched off *Replace File Explorer* keeps the Save and Open windows of Windows, too. They had come with 0.8.0 all the same.

@@ -1668,3 +1668,4 @@ Choose a folder first = Επιλέξτε πρώτα έναν φάκελο
 Replace the Save and Open windows = Αντικατάσταση των παραθύρων αποθήκευσης και ανοίγματος
 Where programs ask for a file. Hold Shift for the one from Windows = Όπου τα προγράμματα ζητούν αρχείο. Κρατήστε το Shift για αυτό των Windows
 There is no such folder = Δεν υπάρχει τέτοιος φάκελος
+Return to Windows settings = Επιστροφή στις ρυθμίσεις Windows

@@ -388,6 +388,8 @@ pub enum Do {
     Place(String),
     NewTask,
     Go(Topic),
+    /// From our own pages to where one was among those of Windows.
+    Return,
     /// Our own settings of a page start over.
     Reset(Page),
     Part(Part, u8),
@@ -612,6 +614,8 @@ pub struct Desk {
     pub toast: Option<String>,
     /// Asked once whether it is meant.
     pub sure: Option<String>,
+    /// Our own pages have the list at the side for themselves, and this is the one of Windows to return to.
+    pub own: Option<Topic>,
 
     pub load: win_tasks::Load,
     /// The last minute of everything that has a graph.

@@ -1672,3 +1672,4 @@ Choose a folder first = Trieu primer una carpeta
 Replace the Save and Open windows = Substitueix les finestres Desa i Obre
 Where programs ask for a file. Hold Shift for the one from Windows = On els programes demanen un fitxer. Manteniu Maj per a la del Windows
 There is no such folder = Aquesta carpeta no existeix
+Return to Windows settings = Torna a la configuració de Windows

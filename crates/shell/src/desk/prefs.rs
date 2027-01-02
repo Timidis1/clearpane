@@ -221,14 +221,26 @@ fn about(t: Topic) -> String {
     v.join(smooth_core::i18n::comma())
 }
 
-/// The settings of Windows are kept: then only our own pages are here.
+/// Only our own pages are here: the settings of Windows are kept, or one has gone to ours.
 pub(super) fn alone(st: &State) -> bool {
-    !st.cfg.general.replace_settings
+    !st.cfg.general.replace_settings || st.desk.own.is_some()
+}
+/// Those of Windows are only a step away.
+pub(super) fn returns(st: &State) -> bool {
+    st.cfg.general.replace_settings && st.desk.own.is_some()
+}
+/// What leads to those of Windows, at the end of the list.
+fn way_out(st: &State) -> (char, &'static str, Act) {
+    if returns(st) {
+        (g::BACK, tr("Return to Windows settings"), Act::Desk(Do::Return))
+    } else {
+        (g::WINDOW, tr("Windows settings"), Act::Url("ms-settings:".into()))
+    }
 }
 /// How wide the list at the side is: every name in it is there whole, in every language.
 fn side(ui: &Ui) -> f32 {
     let names = Topic::list(alone(ui.st)).iter().map(|x| ui.p.measure(topic(*x).1, 13.0, 600));
-    let most = names.fold(ui.p.measure(tr("Windows settings"), 12.5, 400), f32::max);
+    let most = names.fold(ui.p.measure(way_out(ui.st).1, 12.5, 400), f32::max);
     (most.ceil() + 50.0).max(SIDE)
 }
 /// What is typed into the search, in small letters.
@@ -300,9 +312,10 @@ pub fn draw(ui: &mut Ui, t: Topic) {
     }
     if nav.h >= line - 4.0 {
         let r = nav.cut_bottom(line - 3.0);
-        ui.p.icon(g::WINDOW, rect(r.x + 11.0, r.y, 18.0, r.h), 14.0, c.dim);
-        ui.text(tr("Windows settings"), rect(r.x + 41.0, r.y, r.w - 44.0, r.h), 12.5, 400, c.dim);
-        ui.spot(r, tr("Windows settings"), 11.0, Act::Url("ms-settings:".into()));
+        let (gl, name, act) = way_out(ui.st);
+        ui.p.icon(gl, rect(r.x + 11.0, r.y, 18.0, r.h), 14.0, c.dim);
+        ui.text(name, rect(r.x + 41.0, r.y, r.w - 44.0, r.h), 12.5, 400, c.dim);
+        ui.spot(r, name, 11.0, act);
     }
     let x = MARGIN + side + 12.0;
     let mut a = rect(x, TOP, area.w - x - 7.0, area.h - TOP - 8.0);

@@ -1667,3 +1667,4 @@ Choose a folder first = 請先選擇資料夾
 Replace the Save and Open windows = 取代儲存和開啟視窗
 Where programs ask for a file. Hold Shift for the one from Windows = 程式要求選擇檔案時使用。按住 Shift 可使用 Windows 的視窗
 There is no such folder = 沒有這個資料夾
+Return to Windows settings = 返回 Windows 設定

@@ -1664,3 +1664,4 @@ Choose a folder first = Nejdřív vyberte složku
 Replace the Save and Open windows = Nahradit okna Uložit a Otevřít
 Where programs ask for a file. Hold Shift for the one from Windows = Když programy žádají o soubor. Podržením Shiftu zobrazíte okno Windows
 There is no such folder = Taková složka neexistuje
+Return to Windows settings = Zpět do nastavení Windows

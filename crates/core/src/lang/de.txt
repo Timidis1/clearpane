@@ -1664,3 +1664,4 @@ Choose a folder first = Zuerst einen Ordner wählen
 Replace the Save and Open windows = Fenster zum Speichern und Öffnen ersetzen
 Where programs ask for a file. Hold Shift for the one from Windows = Wo Programme nach einer Datei fragen. Mit gedrückter Umschalttaste kommt das von Windows
 There is no such folder = Dieser Ordner existiert nicht
+Return to Windows settings = Zurück zu den Windows-Einstellungen

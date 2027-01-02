@@ -1668,3 +1668,4 @@ Choose a folder first = Escolha uma pasta primeiro
 Replace the Save and Open windows = Substituir as janelas Salvar e Abrir
 Where programs ask for a file. Hold Shift for the one from Windows = Onde os programas pedem um arquivo. Segure Shift para a do Windows
 There is no such folder = Essa pasta não existe
+Return to Windows settings = Voltar às configurações do Windows

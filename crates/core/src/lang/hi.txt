@@ -1664,3 +1664,4 @@ Choose a folder first = पहले कोई फ़ोल्डर चुन�
 Replace the Save and Open windows = सहेजें और खोलें विंडो बदलें
 Where programs ask for a file. Hold Shift for the one from Windows = जहाँ प्रोग्राम फ़ाइल माँगते हैं। Windows वाली के लिए Shift दबाए रखें
 There is no such folder = ऐसा कोई फ़ोल्डर नहीं है
+Return to Windows settings = Windows सेटिंग पर वापस जाएँ

@@ -1663,3 +1663,4 @@ Choose a folder first = Scegli prima una cartella
 Replace the Save and Open windows = Sostituisci le finestre Salva e Apri
 Where programs ask for a file. Hold Shift for the one from Windows = Dove i programmi chiedono un file. Tieni premuto Maiusc per quella di Windows
 There is no such folder = Questa cartella non esiste
+Return to Windows settings = Torna alle impostazioni Windows

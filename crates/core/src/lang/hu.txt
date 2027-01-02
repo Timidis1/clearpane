@@ -1665,3 +1665,4 @@ Choose a folder first = Először válasszon mappát
 Replace the Save and Open windows = A Mentés és a Megnyitás ablak lecserélése
 Where programs ask for a file. Hold Shift for the one from Windows = Ahol a programok fájlt kérnek. A Shift nyomva tartásával a Windowsé jelenik meg
 There is no such folder = Nincs ilyen mappa
+Return to Windows settings = Vissza a Windows-beállításokhoz

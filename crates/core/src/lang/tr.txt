@@ -1668,3 +1668,4 @@ Choose a folder first = Önce bir klasör seçin
 Replace the Save and Open windows = Kaydet ve Aç pencerelerini değiştir
 Where programs ask for a file. Hold Shift for the one from Windows = Programların dosya istediği yerlerde. Windows'unki için Shift'i basılı tutun
 There is no such folder = Böyle bir klasör yok
+Return to Windows settings = Windows ayarlarına dön

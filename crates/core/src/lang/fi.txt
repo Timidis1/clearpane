@@ -1669,3 +1669,4 @@ Choose a folder first = Valitse ensin kansio
 Replace the Save and Open windows = Korvaa Tallenna- ja Avaa-ikkunat
 Where programs ask for a file. Hold Shift for the one from Windows = Kun ohjelmat kysyvät tiedostoa. Pidä Shift painettuna, niin saat Windowsin ikkunan
 There is no such folder = Tällaista kansiota ei ole
+Return to Windows settings = Takaisin Windowsin asetuksiin

@@ -1670,3 +1670,4 @@ Choose a folder first = Pirmiausia pasirinkite aplanką
 Replace the Save and Open windows = Pakeisti įrašymo ir atidarymo langus
 Where programs ask for a file. Hold Shift for the one from Windows = Kai programos prašo failo. Laikykite Shift, kad matytumėte „Windows“ langą
 There is no such folder = Tokio aplanko nėra
+Return to Windows settings = Grįžti į „Windows“ nustatymus

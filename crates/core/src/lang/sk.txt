@@ -1670,3 +1670,4 @@ Choose a folder first = Najprv vyberte priečinok
 Replace the Save and Open windows = Nahradiť okná Uložiť a Otvoriť
 Where programs ask for a file. Hold Shift for the one from Windows = Keď programy žiadajú súbor. Podržaním Shiftu zobrazíte okno Windowsu
 There is no such folder = Taký priečinok neexistuje
+Return to Windows settings = Späť do nastavení Windowsu

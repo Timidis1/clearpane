@@ -1667,3 +1667,4 @@ Choose a folder first = 先にフォルダーを選んでください
 Replace the Save and Open windows = 保存と開くのウィンドウを置き換える
 Where programs ask for a file. Hold Shift for the one from Windows = アプリがファイルを尋ねるとき。Shift を押している間は Windows のものを表示
 There is no such folder = そのフォルダーはありません
+Return to Windows settings = Windows の設定に戻る

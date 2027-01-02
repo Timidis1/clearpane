@@ -1673,3 +1673,4 @@ Choose a folder first = ابتدا یک پوشه انتخاب کنید
 Replace the Save and Open windows = جایگزینی پنجره‌های ذخیره و باز کردن
 Where programs ask for a file. Hold Shift for the one from Windows = جایی که برنامه‌ها فایل می‌خواهند. برای پنجرهٔ Windows کلید Shift را نگه دارید
 There is no such folder = چنین پوشه‌ای وجود ندارد
+Return to Windows settings = بازگشت به تنظیمات ویندوز

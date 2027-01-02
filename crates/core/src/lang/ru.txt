@@ -1665,3 +1665,4 @@ Choose a folder first = Сначала выберите папку
 Replace the Save and Open windows = Заменить окна сохранения и открытия
 Where programs ask for a file. Hold Shift for the one from Windows = Когда программы спрашивают файл. Удерживайте Shift, чтобы открыть окно Windows
 There is no such folder = Такой папки нет
+Return to Windows settings = Вернуться к параметрам Windows
