@@ -1671,3 +1671,4 @@ Choose a folder first = Първо изберете папка
 Replace the Save and Open windows = Замяна на прозорците за запис и отваряне
 Where programs ask for a file. Hold Shift for the one from Windows = Където програмите искат файл. Задръжте Shift за този на Windows
 There is no such folder = Няма такава папка
+Return to Windows settings = Обратно към настройките на Windows

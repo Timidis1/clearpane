@@ -1667,3 +1667,4 @@ Choose a folder first = 请先选择文件夹
 Replace the Save and Open windows = 替换保存和打开窗口
 Where programs ask for a file. Hold Shift for the one from Windows = 程序需要选择文件时使用。按住 Shift 可使用 Windows 的窗口
 There is no such folder = 没有这个文件夹
+Return to Windows settings = 返回 Windows 设置

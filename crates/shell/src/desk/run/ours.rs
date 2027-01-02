@@ -53,11 +53,10 @@ impl App {
     }
     /// The settings are others now, and this window looks like the rest.
     pub(super) fn follow_cfg(&mut self, was: &Config) {
-        let now = &self.st.cfg;
         self.dirty = true;
         // Somebody may have gone back to the settings of Windows while one of their pages is open.
         if let Room::Prefs(t) = self.room {
-            let fit = t.fit(!now.general.replace_settings);
+            let fit = self.page_for(t);
             if fit != t {
                 self.act(Act::Desk(Do::Go(fit)));
             }

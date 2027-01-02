@@ -1668,3 +1668,4 @@ Choose a folder first = Vælg en mappe først
 Replace the Save and Open windows = Erstat vinduerne Gem og Åbn
 Where programs ask for a file. Hold Shift for the one from Windows = Hvor programmer beder om en fil. Hold Shift nede for det fra Windows
 There is no such folder = Mappen findes ikke
+Return to Windows settings = Tilbage til Windows-indstillinger

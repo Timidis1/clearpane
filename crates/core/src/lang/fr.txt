@@ -1670,3 +1670,4 @@ Choose a folder first = Choisissez d'abord un dossier
 Replace the Save and Open windows = Remplacer les fenêtres Enregistrer et Ouvrir
 Where programs ask for a file. Hold Shift for the one from Windows = Quand un programme demande un fichier. Maintenez Maj pour celle de Windows
 There is no such folder = Ce dossier n'existe pas
+Return to Windows settings = Revenir aux paramètres Windows

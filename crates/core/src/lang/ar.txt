@@ -1673,3 +1673,4 @@ Choose a folder first = اختر مجلدًا أولاً
 Replace the Save and Open windows = استبدال نافذتي الحفظ والفتح
 Where programs ask for a file. Hold Shift for the one from Windows = عندما تطلب البرامج ملفًا. اضغط مع الاستمرار على Shift لنافذة Windows
 There is no such folder = لا يوجد مجلد كهذا
+Return to Windows settings = العودة إلى إعدادات Windows

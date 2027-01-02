@@ -1669,3 +1669,4 @@ Choose a folder first = Алдымен қалтаны таңдаңыз
 Replace the Save and Open windows = Сақтау және ашу терезелерін ауыстыру
 Where programs ask for a file. Hold Shift for the one from Windows = Бағдарламалар файл сұраған кезде. Windows терезесі үшін Shift пернесін басып тұрыңыз
 There is no such folder = Мұндай қалта жоқ
+Return to Windows settings = Windows параметрлеріне оралу

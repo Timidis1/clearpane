@@ -1669,3 +1669,4 @@ Choose a folder first = เลือกโฟลเดอร์ก่อน
 Replace the Save and Open windows = แทนที่หน้าต่างบันทึกและเปิด
 Where programs ask for a file. Hold Shift for the one from Windows = เมื่อโปรแกรมถามหาไฟล์ กด Shift ค้างไว้เพื่อใช้ของ Windows
 There is no such folder = ไม่มีโฟลเดอร์นี้
+Return to Windows settings = กลับไปที่การตั้งค่า Windows

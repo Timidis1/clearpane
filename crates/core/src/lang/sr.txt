@@ -1671,3 +1671,4 @@ Choose a folder first = Prvo izaberite fasciklu
 Replace the Save and Open windows = Zameni prozore za čuvanje i otvaranje
 Where programs ask for a file. Hold Shift for the one from Windows = Gde programi traže datoteku. Držite Shift za prozor sistema Windows
 There is no such folder = Nema takve fascikle
+Return to Windows settings = Nazad na podešavanja Windowsa

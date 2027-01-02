@@ -1667,3 +1667,4 @@ Choose a folder first = Pilih folder dahulu
 Replace the Save and Open windows = Ganti jendela Simpan dan Buka
 Where programs ask for a file. Hold Shift for the one from Windows = Saat program meminta file. Tahan Shift untuk milik Windows
 There is no such folder = Folder itu tidak ada
+Return to Windows settings = Kembali ke Pengaturan Windows

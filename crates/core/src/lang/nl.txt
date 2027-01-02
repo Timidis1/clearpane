@@ -1669,3 +1669,4 @@ Choose a folder first = Kies eerst een map
 Replace the Save and Open windows = De vensters Opslaan en Openen vervangen
 Where programs ask for a file. Hold Shift for the one from Windows = Waar programma's om een bestand vragen. Houd Shift ingedrukt voor dat van Windows
 There is no such folder = Die map bestaat niet
+Return to Windows settings = Terug naar Windows-instellingen

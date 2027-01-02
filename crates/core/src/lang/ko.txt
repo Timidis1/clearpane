@@ -1666,3 +1666,4 @@ Choose a folder first = 먼저 폴더를 선택하세요
 Replace the Save and Open windows = 저장 및 열기 창 바꾸기
 Where programs ask for a file. Hold Shift for the one from Windows = 프로그램이 파일을 물을 때. Shift를 누르고 있으면 Windows 창이 열립니다
 There is no such folder = 그런 폴더가 없습니다
+Return to Windows settings = Windows 설정으로 돌아가기

@@ -1671,3 +1671,4 @@ Choose a folder first = Elige primero una carpeta
 Replace the Save and Open windows = Reemplazar las ventanas Guardar y Abrir
 Where programs ask for a file. Hold Shift for the one from Windows = Donde los programas piden un archivo. Mantén Mayús para ver la de Windows
 There is no such folder = No existe esa carpeta
+Return to Windows settings = Volver a la configuración de Windows

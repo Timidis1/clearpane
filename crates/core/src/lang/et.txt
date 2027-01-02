@@ -1668,3 +1668,4 @@ Choose a folder first = Valige kõigepealt kaust
 Replace the Save and Open windows = Asenda salvestamise ja avamise aknad
 Where programs ask for a file. Hold Shift for the one from Windows = Kus programmid faili küsivad. Windowsi akna jaoks hoidke all Shifti
 There is no such folder = Sellist kausta pole
+Return to Windows settings = Tagasi Windowsi sätetesse

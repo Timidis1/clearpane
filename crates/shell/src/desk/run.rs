@@ -275,10 +275,6 @@ fn facts() -> Facts {
 impl App {
     fn new(room: Room) -> Result<App> {
         let cfg = Config::load(&config_file());
-        let room = match room {
-            Room::Prefs(t) => Room::Prefs(t.fit(!cfg.general.replace_settings)),
-            r => r,
-        };
         let look = util::system_look();
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, look.language));
         let gfx = Gfx::new()?;
@@ -380,6 +376,9 @@ impl App {
             to,
             wall,
         };
+        if let Room::Prefs(t) = room {
+            a.room = Room::Prefs(a.page_for(t));
+        }
         jobs::apps(&a.link, false);
         if prefs {
             jobs::wallpapers(&a.link);
@@ -1095,6 +1094,7 @@ impl App {
                     util::foreground(h);
                 }
                 if let Some(t) = n.checked_sub(1).and_then(|n| Topic::ALL.get(n)) {
+                    self.st.desk.own = None;
                     self.act(Act::Desk(Do::Go(*t)));
                 }
             }
@@ -1698,7 +1698,19 @@ impl App {
             self.act(Act::Desk(Do::Device(None)));
         } else if let Some(t) = t.over(super::prefs::alone(&self.st)) {
             self.act(Act::Desk(Do::Go(t)));
+        } else if super::prefs::returns(&self.st) {
+            self.act(Act::Desk(Do::Return));
         }
+    }
+    /// Which page it is when one goes to this. With ours the list at the side becomes ours.
+    fn page_for(&mut self, t: Topic) -> Topic {
+        if self.st.desk.own.is_none() && t.head(false) == Topic::Own {
+            self.st.desk.own = Some(match self.room {
+                Room::Prefs(n) if n.head(false) != Topic::Own => n,
+                _ => Topic::System,
+            });
+        }
+        t.fit(super::prefs::alone(&self.st))
     }
     fn caret_to(&mut self, f: Field, x: f32, select: bool) {
         let Some((left, size)) = self.surface.as_ref().and_then(|s| s.page.edit(f)).map(|(r, q)| (r.x, q)) else { return };
@@ -2171,7 +2183,7 @@ impl App {
             }
 
             Do::Go(t) => {
-                let t = t.fit(super::prefs::alone(&self.st));
+                let t = self.page_for(t);
                 self.find(false);
                 self.st.drafts.remove(&Field::Desk);
                 self.st.desk.sure = None;
@@ -2179,6 +2191,10 @@ impl App {
                 self.look_at_us();
                 self.demand();
                 self.call();
+            }
+            Do::Return => {
+                let t = self.st.desk.own.take().unwrap_or(Topic::System);
+                self.act(Act::Desk(Do::Go(t)));
             }
             Do::Reset(p) => {
                 if self.sure(reset_key(p)) {

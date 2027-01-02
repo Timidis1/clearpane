@@ -1669,3 +1669,4 @@ Choose a folder first = Hãy chọn thư mục trước
 Replace the Save and Open windows = Thay cửa sổ Lưu và Mở
 Where programs ask for a file. Hold Shift for the one from Windows = Khi chương trình hỏi tệp. Giữ Shift để dùng cửa sổ của Windows
 There is no such folder = Không có thư mục này
+Return to Windows settings = Quay lại cài đặt Windows

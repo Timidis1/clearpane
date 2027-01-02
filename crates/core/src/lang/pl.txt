@@ -1663,3 +1663,4 @@ Choose a folder first = Najpierw wybierz folder
 Replace the Save and Open windows = Zastąp okna Zapisz i Otwórz
 Where programs ask for a file. Hold Shift for the one from Windows = Gdy programy pytają o plik. Przytrzymaj Shift, aby zobaczyć okno systemu Windows
 There is no such folder = Nie ma takiego folderu
+Return to Windows settings = Wróć do ustawień systemu Windows

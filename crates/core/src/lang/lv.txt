@@ -1670,3 +1670,4 @@ Choose a folder first = Vispirms izvēlieties mapi
 Replace the Save and Open windows = Aizstāt saglabāšanas un atvēršanas logus
 Where programs ask for a file. Hold Shift for the one from Windows = Kur programmas prasa failu. Turiet Shift, lai redzētu Windows logu
 There is no such folder = Tādas mapes nav
+Return to Windows settings = Atpakaļ uz Windows iestatījumiem

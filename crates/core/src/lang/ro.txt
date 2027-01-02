@@ -1666,3 +1666,4 @@ Choose a folder first = Alegeți mai întâi un folder
 Replace the Save and Open windows = Înlocuiește ferestrele Salvare și Deschidere
 Where programs ask for a file. Hold Shift for the one from Windows = Unde programele cer un fișier. Țineți apăsat Shift pentru cea din Windows
 There is no such folder = Nu există acest folder
+Return to Windows settings = Înapoi la setările Windows

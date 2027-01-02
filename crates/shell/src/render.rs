@@ -158,6 +158,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             *w = What::Desk(crate::desk::Room::Prefs(crate::desk::Topic::of(p)));
         }
     }
+    // As it is once one has gone there.
+    if let Some(What::Desk(crate::desk::Room::Prefs(t))) = all.first() {
+        st.desk.own = (t.head(false) == crate::desk::Topic::Own).then_some(crate::desk::Topic::System);
+    }
     Some(all)
 }
 fn views_of(st: &mut State, name: &str) -> Option<Vec<What>> {

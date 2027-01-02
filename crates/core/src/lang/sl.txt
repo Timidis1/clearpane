@@ -1670,3 +1670,4 @@ Choose a folder first = Najprej izberite mapo
 Replace the Save and Open windows = Zamenjaj okni za shranjevanje in odpiranje
 Where programs ask for a file. Hold Shift for the one from Windows = Kjer programi zahtevajo datoteko. Za okno sistema Windows držite Shift
 There is no such folder = Te mape ni
+Return to Windows settings = Nazaj v nastavitve sistema Windows
