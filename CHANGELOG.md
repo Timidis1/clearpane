@@ -5,7 +5,7 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
-## Next
+## 0.8.2
 
 - On the pages of Clearpane the settings only list what belongs to Clearpane, with *Return to Windows settings* below. They stood among all
   the pages of Windows.

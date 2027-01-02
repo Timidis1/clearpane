@@ -32,6 +32,7 @@ Tabs, pinned folders, archives and all the views of Windows. Every folder keeps 
 - **Task Manager:** big graphs for CPU, memory, disk, network and GPU, and pages for app history, startup apps, users, details and services.
 - **Themes:** every Windows theme with its picture, any accent colour you like, and light or dark for apps and for Start on their own.
 - **Settings:** those of Windows and of Clearpane in one window, in the same order as in Windows, with a search through all of them.
+  Once in those of Clearpane, only they are listed.
 - **Title bars:** the windows of other apps get matching ones.
 
 ![Task Manager, and the page for themes in the settings](docs/images/windows.jpg)
