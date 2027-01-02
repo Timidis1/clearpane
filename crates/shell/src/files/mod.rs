@@ -2398,16 +2398,16 @@ impl App {
             VK_BACK => t.delete(if ctrl { Move::WordLeft } else { Move::Left }),
             VK_DELETE => t.delete(if ctrl { Move::WordRight } else { Move::Right }),
             VK_A if ctrl => t.select_all(),
-            VK_C | VK_X if ctrl => {
+            VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
                 if !s.is_empty() {
-                    clipboard::write(win, &clipboard::Clip::Text(s));
-                    if k == VK_X {
+                    // What could not be copied stays where it is.
+                    if clipboard::write(win, &clipboard::Clip::Text(s)) && k == VK_X {
                         t.insert("");
                     }
                 }
             }
-            VK_V if ctrl => {
+            VK_V | VK_INSERT if ctrl || shift && k == VK_INSERT => {
                 if let Some(s) = clipboard::read_text(win) {
                     t.insert(s.lines().next().unwrap_or(""));
                 }
@@ -2762,9 +2762,10 @@ impl App {
             VK_P if alt && shift => Act::Pane,
             VK_P if alt => Act::Preview,
             VK_C if ctrl && shift => Act::CopyPath,
-            VK_C if ctrl => Act::Copy,
+            VK_C | VK_INSERT if ctrl => Act::Copy,
             VK_X if ctrl => Act::Cut,
             VK_V if ctrl => Act::Paste,
+            VK_INSERT if shift => Act::Paste,
             VK_Z if ctrl => Act::Undo,
             VK_R if ctrl => Act::Refresh,
             VK_F5 => Act::Refresh,

@@ -777,9 +777,12 @@ const TALK: usize = 0x5350_454b;
 const MOST: u32 = 8 << 20;
 /// Whether the other window took it. One that hangs does not hold us up.
 pub fn send(to: isize, from: isize, b: &[u8]) -> bool {
+    send_for(to, from, b, 500)
+}
+fn send_for(to: isize, from: isize, b: &[u8], ms: u32) -> bool {
     let c = COPYDATASTRUCT { dwData: TALK, cbData: b.len() as u32, lpData: b.as_ptr() as _ };
     let mut took = 0;
-    unsafe { SendMessageTimeoutW(hwnd(to), WM_COPYDATA, WPARAM(from as usize), LPARAM(&raw const c as isize), SMTO_ABORTIFHUNG, 500, Some(&mut took)).0 != 0 && took == 1 }
+    unsafe { SendMessageTimeoutW(hwnd(to), WM_COPYDATA, WPARAM(from as usize), LPARAM(&raw const c as isize), SMTO_ABORTIFHUNG, ms, Some(&mut took)).0 != 0 && took == 1 }
 }
 /// What came with `WM_COPYDATA`. Windows has copied it into this program.
 pub fn heard(l: LPARAM) -> Option<Vec<u8>> {
@@ -789,9 +792,9 @@ pub fn heard(l: LPARAM) -> Option<Vec<u8>> {
         ok.then(|| std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize).to_vec())
     }
 }
-/// Tell the shell. False if none is running.
+/// Tell the shell. False if none is running. A change that it misses would be undone by it later, so a slow PC gets its time.
 pub fn tell(from: isize, b: &[u8]) -> bool {
-    unsafe { FindWindowW(HOST, &home()).is_ok_and(|h| send(id(h), from, b)) }
+    unsafe { FindWindowW(HOST, &home()).is_ok_and(|h| send_for(id(h), from, b, 4000)) }
 }
 /// What the shell opens next may come to the front.
 pub fn let_shell_forward() {

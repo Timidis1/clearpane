@@ -21,7 +21,9 @@ pub enum Clip {
 struct Open;
 impl Open {
     fn new(owner: isize) -> Option<Open> {
-        Open::within(owner, 8)
+        // Screenshot tools, browsers and chats hold on to it for a good while. Whoever pressed Ctrl+C would not know that nothing
+        // was copied, so this waits up to a second.
+        Open::within(owner, 200)
     }
     fn within(owner: isize, tries: u32) -> Option<Open> {
         // Another program may be holding it for a moment.
@@ -318,6 +320,20 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// It writes to the real clipboard, so only by hand.
+    #[test]
+    #[ignore]
+    fn a_busy_clipboard_is_waited_for() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let other = std::thread::spawn(move || {
+            let held = Open::within(reader(), 400);
+            tell.send(held.is_some()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        });
+        assert!(told.recv().unwrap());
+        assert!(write(reader(), &Clip::Text("a path".into())));
+        other.join().unwrap();
+    }
     #[test]
     fn pages_with_passwords_are_told_apart() {
         assert!(from_passwords(b"https://passwords.google.com/entry/1?x=2\0"));
