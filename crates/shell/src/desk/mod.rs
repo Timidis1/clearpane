@@ -189,8 +189,44 @@ impl Topic {
         }
     }
     /// The one in the list at the side that leads there.
-    pub fn head(self) -> Topic {
-        self.under().map_or(self, Topic::head)
+    pub fn head(self, alone: bool) -> Topic {
+        self.over(alone).map_or(self, |t| t.head(alone))
+    }
+    /// The list at the side for those who keep the settings of Windows: only what Clearpane has.
+    pub const ALONE: [Topic; 14] = [
+        Topic::General,
+        Topic::Personal,
+        Topic::Alerts,
+        Topic::Tasking,
+        Topic::Clips,
+        Topic::Time,
+        Topic::Gaming,
+        Topic::Privacy,
+        Topic::Keys,
+        Topic::Feeds,
+        Topic::Sports,
+        Topic::Discord,
+        Topic::Ai,
+        Topic::Version,
+    ];
+    pub fn list(alone: bool) -> &'static [Topic] {
+        if alone {
+            &Topic::ALONE
+        } else {
+            Topic::main()
+        }
+    }
+    /// This page, or the first one if there is only ours and it is none of them.
+    pub fn fit(self, alone: bool) -> Topic {
+        if alone && self != Topic::Personal && self.ours().is_none() {
+            Topic::General
+        } else {
+            self
+        }
+    }
+    /// The page above it in that list.
+    pub fn over(self, alone: bool) -> Option<Topic> {
+        self.under().filter(|u| !alone || *u == Topic::Personal)
     }
     /// What Clearpane itself has to set there.
     pub fn ours(self) -> Option<Page> {
@@ -734,10 +770,15 @@ fn bar(ui: &mut Ui, room: Room) {
         let at = ((w - wide) / 2.0).min(x - wide - 10.0);
         ui.field(rect(at, 10.0, wide, 32.0), Field::Desk, tr("Search"), Some(g::SEARCH), 13.0);
     } else {
-        let name = title(room);
+        let alone = room != Room::Tasks && prefs::alone(ui.st);
+        let name = if alone { smooth_core::APP } else { title(room) };
         let tw = ui.p.measure(name, 13.5, 600).ceil();
         let at = (w - tw - 30.0) / 2.0;
-        ui.picture(&picture(room), rect(at, 15.0, 22.0, 22.0));
+        if alone {
+            crate::views::welcome::mark(ui, rect(at, 15.0, 22.0, 22.0));
+        } else {
+            ui.picture(&picture(room), rect(at, 15.0, 22.0, 22.0));
+        }
         ui.text(name, rect(at + 30.0, 9.0, tw + 2.0, 34.0), 13.5, 600, c.text);
     }
 }
@@ -891,7 +932,14 @@ mod tests {
         for t in Topic::ALL {
             assert_eq!(Topic::from_word(t.word()), Some(t));
             assert_ne!(Topic::main().contains(&t), t.under().is_some(), "{t:?}");
-            assert!(Topic::main().contains(&t.head()), "{t:?}");
+            assert!(Topic::main().contains(&t.head(false)), "{t:?}");
+        }
+        // With the settings of Windows kept, every page of ours is still to be reached, and none of theirs.
+        for t in Topic::ALL {
+            let f = t.fit(true);
+            assert!(Topic::ALONE.contains(&f.head(true)), "{t:?}");
+            assert_eq!(f == t, t.ours().is_some() || t == Topic::Personal, "{t:?}");
+            assert_eq!(t.fit(false), t);
         }
         for p in Page::ALL {
             assert_eq!(Topic::ALL.into_iter().filter(|t| t.ours() == Some(p)).count(), 1, "{p:?}");

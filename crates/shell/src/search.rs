@@ -196,7 +196,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
         ("Sports", g::STAR, Act::Open(What::Widget(smooth_core::config::Island::Sports))),
     ];
-    for (name, glyph, act) in commands {
+    for (mut name, glyph, act) in commands {
+        // Those of Windows are called that, too, and then they are another window.
+        if name == "Settings" && !st.cfg.general.replace_settings {
+            name = smooth_core::APP;
+        }
         if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate || name == "Sports" && !crate::views::sports::wanted(st) {
             continue;
         }

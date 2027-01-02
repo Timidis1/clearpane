@@ -66,7 +66,8 @@ Tabs, pinned folders, archives and all the views of Windows. Every folder keeps 
 ### Keep what you like of Windows
 
 The file explorer, the save and open windows, Task Manager, settings, title bars and right-click menu each have a switch. Open the settings, go to
-*Smooth Clearpane → General* and turn one off: Windows shows its own again.
+*Smooth Clearpane → General* and turn one off: Windows shows its own again. Without the file explorer the save and open windows are those of
+Windows, too, and without the settings our window only has what belongs to Clearpane.
 
 The home panel, clipboard, search, lyrics, virtual desktops on the bar and the rest come from Smooth 0.7.1, whose [readme](https://github.com/fursonek/smooth#what-it-does) shows them.
 What changed in each version is in the [changelog](CHANGELOG.md).

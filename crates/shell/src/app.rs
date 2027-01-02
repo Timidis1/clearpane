@@ -2484,7 +2484,7 @@ impl App {
             os::cabinet::instead(crate::folders::open);
         }
         os::cabinet::ON.store(files && !self.run.hands_off, Relaxed);
-        let asks = !self.run.trial && g.replace_dialogs && !self.run.hands_off;
+        let asks = !self.run.trial && g.asks() && !self.run.hands_off;
         if asks {
             os::dialog::instead(crate::folders::choose);
         }

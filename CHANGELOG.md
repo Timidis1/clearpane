@@ -5,6 +5,15 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
+## 0.8.1
+
+- Whoever switched off *Replace File Explorer* keeps the Save and Open windows of Windows, too. They had come with 0.8.0 all the same.
+- With *Replace the Windows settings* off, the settings of Clearpane only have what belongs to Clearpane, as before 0.8.0. All the pages of
+  Windows were in there, whatever the switch said.
+- Ctrl+C in the file explorer copies even while another program is busy with the clipboard. It did nothing then, and said nothing.
+- Ctrl+Insert and Shift+Insert copy and paste there, too, as in Windows.
+- A switch in the settings no longer gets lost when the PC is busy.
+
 ## 0.8.0
 
 - *Save As*, *Open* and *Select Folder* look like the file explorer, in every program that asks for a file. Everything is where Windows has it.

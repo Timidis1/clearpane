@@ -221,9 +221,13 @@ fn about(t: Topic) -> String {
     v.join(smooth_core::i18n::comma())
 }
 
+/// The settings of Windows are kept: then only our own pages are here.
+pub(super) fn alone(st: &State) -> bool {
+    !st.cfg.general.replace_settings
+}
 /// How wide the list at the side is: every name in it is there whole, in every language.
 fn side(ui: &Ui) -> f32 {
-    let names = Topic::main().iter().map(|x| ui.p.measure(topic(*x).1, 13.0, 600));
+    let names = Topic::list(alone(ui.st)).iter().map(|x| ui.p.measure(topic(*x).1, 13.0, 600));
     let most = names.fold(ui.p.measure(tr("Windows settings"), 12.5, 400), f32::max);
     (most.ceil() + 50.0).max(SIDE)
 }
@@ -261,15 +265,16 @@ pub fn draw(ui: &mut Ui, t: Topic) {
     let mut nav = rect(MARGIN, TOP, side, area.h - TOP - MARGIN);
     let finding = looked(ui.st).is_some();
     // In a low window the list comes first.
-    if nav.h > 560.0 {
+    let alone = alone(ui.st);
+    if nav.h > 560.0 && !alone {
         owner(ui, nav.cut_top(58.0));
         nav.cut_top(6.0);
     }
     ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
     nav.cut_top(8.0);
-    let line = ((nav.h - 9.0) / (Topic::main().len() + 1) as f32).clamp(24.0, NAV);
-    let at = t.head();
-    for x in Topic::main() {
+    let line = ((nav.h - 9.0) / (Topic::list(alone).len() + 1) as f32).clamp(24.0, NAV);
+    let at = t.head(alone);
+    for x in Topic::list(alone) {
         if *x == Topic::Own {
             let r = nav.cut_top(9.0);
             ui.p.fill(rect(r.x + 10.0, r.y + 4.0, r.w - 20.0, 1.0), 0.0, c.line);
@@ -289,7 +294,7 @@ pub fn draw(ui: &mut Ui, t: Topic) {
         }
         ui.text(name, rect(r.x + 41.0, r.y, r.w - 44.0, r.h), 13.0, 600, c.text);
         ui.spot(r, name, 11.0, Act::Desk(Do::Go(*x))).role = Role::Radio(on);
-        if *x == Topic::Own && ui.st.update.newer().is_some() {
+        if *x == if alone { Topic::Version } else { Topic::Own } && ui.st.update.newer().is_some() {
             ui.p.circle(r.right() - 12.0, r.cy(), 3.5, c.accent);
         }
     }
@@ -322,7 +327,8 @@ fn head(ui: &mut Ui, r: Rect, t: Topic, finding: bool) {
         return ui.text(tr("Search"), r, SIZE, 600, c.text);
     }
     let mut x = r.x;
-    let mut way: Vec<Topic> = std::iter::successors(t.under(), |t| t.under()).collect();
+    let alone = alone(ui.st);
+    let mut way: Vec<Topic> = std::iter::successors(t.over(alone), |t| t.over(alone)).collect();
     way.reverse();
     for up in way {
         let name = topic(up).1;
@@ -523,6 +529,13 @@ fn rows(l: &mut List, t: Topic) {
             l.ui.segments(rect(r.x, r.y + 2.0, r.w, 36.0), &[go(Topic::Bar, tr("Bar")), go(Topic::Islands, tr("Islands")), go(Topic::Icons, tr("Apps and windows"))]);
         }
     }
+    if alone(st) {
+        parts(l, t);
+        if let Some(p) = t.ours() {
+            l.ours(p);
+        }
+        return;
+    }
     let set = |d: Do| Act::Desk(d);
     let gl = IconRef::Glyph;
     match t {
@@ -680,7 +693,8 @@ fn rows(l: &mut List, t: Topic) {
 }
 /// The pages that this one leads to.
 pub(super) fn parts(l: &mut List, t: Topic) {
-    for x in t.parts() {
+    let alone = alone(l.ui.st);
+    for x in t.parts().iter().filter(|x| x.fit(alone) == **x) {
         let (gl, name) = topic(*x);
         l.leads(gl, name, &about(*x), Act::Desk(Do::Go(*x)));
     }
@@ -887,9 +901,11 @@ fn apps(l: &mut List) {
 fn found(l: &mut List, q: &str) {
     let hit = |s: &str| flat(s).split_whitespace().any(|w| w.starts_with(q)) || flat(s).contains(q) && q.chars().count() > 2;
     let mut seen = HashSet::new();
-    for t in Topic::ALL {
+    let alone = alone(l.ui.st);
+    for t in Topic::ALL.into_iter().filter(|t| t.fit(alone) == *t) {
         let (gl, name) = topic(t);
-        for s in std::iter::once(name).chain(here(t)).filter(|s| hit(s)) {
+        // What else is there belongs to Windows.
+        for s in std::iter::once(name).chain(here(t).into_iter().filter(|_| !alone)).filter(|s| hit(s)) {
             if !seen.insert(s) {
                 continue;
             }

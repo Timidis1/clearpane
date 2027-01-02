@@ -1677,8 +1677,8 @@ impl App {
                 let s = t.selected();
                 // A password is never copied out.
                 if !s.is_empty() && f != Field::WifiPassword {
-                    clipboard::write(host, &clipboard::Clip::Text(s));
-                    if k == VK_X {
+                    // What could not be copied stays where it is.
+                    if clipboard::write(host, &clipboard::Clip::Text(s)) && k == VK_X {
                         t.insert("");
                     }
                 }

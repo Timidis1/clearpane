@@ -275,6 +275,10 @@ fn facts() -> Facts {
 impl App {
     fn new(room: Room) -> Result<App> {
         let cfg = Config::load(&config_file());
+        let room = match room {
+            Room::Prefs(t) => Room::Prefs(t.fit(!cfg.general.replace_settings)),
+            r => r,
+        };
         let look = util::system_look();
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, look.language));
         let gfx = Gfx::new()?;
@@ -1692,7 +1696,7 @@ impl App {
             self.find(false);
         } else if self.st.desk.device.is_some() {
             self.act(Act::Desk(Do::Device(None)));
-        } else if let Some(t) = t.under() {
+        } else if let Some(t) = t.over(super::prefs::alone(&self.st)) {
             self.act(Act::Desk(Do::Go(t)));
         }
     }
@@ -1734,8 +1738,8 @@ impl App {
                 let s = t.selected();
                 // A password is never copied out.
                 if !s.is_empty() && f != Field::WifiPassword {
-                    clipboard::write(win, &clipboard::Clip::Text(s));
-                    if k == VK_X {
+                    // What could not be copied stays where it is.
+                    if clipboard::write(win, &clipboard::Clip::Text(s)) && k == VK_X {
                         t.insert("");
                     }
                 }
@@ -2167,6 +2171,7 @@ impl App {
             }
 
             Do::Go(t) => {
+                let t = t.fit(super::prefs::alone(&self.st));
                 self.find(false);
                 self.st.drafts.remove(&Field::Desk);
                 self.st.desk.sure = None;

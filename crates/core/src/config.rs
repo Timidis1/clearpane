@@ -424,6 +424,12 @@ pub struct Tools {
     #[serde(alias = "cozy")]
     pub smirr: String,
 }
+impl General {
+    /// Whether our window stands in for those in which programs ask for a file.
+    pub fn asks(&self) -> bool {
+        self.replace_files && self.replace_dialogs
+    }
+}
 impl Tools {
     pub fn slot(&mut self, t: Tool) -> &mut String {
         match t {
@@ -494,7 +500,7 @@ pub struct General {
     pub replace_settings: bool,
     /// What comes up while files are copied, moved or deleted.
     pub replace_popups: bool,
-    /// The windows in which programs ask for a file.
+    /// The windows in which programs ask for a file. They are our file manager too, and only there together with it: see `asks`.
     pub replace_dialogs: bool,
     /// The right button on the desktop opens our menu.
     pub replace_menu: bool,
@@ -2157,6 +2163,13 @@ mod tests {
         // Nothing in it makes sense, or it is only whole with all its parts.
         assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
         assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);
+    }
+    #[test]
+    fn whoever_keeps_the_explorer_of_windows_keeps_its_dialogs() {
+        let asks = |s: &str| Config::parse(s).general.asks();
+        assert!(asks("") && !asks("[general]\nreplace_dialogs = false\n"));
+        // The second was written down by 0.8.0 without anybody having chosen it.
+        assert!(!asks("[general]\nreplace_files = false\n") && !asks("[general]\nreplace_files = false\nreplace_dialogs = true\n"));
     }
     #[test]
     fn smirr_is_known_by_its_first_name_too() {

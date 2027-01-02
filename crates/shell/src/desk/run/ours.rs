@@ -55,6 +55,14 @@ impl App {
     pub(super) fn follow_cfg(&mut self, was: &Config) {
         let now = &self.st.cfg;
         self.dirty = true;
+        // Somebody may have gone back to the settings of Windows while one of their pages is open.
+        if let Room::Prefs(t) = self.room {
+            let fit = t.fit(!now.general.replace_settings);
+            if fit != t {
+                self.act(Act::Desk(Do::Go(fit)));
+            }
+        }
+        let now = &self.st.cfg;
         if was.general.language != now.general.language {
             smooth_core::i18n::set_language(smooth_core::i18n::resolve(&now.general.language, self.st.look.language));
             self.gfx.shared.set_locale(smooth_core::i18n::tag(), smooth_core::i18n::zero());
