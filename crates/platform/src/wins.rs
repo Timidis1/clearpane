@@ -588,9 +588,25 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
-/// End a program, but never the desktop.
+/// End a program and what would start it again, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
-    !is_shell(pid) && end(pid)
+    let mut all = starters(pid);
+    all.push(pid);
+    crate::tasks::end(&all) == crate::tasks::End::Done
+}
+/// The processes of a store app. Its window does not tell them while it is out of sight.
+pub fn processes_of(aumid: &str) -> Vec<u32> {
+    let mut all = crate::util::processes().into_iter().map(|p| p.0).filter(|p| *p != 0 && !aumid.is_empty()).collect::<Vec<_>>();
+    all.retain(|p| process_aumid(*p).is_some_and(|a| a.eq_ignore_ascii_case(aumid)));
+    all
+}
+/// See [`smooth_core::tasks::starters`].
+pub fn starters(pid: u32) -> Vec<u32> {
+    let chain = crate::util::ancestry(pid);
+    smooth_core::tasks::starters(pid, |p| {
+        let at = chain.iter().position(|c| *c == p)?;
+        Some((chain.get(at + 1).copied().unwrap_or(0), process_path(p)?))
+    })
 }
 pub fn end(pid: u32) -> bool {
     unsafe {
@@ -1328,5 +1344,33 @@ mod tests {
         assert!(!is_shell_overlay("CabinetWClass", r"C:\Windows\explorer.exe"));
         assert!(!is_shell_overlay("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
         assert!(!is_shell_overlay("GLFW30", r"C:\Program Files\Java\bin\javaw.exe"));
+    }
+    #[test]
+    fn a_program_that_starts_its_helper_again_ends_with_it() {
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("clearpane-end-{}", std::process::id()));
+        let (app, helper) = (dir.join("demo.exe"), dir.join(r"bin\demohelper.exe"));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::copy(crate::util::system("cmd.exe"), &app).unwrap();
+        std::fs::copy(crate::util::system("ping.exe"), &helper).unwrap();
+        let again = r"for /l %i in (1,0,2) do @bin\demohelper.exe -n 60 127.0.0.1";
+        let mut child = Command::new(&app).args(["/d", "/c", again]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let find = |not: u32| {
+            (0..50).find_map(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                crate::util::processes().into_iter().find(|p| p.1 == child.id() && p.0 != not && p.2 == "demohelper.exe").map(|p| p.0)
+            })
+        };
+        let first = find(0).unwrap();
+        end(first);
+        let second = find(first);
+        let done = second.is_some_and(end_task);
+        std::thread::sleep(Duration::from_millis(500));
+        let left = crate::util::processes().iter().any(|p| p.2 == "demohelper.exe");
+        let gone = child.try_wait().unwrap().is_some();
+        let _ = child.kill();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(second.is_some(), "this is how it came back");
+        assert!(done && gone && !left, "{done} {gone} {left}");
     }
 }

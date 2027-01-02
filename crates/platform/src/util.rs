@@ -605,21 +605,7 @@ pub fn started(pid: u32) -> Option<SystemTime> {
 /// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
 /// has windows of its own.
 pub fn ancestry(pid: u32) -> Vec<u32> {
-    use windows::Win32::System::Diagnostics::ToolHelp::*;
-    let mut all = std::collections::HashMap::new();
-    unsafe {
-        if let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
-            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut more = Process32FirstW(s, &mut e).is_ok();
-            while more {
-                if !text(&e.szExeFile).eq_ignore_ascii_case("explorer.exe") {
-                    all.insert(e.th32ProcessID, e.th32ParentProcessID);
-                }
-                more = Process32NextW(s, &mut e).is_ok();
-            }
-            let _ = CloseHandle(s);
-        }
-    }
+    let mut all: std::collections::HashMap<u32, u32> = processes().into_iter().filter(|p| !p.2.eq_ignore_ascii_case("explorer.exe")).map(|p| (p.0, p.1)).collect();
     // Numbers are used again, so this could go in circles: each is taken out.
     let (mut out, mut at) = (vec![], pid);
     while let Some(parent) = all.remove(&at) {
@@ -627,6 +613,23 @@ pub fn ancestry(pid: u32) -> Vec<u32> {
         at = parent;
     }
     out
+}
+/// All processes: number, parent and file name.
+pub fn processes() -> Vec<(u32, u32, String)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut all = vec![];
+    unsafe {
+        if let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(s, &mut e).is_ok();
+            while more {
+                all.push((e.th32ProcessID, e.th32ParentProcessID, text(&e.szExeFile)));
+                more = Process32NextW(s, &mut e).is_ok();
+            }
+            let _ = CloseHandle(s);
+        }
+    }
+    all
 }
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {

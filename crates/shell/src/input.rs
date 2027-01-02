@@ -1561,8 +1561,8 @@ impl App {
             return;
         }
         if self.st.cfg.bar.wheel == Wheel::Volume {
-            if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0]) {
-                let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), steps));
+            for exe in self.st.sounds_of(&id, all[0]) {
+                let _ = self.to.audio.send(audio::Cmd::SessionStep(exe, steps));
             }
             return;
         }

@@ -230,7 +230,15 @@ pub fn may_end(p: &Process) -> bool {
 }
 /// End a program and all that works for it. The list it comes from may be old by now. `false` if something is left.
 pub fn end(p: &Process) -> bool {
-    may_end(p) && p.all.iter().filter(|i| !end_one(i)).count() == 0
+    if !may_end(p) {
+        return false;
+    }
+    if p.window {
+        for i in p.all.iter().flat_map(|i| crate::wins::starters(i.pid)) {
+            crate::wins::end(i);
+        }
+    }
+    p.all.iter().filter(|i| !end_one(i)).count() == 0
 }
 fn end_one(i: &Instance) -> bool {
     if crate::wins::is_shell(i.pid) || i.pid == std::process::id() {
@@ -247,7 +255,12 @@ fn end_one(i: &Instance) -> bool {
         let mut critical = BOOL(1);
         let known = GetProcessTimes(p, &mut started, &mut b, &mut c, &mut d).is_ok() && IsProcessCritical(p, &mut critical).is_ok();
         let gone = known && ft(started) != i.started;
-        let done = gone || known && !critical.as_bool() && TerminateProcess(p, 1).is_ok();
+        // One that is about to end anyway refuses.
+        let ending = || {
+            let mut code = STILL_ACTIVE.0 as u32;
+            GetExitCodeProcess(p, &mut code).is_ok() && code != STILL_ACTIVE.0 as u32
+        };
+        let done = gone || known && !critical.as_bool() && (TerminateProcess(p, 1).is_ok() || ending());
         let _ = CloseHandle(p);
         done
     }

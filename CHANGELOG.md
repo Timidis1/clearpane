@@ -9,6 +9,9 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 
 - Rest the pointer on a notification and it opens right there, in the pill or wherever yours pop up, with the whole message, a field to answer in and its buttons. It stays short until then: no more **Reply** on it, and the notifications in Home stay closed.
 - Windows' own popup no longer comes up in the corner when a notification changes its words, or while you write an answer. If Windows is slow to say what one of its popups is about, it goes away as soon as it does.
+- **End task** ends Steam for good, on the bar and in the Task Manager. Only its window ended, and Steam opened it again. The same goes for other programs that leave their windows to a helper.
+- **End task** on the bar works on store apps that were minimized all along.
+- Turning the wheel over an app on the bar changes how loud it is even when a helper of it makes the sound.
 
 ## 0.8.2
 

@@ -1775,7 +1775,10 @@ impl App {
                 }
             }
             Msg::Sound(mut s) => {
-                let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
+                let louder = s.stepped.take().map(|(exe, v)| {
+                    let own = st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(&exe)).and_then(|w| st.owner.get(&w.hwnd).cloned());
+                    (own.unwrap_or_else(|| st.app_of(exe)), v)
+                });
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_) | Slide::Player, ..));
                 if !mine && st.sound != s {

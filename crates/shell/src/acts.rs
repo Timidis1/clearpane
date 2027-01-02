@@ -310,7 +310,8 @@ impl App {
                 }
             }
             Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+                let all = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id));
+                let mut pids: Vec<u32> = all.flat_map(|w| if w.pid == 0 { wins::processes_of(&w.aumid) } else { vec![w.pid] }).collect();
                 pids.sort_unstable();
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();

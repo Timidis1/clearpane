@@ -2702,7 +2702,15 @@ impl App {
         if one.is_none() && super::tools::is_explorer(g) {
             return crate::acts::restart_explorer();
         }
-        let Some((name, who)) = super::tasks::meant(&self.st, &key) else { return };
+        let Some((name, mut who)) = super::tasks::meant(&self.st, &key) else { return };
+        if one.is_none() && g.kind == Kind::App {
+            let all: HashMap<u32, &Proc> = self.st.desk.groups.iter().flat_map(|g| &g.procs).map(|p| (p.pid, p)).collect();
+            let first = who.iter().flat_map(|w| smooth_core::tasks::starters(w.0, |p| all.get(&p).map(|p| (p.parent, p.exe.clone())))).collect::<Vec<_>>();
+            for p in first.iter().rev().filter_map(|p| all.get(p)) {
+                who.retain(|w| w.0 != p.pid);
+                who.insert(0, (p.pid, p.created));
+            }
+        }
         // Without some of them Windows does not work as it should.
         let risky = g.kind == Kind::Windows;
         if risky && one.is_none() && who.len() > 1 || risky && !self.sure(key) {

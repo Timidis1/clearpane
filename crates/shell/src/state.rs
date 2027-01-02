@@ -1733,6 +1733,12 @@ impl State {
     pub fn plays(&self, monitor: isize) -> bool {
         self.cfg.home.media && self.track.is_some() && matches!(self.pill(monitor), Pill::Media | Pill::Song)
     }
+    /// The programs an app is heard through: the one with this window, or else those that work for it.
+    pub fn sounds_of(&self, id: &str, window: isize) -> Vec<String> {
+        let all = || self.sound.sessions.iter().map(|s| &s.exe).filter(|e| !e.is_empty());
+        let own = self.wins.iter().find(|w| w.hwnd == window).and_then(|w| all().find(|e| e.eq_ignore_ascii_case(&w.exe)));
+        own.map_or_else(|| all().filter(|e| self.app_of(e.to_string()) == id).cloned().collect(), |e| vec![e.clone()])
+    }
     /// How loud the app is that plays the song.
     pub fn song_sound(&self) -> Option<&os::audio::Session> {
         let windows = self.wins.iter().map(|w| (w.aumid.as_str(), w.exe.as_str()));
@@ -1966,6 +1972,19 @@ pub mod tests {
         for (exe, id) in [("", ""), (r"C:\Game\Bin\Game.exe", "Maker.Game"), (r"C:\Other\o.exe", r"C:\Other\o.exe")] {
             assert_eq!(st.app_of(exe.into()), id);
         }
+    }
+    #[test]
+    fn an_app_is_heard_through_its_helper() {
+        let app = |id: &str, target: &str| os::apps::App { id: id.into(), target: target.into(), ..Default::default() };
+        let mut st = with(vec![app("Steam", r"C:\Steam\steam.exe"), app("Talk", r"C:\Talk\talk.exe")]);
+        let sound = |exe: &str| os::audio::Session { exe: exe.into(), volume: 1.0, muted: false, playing: true };
+        st.sound.sessions = vec![sound(""), sound(r"C:\Steam\bin\steamwebhelper.exe"), sound(r"C:\TALK\Talk.exe"), sound(r"C:\Talk\bin\talkhelper.exe")];
+        for (hwnd, exe) in [(1, r"C:\Steam\steam.exe"), (2, r"C:\Talk\talk.exe"), (3, r"C:\Mute\m.exe")] {
+            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: String::new(), exe: exe.into(), pid: 1, minimized: false, monitor: 1 });
+        }
+        assert_eq!(st.sounds_of("Steam", 1), [r"C:\Steam\bin\steamwebhelper.exe"]);
+        assert_eq!(st.sounds_of("Talk", 2), [r"C:\TALK\Talk.exe"], "its own comes first");
+        assert!(st.sounds_of(r"C:\Mute\m.exe", 3).is_empty());
     }
     #[test]
     fn a_message_is_known_again_by_its_words_and_its_sender() {

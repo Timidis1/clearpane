@@ -248,14 +248,37 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     if same_name.is_some() || dir.contains("\\steamapps\\") {
         return same_name;
     }
-    // Programs that leave their windows to a helper further down: `…\Steam.exe` to `…\bin\steamwebhelper.exe`,
-    // `…\Name.Launcher.exe` to `…\v1.2\Name.Client.exe`.
-    apps.iter().position(|a| {
-        split(a.1).is_some_and(|(d, n)| {
-            let own = own_name(&n);
-            own.len() > 2 && name.starts_with(own) && dir.len() > d.len() && dir.starts_with(&d)
-        })
-    })
+    apps.iter().position(|a| helps(exe, a.1))
+}
+
+/// Programs that leave their windows to a helper further down: `…\Steam.exe` to `…\bin\steamwebhelper.exe`,
+/// `…\Name.Launcher.exe` to `…\v1.2\Name.Client.exe`. Games are below the folder of Steam, but they do not help it.
+fn helps(helper: &str, exe: &str) -> bool {
+    let (helper, exe) = (helper.to_lowercase(), exe.to_lowercase());
+    let (Some((dir, name)), Some((d, n))) = (helper.rsplit_once('\\'), exe.rsplit_once('\\')) else { return false };
+    let own = own_name(n);
+    own.len() > 2 && name.starts_with(own) && dir.strip_prefix(d).is_some_and(|below| below.starts_with('\\')) && !format!("{dir}\\").contains("\\steamapps\\")
+}
+
+/// Who a window's process works for, the first of them first. They have to end before it, or they start it again.
+/// `of`: the parent and the path of a process.
+pub fn starters(pid: u32, of: impl Fn(u32) -> Option<(u32, String)>) -> Vec<u32> {
+    let (mut chain, mut found) = (vec![pid], 1);
+    let Some((mut parent, mut exe)) = of(pid) else { return vec![] };
+    while !chain.contains(&parent) {
+        let Some((next, path)) = of(parent) else { break };
+        let helped = helps(&exe, &path);
+        // A helper may have been started by another one like it.
+        if !helped && !path.eq_ignore_ascii_case(&exe) {
+            break;
+        }
+        chain.push(parent);
+        if helped {
+            found = chain.len();
+        }
+        (parent, exe) = (next, path);
+    }
+    chain[1..found].iter().rev().copied().collect()
 }
 
 /// The only app whose program has this file name. Some players say no more than that about themselves.
@@ -690,6 +713,24 @@ mod tests {
         assert_eq!(match_app("", r"C:\Steam\steamapps\common\World\steamworld.exe", &apps), None, "a game is not Steam");
         assert_eq!(match_app("", r"C:\Steam\steamreport.exe", &apps), None, "next to the app, not below it");
         assert_eq!(match_app("", r"C:\P\Other\gopher.exe", &apps), None, "too short a name to go by");
+    }
+    #[test]
+    fn what_starts_a_helper_again_ends_first() {
+        let all = [
+            (1, 0, r"C:\Windows\explorer.exe"),
+            (2, 1, r"C:\Steam\Steam.exe"),
+            (3, 2, r"C:\Steam\bin\cef\steamwebhelper.exe"),
+            (4, 3, r"C:\Steam\bin\cef\steamwebhelper.exe"),
+            (5, 2, r"C:\Steam\steamapps\common\World\steamworld.exe"),
+            (6, 1, r"C:\P\editor.exe"),
+            (7, 6, r"C:\P\editor.exe"),
+            // Numbers are used again.
+            (8, 9, r"C:\P\a.exe"),
+            (9, 8, r"C:\P\a.exe"),
+        ];
+        let of = |pid| starters(pid, |p| all.iter().find(|a| a.0 == p).map(|a| (a.1, a.2.to_string())));
+        assert_eq!((of(3), of(4)), (vec![2], vec![2, 3]));
+        assert!([1, 2, 5, 6, 7, 8, 9, 10].into_iter().all(|p| of(p).is_empty()), "neither games nor a second window");
     }
     #[test]
     fn apps_with_the_same_launcher_stay_apart() {
