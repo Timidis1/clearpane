@@ -5,8 +5,11 @@ those who use Smooth Clearpane: what they will notice, in plain words.
 
 What came before is in the [changes of Smooth](https://github.com/fursonek/smooth/blob/main/CHANGELOG.md), up to 0.7.1.
 
-## Next
+## 0.8.0
 
+- *Save As*, *Open* and *Select Folder* look like the file explorer, in every program that asks for a file. Everything is where Windows has it.
+  Hold Shift for the one from Windows, or switch it off under *Replace the Save and Open windows*. Programs that run as administrator, and the
+  few that add fields of their own, keep the one from Windows.
 - One window for all settings. Those of Clearpane used to open in a sheet of their own that closed as soon as you clicked elsewhere; now they are
   in the same window as the rest, and it stays open while you try things.
 - The settings are where Windows has them, in the same order: notifications under *System*, Start, the taskbar and colors under
@@ -20,9 +23,6 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
   high priority.
 - The file explorer has a preview pane, in the *View* menu and with Alt+P: pictures, texts and PDFs can be read right beside the list. Alt+Shift+P is
   the details pane, as in Windows. Both have a button above the list, and they can be on together: the file on top, its details below.
-- *Save As*, *Open* and *Select Folder* look like the file explorer, in every program that asks for a file. Everything is where Windows has it.
-  Hold Shift for the one from Windows, or switch it off under *Replace the Save and Open windows*. Programs that run as administrator, and the
-  few that add fields of their own, keep the one from Windows.
 - Delete works in the file explorer even while another file still waits for an answer, for example because a program has it open. Ctrl+D deletes
   too, as in Windows.
 - Opening a folder window no longer makes the PC stutter for the first seconds. What other programs add to the menu is now loaded while nobody is
@@ -34,6 +34,7 @@ What came before is in the [changes of Smooth](https://github.com/fursonek/smoot
 - Sorted the other way round, folders come last, as in Windows.
 - The texts of Clearpane are now in all 39 languages. In 24 of them they were still in English.
 - A button for Smirr, for those who have it: a click opens its panel right there. Switch it on in the settings, where the other parts of the bar are.
+- The numbers in the Task Manager no longer jump about while its window is moved.
 
 ## 0.7.1
 

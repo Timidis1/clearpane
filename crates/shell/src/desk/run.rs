@@ -118,6 +118,8 @@ struct App {
     /// How often our own settings were.
     seq: u32,
     /// What is being measured: what plays, what listens, and whether the microphone is open for it.
+    /// Minimized, as of the last time what to measure was settled.
+    away: bool,
     meters: Option<(String, String, bool)>,
     /// Show the chosen row when it has been painted.
     see: bool,
@@ -354,6 +356,7 @@ impl App {
             changes: 0,
             seq: 0,
             meters: None,
+            away: false,
             see: false,
             dirty: true,
             quit: false,
@@ -981,6 +984,7 @@ impl App {
     /// Only what somebody looks at is kept fresh.
     fn demand(&mut self) {
         let hidden = unsafe { IsIconic(util::hwnd(self.win)).as_bool() };
+        self.away = hidden;
         if let Some(m) = &self.meter {
             let _ = m.send(TaskAsk::Rest(hidden));
         }
@@ -1058,8 +1062,12 @@ impl App {
                 let h = util::hwnd(self.win);
                 let (_, _, w, hh) = frame::client(self.win);
                 let (zoomed, hidden) = unsafe { (IsZoomed(h).as_bool(), IsIconic(h).as_bool()) };
+                // This comes with every step while the window is pulled about, and nothing else is to be seen then.
+                if hidden != self.away {
+                    self.demand();
+                }
                 if hidden || w == 0 {
-                    return self.demand();
+                    return;
                 }
                 if (w, hh) != self.size || zoomed != self.st.desk.zoomed {
                     (self.size, self.st.desk.zoomed) = ((w, hh), zoomed);
@@ -1068,7 +1076,6 @@ impl App {
                     }
                     self.dirty = true;
                 }
-                self.demand();
             }
             More::Scale => self.restyle(),
             More::Close => self.quit = true,

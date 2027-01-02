@@ -4,22 +4,24 @@
 <p align="center"><a href="https://github.com/Timidis1/clearpane/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://github.com/Timidis1/clearpane/issues">Ideas and bugs</a></p>
 
 It takes the place of the taskbar, Start, Alt+Tab, quick settings, the file explorer, Task Manager, settings, title bars and the right-click
-menu. Everything stays where Windows has it, and takes its colours from your wallpaper. Built on [Smooth](https://github.com/fursonek/smooth)
+menu. Everything stays where Windows has it, and takes its colours from your wallpaper. It speaks 40 languages. Built on [Smooth](https://github.com/fursonek/smooth)
 by fursonek and its contributors.
 
 ![The bar, quick settings, home panel and Start](docs/images/dark.jpg)
 
-> **Early beta.** Version 0.7 replaces big parts of Windows, so expect rough edges. `clearpane.exe --try` starts it next to the normal taskbar
+> **Early beta.** Version 0.8 replaces big parts of Windows, so expect rough edges. `clearpane.exe --try` starts it next to the normal taskbar
 > and takes no keys.
 
 ## What it does
 
 ### File explorer
 
-Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>E</kbd> and the folders you open go there.
+Tabs, pinned folders, archives and all the views of Windows. Every folder keeps its own order and view. <kbd>Win</kbd>+<kbd>E</kbd> and the folders you open go there.
 
 - **Right-click menus:** the same order and names as in Windows, for files and for the desktop, and the next menu opens beside the first.
 - **Gallery:** all photos and videos by day, in their own shape.
+- **Save and open:** the windows in which programs ask for a file look the same, with everything where Windows has it.
+- **Preview:** read pictures, texts and PDFs right beside the list.
 - **Search:** narrow it down by type, date, size and place, look into documents, and save it for later.
 - **Copying, moving and deleting** have windows of their own: how fast it goes, pause, and both files side by side before one is replaced.
 
@@ -29,7 +31,7 @@ Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>
 
 - **Task Manager:** big graphs for CPU, memory, disk, network and GPU, and pages for app history, startup apps, users, details and services.
 - **Themes:** every Windows theme with its picture, any accent colour you like, and light or dark for apps and for Start on their own.
-- **Settings:** updates, storage, privacy, Bluetooth, printers, night light, gaming and more in one place.
+- **Settings:** those of Windows and of Clearpane in one window, in the same order as in Windows, with a search through all of them.
 - **Title bars:** the windows of other apps get matching ones.
 
 ![Task Manager, and the page for themes in the settings](docs/images/windows.jpg)
@@ -46,7 +48,7 @@ Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>
 
 ### Pop-ups, sports and screens
 
-- **Notifications and songs** pop up in the pill, or in the corner you drag them to. The banners of Windows can be off for all apps or only some.
+- **Notifications and songs** pop up in the pill, or in the corner you drag them to. Answer a message right there, and choose for each app what it may do. The banners of Windows can be off for all apps or only some.
 - **Sports:** follow your teams in the NFL, NBA, NHL, MLB, college sports and the big soccer leagues. The bar shows the live score or the next game.
 - **Screens:** drag them to where they stand, and change resolution, refresh rate, scale, HDR and brightness. A change goes back by itself unless you
   keep it.
@@ -63,7 +65,7 @@ Tabs, pinned folders, previews, archives and several views. <kbd>Win</kbd>+<kbd>
 
 ### Keep what you like of Windows
 
-The file explorer, Task Manager, settings, title bars and right-click menu each have a switch. Open the settings, go to
+The file explorer, the save and open windows, Task Manager, settings, title bars and right-click menu each have a switch. Open the settings, go to
 *Smooth Clearpane → General* and turn one off: Windows shows its own again.
 
 The home panel, clipboard, search, lyrics, virtual desktops on the bar and the rest come from Smooth 0.7.1, whose [readme](https://github.com/fursonek/smooth#what-it-does) shows them.
